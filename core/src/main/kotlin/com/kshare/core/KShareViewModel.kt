@@ -10,30 +10,64 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
-/** Shared by the phone and watch apps. */
+enum class Tab { Send, Receive, Files }
+
+/** Telefon ve saat uygulaması ortak kullanır. */
 class KShareViewModel(app: Application) : AndroidViewModel(app) {
 
-    val deviceName: String =
+    private val prefs = app.getSharedPreferences("kshare", 0)
+
+    val systemName: String =
         Settings.Global.getString(app.contentResolver, Settings.Global.DEVICE_NAME)
             ?.takeIf { it.isNotBlank() } ?: Build.MODEL
 
-    private val engine = KShareEngine(app, deviceName)
+    private val _deviceName = MutableStateFlow(
+        prefs.getString("name", null)?.takeIf { it.isNotBlank() } ?: systemName,
+    )
+    val deviceNameFlow: StateFlow<String> = _deviceName.asStateFlow()
+    val deviceName: String get() = _deviceName.value
+
+    private val engine = KShareEngine(app, _deviceName.value)
     val state: StateFlow<ShareState> = engine.state
 
     private val _selected = MutableStateFlow<List<Uri>>(emptyList())
     val selected: StateFlow<List<Uri>> = _selected.asStateFlow()
 
-    private val _sendMode = MutableStateFlow(true)
-    val sendMode: StateFlow<Boolean> = _sendMode.asStateFlow()
+    private val _tab = MutableStateFlow(Tab.Send)
+    val tab: StateFlow<Tab> = _tab.asStateFlow()
 
-    fun setSendMode(value: Boolean) { _sendMode.value = value }
+    private val _files = MutableStateFlow<List<SavedFile>>(emptyList())
+    val files: StateFlow<List<SavedFile>> = _files.asStateFlow()
+
+    fun setTab(value: Tab) { _tab.value = value }
 
     fun setSelected(uris: List<Uri>) {
         _selected.value = uris
-        _sendMode.value = true
+        _tab.value = Tab.Send
     }
 
+    fun selectOnly(uri: Uri) { _selected.value = listOf(uri) }
+
     fun toggle(uri: Uri) = _selected.update { if (uri in it) it - uri else it + uri }
+
+    fun setDeviceName(name: String) {
+        val n = name.trim().take(32).ifEmpty { systemName }
+        prefs.edit().putString("name", n).apply()
+        _deviceName.value = n
+        engine.deviceName = n
+        if (engine.state.value.stage == Stage.Advertising) engine.startReceiving()
+    }
+
+    fun resetDeviceName() = setDeviceName(systemName)
+
+    fun refreshFiles() {
+        _files.value = FileStore.list(getApplication<Application>())
+    }
+
+    fun deleteFile(file: SavedFile) {
+        FileStore.delete(getApplication<Application>(), file.uri)
+        refreshFiles()
+    }
 
     fun startSending() = engine.startDiscovery()
     fun startReceiving() = engine.startReceiving()
