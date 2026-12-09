@@ -1,0 +1,30 @@
+name: Build K-Share
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.14.3"
+      - name: Build phone + watch debug APKs
+        run: gradle :phone:assembleDebug :wear:assembleDebug --stacktrace
+      - uses: actions/upload-artifact@v4
+        with:
+          name: K-Share-phone-debug
+          path: phone/build/outputs/apk/debug/*.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: K-Share-wear-debug
+          path: wear/build/outputs/apk/debug/*.apk

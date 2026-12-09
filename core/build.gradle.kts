@@ -1,0 +1,19 @@
+plugins {
+    alias(libs.plugins.android.library)
+    alias(libs.plugins.kotlin.android)
+}
+
+android {
+    namespace = "com.kshare.core"
+    compileSdk = 36
+    defaultConfig { minSdk = 29 }
+}
+
+kotlin { jvmToolchain(17) }
+
+dependencies {
+    implementation(libs.androidx.core.ktx)
+    api(libs.play.services.nearby)
+    api(libs.androidx.lifecycle.viewmodel)
+    api(libs.kotlinx.coroutines.android)
+}
