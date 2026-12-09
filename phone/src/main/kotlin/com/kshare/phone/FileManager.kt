@@ -1,0 +1,269 @@
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalMaterial3Api::class)
+
+package com.kshare.phone
+
+import android.graphics.Bitmap
+import android.net.Uri
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import com.kshare.core.FileActions
+import com.kshare.core.FileBrowser
+import com.kshare.core.FileEntry
+import com.kshare.core.FileStore
+import com.kshare.core.KShareViewModel
+import com.kshare.core.Thumbs
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+@Composable
+fun FileManager(
+    vm: KShareViewModel,
+    contentPadding: PaddingValues,
+    header: @Composable () -> Unit,
+) {
+    val ctx = LocalContext.current
+    val root = remember { FileBrowser.root }
+    var access by remember { mutableStateOf(FileBrowser.hasAllFilesAccess()) }
+    var dir by remember { mutableStateOf(root) }
+    var tick by remember { mutableIntStateOf(0) }
+    var deleting by remember { mutableStateOf<FileEntry?>(null) }
+    var renaming by remember { mutableStateOf<FileEntry?>(null) }
+
+    LifecycleResumeEffect(Unit) {
+        access = FileBrowser.hasAllFilesAccess()
+        tick++
+        onPauseOrDispose { }
+    }
+    BackHandler(enabled = dir != root) { dir = dir.parentFile ?: root }
+
+    val entries by produceState<List<FileEntry>?>(initialValue = null, dir, tick) {
+        value = withContext(Dispatchers.IO) { FileBrowser.list(dir) }
+    }
+
+    LazyColumn(contentPadding = contentPadding, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item { header() }
+
+        if (!access) {
+            item {
+                Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge) {
+                    Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text("Tüm dosyaları görmek için erişim izni gerekli", style = MaterialTheme.typography.titleMedium)
+                        Button(onClick = {
+                            try {
+                                ctx.startActivity(FileBrowser.accessIntent(ctx.packageName))
+                            } catch (_: Exception) {
+                                Toast.makeText(ctx, "Ayarlar açılamadı", Toast.LENGTH_SHORT).show()
+                            }
+                        }) { Text("Erişim ver") }
+                    }
+                }
+            }
+        }
+
+        item {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(
+                    "Depolama" to root,
+                    "İndirilenler" to File(root, "Download"),
+                    "K-Share" to File(root, "Download/K-Share"),
+                    "Kamera" to File(root, "DCIM"),
+                    "Belgeler" to File(root, "Documents"),
+                ).forEach { (label, f) ->
+                    FilterChip(selected = dir == f, onClick = { dir = f }, label = { Text(label) })
+                }
+            }
+        }
+        item {
+            Text(
+                dir.absolutePath.removePrefix(root.absolutePath).ifEmpty { "/" },
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
+        if (dir != root) {
+            item {
+                ElevatedCard(
+                    onClick = { dir = dir.parentFile ?: root },
+                    shape = MaterialTheme.shapes.large,
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("⬆  Üst klasör", Modifier.padding(16.dp)) }
+            }
+        }
+
+        val list = entries
+        if (list == null) {
+            item { LoadingIndicator(Modifier.size(40.dp)) }
+        } else if (list.isEmpty()) {
+            item { Text("Bu klasör boş ya da erişim yok.", style = MaterialTheme.typography.bodyMedium) }
+        } else {
+            items(list, key = { it.file.path }) { e ->
+                EntryRow(
+                    e,
+                    onOpenDir = { dir = e.file },
+                    onSend = { vm.setSelected(listOf(Uri.fromFile(e.file))) },
+                    onDelete = { deleting = e },
+                    onRename = { renaming = e },
+                )
+            }
+        }
+    }
+
+    deleting?.let { e ->
+        AlertDialog(
+            onDismissRequest = { deleting = null },
+            title = { Text("Silinsin mi?") },
+            text = { Text(e.name) },
+            confirmButton = {
+                Button(onClick = {
+                    FileBrowser.delete(e.file)
+                    deleting = null
+                    tick++
+                }) { Text("Sil") }
+            },
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text("İptal") } },
+        )
+    }
+
+    renaming?.let { e ->
+        var text by remember(e) { mutableStateOf(e.name) }
+        AlertDialog(
+            onDismissRequest = { renaming = null },
+            title = { Text("Yeniden adlandır") },
+            text = { OutlinedTextField(value = text, onValueChange = { text = it }, singleLine = true) },
+            confirmButton = {
+                Button(onClick = {
+                    if (!FileBrowser.rename(e.file, text.trim())) {
+                        Toast.makeText(ctx, "Ad değiştirilemedi", Toast.LENGTH_SHORT).show()
+                    }
+                    renaming = null
+                    tick++
+                }) { Text("Kaydet") }
+            },
+            dismissButton = { TextButton(onClick = { renaming = null }) { Text("İptal") } },
+        )
+    }
+}
+
+@Composable
+private fun EntryRow(
+    e: FileEntry,
+    onOpenDir: () -> Unit,
+    onSend: () -> Unit,
+    onDelete: () -> Unit,
+    onRename: () -> Unit,
+) {
+    val ctx = LocalContext.current
+    var menu by remember { mutableStateOf(false) }
+    val isApk = e.name.endsWith(".apk", ignoreCase = true)
+
+    fun open() {
+        FileActions.open(ctx, e.file)?.let { Toast.makeText(ctx, it, Toast.LENGTH_LONG).show() }
+    }
+
+    ElevatedCard(
+        onClick = { if (e.isDir) onOpenDir() else open() },
+        shape = MaterialTheme.shapes.large,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            Modifier.padding(start = 14.dp, top = 8.dp, bottom = 8.dp, end = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            FileAvatar(e)
+            Column(Modifier.weight(1f)) {
+                Text(e.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(if (e.isDir) "Klasör" else FileStore.sizeText(e.size), style = MaterialTheme.typography.bodySmall)
+            }
+            Box {
+                IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "Menü") }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    if (!e.isDir) {
+                        DropdownMenuItem(
+                            text = { Text(if (isApk) "Yükle" else "Aç") },
+                            onClick = { menu = false; open() },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Paylaş") },
+                            onClick = {
+                                menu = false
+                                FileActions.share(ctx, e.file)?.let { Toast.makeText(ctx, it, Toast.LENGTH_SHORT).show() }
+                            },
+                        )
+                        DropdownMenuItem(text = { Text("K-Share ile gönder") }, onClick = { menu = false; onSend() })
+                    }
+                    DropdownMenuItem(text = { Text("Yeniden adlandır") }, onClick = { menu = false; onRename() })
+                    DropdownMenuItem(text = { Text("Sil") }, onClick = { menu = false; onDelete() })
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FileAvatar(e: FileEntry) {
+    val ctx = LocalContext.current
+    val thumb by produceState<Bitmap?>(initialValue = null, e.file.path) {
+        value = if (e.isDir) null else withContext(Dispatchers.IO) {
+            Thumbs.load(ctx, Uri.fromFile(e.file), e.name, 128)
+        }
+    }
+    Box(
+        Modifier
+            .size(48.dp)
+            .clip(MaterialShapes.Cookie9Sided.toShape())
+            .background(MaterialTheme.colorScheme.primaryContainer),
+        contentAlignment = Alignment.Center,
+    ) {
+        val bmp = thumb
+        if (bmp != null) {
+            Image(bmp.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        } else if (e.isDir) {
+            Text("📁")
+        } else {
+            Text(
+                e.name.substringAfterLast('.', "?").take(4).uppercase(),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+            )
+        }
+    }
+}
