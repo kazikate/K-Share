@@ -2,12 +2,11 @@
 
 package com.kshare.phone
 
-import android.content.Context
-import android.content.Intent
 import android.net.Uri
-import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -38,16 +37,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kshare.core.FileStore
 import com.kshare.core.KSharePermissions
 import com.kshare.core.KShareViewModel
 import com.kshare.core.Peer
-import com.kshare.core.SavedFile
 import com.kshare.core.ShareState
 import com.kshare.core.Stage
 import com.kshare.core.Tab
+import com.kshare.core.TransferItem
 
 @Composable
 fun PhoneApp(vm: KShareViewModel) {
@@ -55,10 +55,8 @@ fun PhoneApp(vm: KShareViewModel) {
     val state by vm.state.collectAsStateWithLifecycle()
     val selected by vm.selected.collectAsStateWithLifecycle()
     val tab by vm.tab.collectAsStateWithLifecycle()
-    val files by vm.files.collectAsStateWithLifecycle()
     val deviceName by vm.deviceNameFlow.collectAsStateWithLifecycle()
     var showName by remember { mutableStateOf(false) }
-    var toDelete by remember { mutableStateOf<SavedFile?>(null) }
 
     var granted by remember { mutableStateOf(KSharePermissions.granted(ctx)) }
     val permLauncher = rememberLauncherForActivityResult(
@@ -72,12 +70,10 @@ fun PhoneApp(vm: KShareViewModel) {
     LaunchedEffect(granted, tab) {
         if (tab == Tab.Files) {
             vm.stop()
-            vm.refreshFiles()
         } else if (granted) {
             if (tab == Tab.Send) vm.startSending() else vm.startReceiving()
         }
     }
-    LaunchedEffect(state.received.size) { vm.refreshFiles() }
 
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     Scaffold(
@@ -90,7 +86,7 @@ fun PhoneApp(vm: KShareViewModel) {
                         when (tab) {
                             Tab.Send -> "Yakındaki cihaza gönder"
                             Tab.Receive -> "Görünürsün: $deviceName"
-                            Tab.Files -> "Alınan dosyalar"
+                            Tab.Files -> "Dosya yöneticisi"
                         },
                     )
                 },
@@ -114,40 +110,43 @@ fun PhoneApp(vm: KShareViewModel) {
             }
         },
     ) { pad ->
-        LazyColumn(
-            contentPadding = PaddingValues(
-                start = 16.dp, end = 16.dp, top = pad.calculateTopPadding() + 8.dp,
-                bottom = pad.calculateBottomPadding() + 96.dp,
-            ),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            item { TabToggle(tab) { vm.setTab(it) } }
+        if (tab == Tab.Files) {
+            FileManager(
+                vm = vm,
+                contentPadding = PaddingValues(
+                    start = 16.dp, end = 16.dp, top = pad.calculateTopPadding() + 8.dp,
+                    bottom = pad.calculateBottomPadding() + 16.dp,
+                ),
+            ) { TabToggle(tab) { vm.setTab(it) } }
+        } else {
+            LazyColumn(
+                contentPadding = PaddingValues(
+                    start = 16.dp, end = 16.dp, top = pad.calculateTopPadding() + 8.dp,
+                    bottom = pad.calculateBottomPadding() + 96.dp,
+                ),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                item { TabToggle(tab) { vm.setTab(it) } }
 
-            if (!granted && tab != Tab.Files) {
-                item {
-                    Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge) {
-                        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Text("Yakındaki cihazları bulmak için izin gerekli", style = MaterialTheme.typography.titleMedium)
-                            Button(onClick = { permLauncher.launch(KSharePermissions.required()) }) { Text("İzin ver") }
+                if (!granted) {
+                    item {
+                        Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge) {
+                            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Text("Yakındaki cihazları bulmak için izin gerekli", style = MaterialTheme.typography.titleMedium)
+                                Button(onClick = { permLauncher.launch(KSharePermissions.required()) }) { Text("İzin ver") }
+                            }
                         }
                     }
                 }
-            }
-            if (tab != Tab.Files) {
                 state.error?.let { err ->
                     item { Text(err, color = MaterialTheme.colorScheme.error) }
                 }
-            }
 
-            when (tab) {
-                Tab.Send -> sendItems(state, selected, onPeer = { vm.sendTo(it) }, onAgain = { vm.startSending() })
-                Tab.Receive -> receiveItems(state, deviceName)
-                Tab.Files -> fileItems(
-                    files,
-                    onOpen = { openFile(ctx, it) },
-                    onShare = { shareFile(ctx, it) },
-                    onDelete = { toDelete = it },
-                )
+                when (tab) {
+                    Tab.Send -> sendItems(state, selected, onPeer = { vm.sendTo(it) }, onAgain = { vm.startSending() })
+                    Tab.Receive -> receiveItems(state, deviceName)
+                    Tab.Files -> Unit
+                }
             }
         }
     }
@@ -159,16 +158,6 @@ fun PhoneApp(vm: KShareViewModel) {
             text = { Text("Eşleşme kodu: ${req.code}") },
             confirmButton = { Button(onClick = vm::accept) { Text("Kabul et") } },
             dismissButton = { TextButton(onClick = vm::decline) { Text("Reddet") } },
-        )
-    }
-
-    toDelete?.let { f ->
-        AlertDialog(
-            onDismissRequest = { toDelete = null },
-            title = { Text("Silinsin mi?") },
-            text = { Text(f.name) },
-            confirmButton = { Button(onClick = { vm.deleteFile(f); toDelete = null }) { Text("Sil") } },
-            dismissButton = { TextButton(onClick = { toDelete = null }) { Text("İptal") } },
         )
     }
 
@@ -188,8 +177,20 @@ private fun LazyListScope.sendItems(
     onPeer: (Peer) -> Unit,
     onAgain: () -> Unit,
 ) {
-    if (state.stage == Stage.Connecting || state.stage == Stage.Transferring || state.stage == Stage.Done) {
-        item { TransferCard(state, onAgain) }
+    val inTransfer = state.stage == Stage.Connecting || state.stage == Stage.Transferring || state.stage == Stage.Done
+    if (inTransfer) {
+        if (state.stage == Stage.Connecting) item { Searching("Bağlanıyor…") }
+        items(state.transfers, key = { it.id }) { TransferRow(it) }
+        if (state.stage == Stage.Done) {
+            item {
+                Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge) {
+                    Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text("Gönderildi (${state.sentCount} dosya)", style = MaterialTheme.typography.titleMedium)
+                        Button(onClick = onAgain) { Text("Yeni gönderim") }
+                    }
+                }
+            }
+        }
     } else {
         item { Text("Yakındaki cihazlar", style = MaterialTheme.typography.titleMedium) }
         if (state.peers.isEmpty()) {
@@ -207,101 +208,34 @@ private fun LazyListScope.sendItems(
 private fun LazyListScope.receiveItems(state: ShareState, deviceName: String) {
     item {
         Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge) {
-            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (state.stage == Stage.Transferring) {
-                    Text(state.progress?.fileName ?: "Alınıyor…", style = MaterialTheme.typography.titleMedium)
-                    LinearWavyProgressIndicator(
-                        progress = { state.progress?.fraction ?: 0f },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                } else {
-                    Searching("Görünürsün: $deviceName")
-                }
+            Column(Modifier.padding(20.dp)) {
+                Searching("Görünürsün: $deviceName")
             }
         }
     }
-    if (state.received.isNotEmpty()) {
+    if (state.transfers.isNotEmpty()) {
         item { Text("Alınanlar", style = MaterialTheme.typography.titleMedium) }
-        items(state.received, key = { it.time.toString() + it.name }) { f ->
-            ElevatedCard(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large) {
-                Text(f.name, Modifier.padding(16.dp))
-            }
-        }
+        items(state.transfers, key = { it.id }) { TransferRow(it) }
     }
 }
 
-private fun LazyListScope.fileItems(
-    files: List<SavedFile>,
-    onOpen: (SavedFile) -> Unit,
-    onShare: (SavedFile) -> Unit,
-    onDelete: (SavedFile) -> Unit,
-) {
-    if (files.isEmpty()) {
-        item {
+@Composable
+private fun TransferRow(t: TransferItem) {
+    val p by animateFloatAsState(targetValue = t.fraction, animationSpec = tween(300), label = "progress")
+    ElevatedCard(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(t.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            LinearWavyProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
             Text(
-                "Henüz alınmış dosya yok. Alınan dosyalar İndirilenler/K-Share klasörüne kaydedilir.",
-                style = MaterialTheme.typography.bodyMedium,
+                if (t.total > 0) {
+                    "${FileStore.sizeText(if (t.finished) t.total else t.done)} / ${FileStore.sizeText(t.total)}  •  %${(t.fraction * 100).toInt()}"
+                } else {
+                    "Bekleniyor…"
+                },
+                style = MaterialTheme.typography.bodySmall,
             )
         }
     }
-    items(files, key = { it.uri.toString() }) { f ->
-        ElevatedCard(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
-                    Box(
-                        Modifier
-                            .size(52.dp)
-                            .clip(MaterialShapes.Cookie9Sided.toShape())
-                            .background(MaterialTheme.colorScheme.primaryContainer),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            f.name.substringAfterLast('.', "?").take(4).uppercase(),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        )
-                    }
-                    Column {
-                        Text(f.name, style = MaterialTheme.typography.titleMedium, maxLines = 2)
-                        Text(FileStore.sizeText(f.size), style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(onClick = { onOpen(f) }) { Text("Aç") }
-                    TextButton(onClick = { onShare(f) }) { Text("Paylaş") }
-                    TextButton(
-                        onClick = { onDelete(f) },
-                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                    ) { Text("Sil") }
-                }
-            }
-        }
-    }
-}
-
-private fun openFile(ctx: Context, f: SavedFile) {
-    val mime = ctx.contentResolver.getType(f.uri) ?: "*/*"
-    val intent = Intent(Intent.ACTION_VIEW)
-        .setDataAndType(f.uri, mime)
-        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    try {
-        ctx.startActivity(intent)
-    } catch (_: Exception) {
-        Toast.makeText(ctx, "Bu dosyayı açacak uygulama yok", Toast.LENGTH_SHORT).show()
-    }
-}
-
-private fun shareFile(ctx: Context, f: SavedFile) {
-    val mime = ctx.contentResolver.getType(f.uri) ?: "*/*"
-    val intent = Intent(Intent.ACTION_SEND).apply {
-        type = mime
-        putExtra(Intent.EXTRA_STREAM, f.uri)
-        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    }
-    ctx.startActivity(Intent.createChooser(intent, null))
 }
 
 @Composable
@@ -378,27 +312,6 @@ private fun PeerCard(peer: Peer, enabled: Boolean, onClick: () -> Unit) {
             Column {
                 Text(peer.name, style = MaterialTheme.typography.titleMedium)
                 Text("Dokun ve gönder", style = MaterialTheme.typography.bodySmall)
-            }
-        }
-    }
-}
-
-@Composable
-private fun TransferCard(state: ShareState, onAgain: () -> Unit) {
-    Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge) {
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (state.stage == Stage.Done) {
-                Text("Gönderildi (${state.sentCount} dosya)", style = MaterialTheme.typography.titleMedium)
-                Button(onClick = onAgain) { Text("Yeni gönderim") }
-            } else {
-                Text(
-                    if (state.stage == Stage.Connecting) "Bağlanıyor…" else state.progress?.fileName ?: "Gönderiliyor…",
-                    style = MaterialTheme.typography.titleMedium,
-                )
-                LinearWavyProgressIndicator(
-                    progress = { state.progress?.fraction ?: 0f },
-                    modifier = Modifier.fillMaxWidth(),
-                )
             }
         }
     }
