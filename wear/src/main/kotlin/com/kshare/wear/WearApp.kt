@@ -1,17 +1,25 @@
 package com.kshare.wear
 
+import android.graphics.Bitmap
+import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.plus
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,6 +27,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
@@ -30,20 +39,24 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumnItemScope
@@ -53,22 +66,29 @@ import androidx.wear.compose.material3.*
 import androidx.wear.compose.material3.lazy.TransformationSpec
 import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import androidx.wear.compose.material3.lazy.transformedHeight
+import com.kshare.core.FileActions
+import com.kshare.core.FileBrowser
+import com.kshare.core.FileEntry
 import com.kshare.core.FileStore
+import com.kshare.core.IncomingRequest
 import com.kshare.core.KSharePermissions
 import com.kshare.core.KShareViewModel
 import com.kshare.core.Peer
-import com.kshare.core.SavedFile
 import com.kshare.core.ShareState
 import com.kshare.core.Stage
+import com.kshare.core.Thumbs
+import com.kshare.core.TransferItem
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
-private enum class Screen { Home, Pick, Peers, Receive, Saved, Name }
+private enum class Screen { Home, Pick, Peers, Receive, Files, Name }
 
 @Composable
 fun WearApp(vm: KShareViewModel) {
     val ctx = LocalContext.current
     val state by vm.state.collectAsStateWithLifecycle()
     val selected by vm.selected.collectAsStateWithLifecycle()
-    val files by vm.files.collectAsStateWithLifecycle()
     val name by vm.deviceNameFlow.collectAsStateWithLifecycle()
     var screen by remember { mutableStateOf(Screen.Home) }
     var granted by remember { mutableStateOf(KSharePermissions.granted(ctx)) }
@@ -88,19 +108,19 @@ fun WearApp(vm: KShareViewModel) {
             else -> Unit
         }
     }
-    LaunchedEffect(state.received.size) { vm.refreshFiles() }
     BackHandler(enabled = screen != Screen.Home) {
         vm.stop()
         screen = Screen.Home
     }
 
-    AppScaffold {
+    // timeText = {} → üstteki saat/durum çubuğu kalkar
+    AppScaffold(timeText = {}) {
         when (screen) {
             Screen.Home -> HomeScreen(
                 name = name,
                 onSend = { screen = Screen.Pick },
                 onReceive = { screen = Screen.Receive },
-                onFiles = { screen = Screen.Saved },
+                onFiles = { screen = Screen.Files },
                 onName = { screen = Screen.Name },
             )
             Screen.Pick -> PickScreen(
@@ -119,11 +139,8 @@ fun WearApp(vm: KShareViewModel) {
                 onAccept = vm::accept,
                 onDecline = vm::decline,
             )
-            Screen.Saved -> SavedScreen(
-                files = files,
-                onRefresh = vm::refreshFiles,
-                onSend = { f -> vm.selectOnly(f.uri); screen = Screen.Peers },
-                onDelete = vm::deleteFile,
+            Screen.Files -> FilesScreen(
+                onSendUri = { uri -> vm.selectOnly(uri); screen = Screen.Peers },
             )
             Screen.Name -> NameScreen(
                 current = name,
@@ -143,13 +160,14 @@ private fun ListScreen(
 ) {
     val listState = rememberTransformingLazyColumnState()
     val spec = rememberTransformationSpec()
-    val body: @Composable (PaddingValues) -> Unit = { padding ->
+    val body: @Composable (androidx.compose.foundation.layout.PaddingValues) -> Unit = { padding ->
         TransformingLazyColumn(state = listState, contentPadding = padding) { content(this, spec) }
     }
+    // scrollIndicator = {} → sağdaki kaydırma göstergesi kalkar
     if (edgeButton != null) {
-        ScreenScaffold(scrollState = listState, edgeButton = edgeButton) { body(it) }
+        ScreenScaffold(scrollState = listState, scrollIndicator = {}, edgeButton = edgeButton) { body(it) }
     } else {
-        ScreenScaffold(scrollState = listState) { body(it) }
+        ScreenScaffold(scrollState = listState, scrollIndicator = {}) { body(it) }
     }
 }
 
@@ -181,24 +199,114 @@ private fun TransformingLazyColumnItemScope.KButton(
     )
 }
 
-/** Ortada dönen şekil + dosya adı; istenirse ekran çerçevesinde ilerleme çubuğu. */
+/** Ortada dönen şekil + başlık. */
 @Composable
-private fun TransferView(title: String, fraction: Float?, showBezel: Boolean) {
-    Box(Modifier.fillMaxSize()) {
+private fun LoaderView(title: String) {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(
-            Modifier.align(Alignment.Center).padding(horizontal = 28.dp),
+            Modifier.padding(horizontal = 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
         ) {
-            ExpressiveLoader(Modifier.size(104.dp))
+            ExpressiveLoader(Modifier.size(120.dp))
             Spacer(Modifier.height(10.dp))
-            Text(title, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (fraction != null) {
-                Text("%${(fraction * 100).toInt()}", style = MaterialTheme.typography.labelMedium)
-            }
+            Text(title, textAlign = TextAlign.Center, maxLines = 3, overflow = TextOverflow.Ellipsis)
         }
-        if (showBezel && fraction != null) {
-            CircularProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxSize().padding(2.dp))
+    }
+}
+
+/** Dosya pill'i: solda simge (resim/APK simgesi) + üstünde dim'li yüzde. */
+@Composable
+private fun TransformingLazyColumnItemScope.FilePill(spec: TransformationSpec, t: TransferItem) {
+    val ctx = LocalContext.current
+    val thumb by produceState<Bitmap?>(initialValue = null, t.uri) {
+        val u = t.uri
+        value = if (u == null) null else withContext(Dispatchers.IO) {
+            Thumbs.load(ctx, Uri.parse(u), t.name, 96)
+        }
+    }
+    val pct = (t.fraction * 100).toInt()
+    val sizeLine = when {
+        t.total <= 0 -> "…"
+        t.finished -> FileStore.sizeText(t.total)
+        else -> "${FileStore.sizeText(t.done)} / ${FileStore.sizeText(t.total)}"
+    }
+
+    Button(
+        onClick = {},
+        modifier = Modifier
+            .fillMaxWidth()
+            .transformedHeight(this, spec)
+            .padding(horizontal = 14.dp),
+        colors = ButtonDefaults.filledTonalButtonColors(),
+        transformation = SurfaceTransformation(spec),
+        icon = {
+            Box(Modifier.size(40.dp).clip(CircleShape), contentAlignment = Alignment.Center) {
+                val bmp = thumb
+                if (bmp != null) {
+                    Image(
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Box(
+                        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.primaryContainer),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            t.name.substringAfterLast('.', "?").take(4).uppercase(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            maxLines = 1,
+                        )
+                    }
+                }
+                // dim + yüzde / tamamlandı işareti
+                Box(
+                    Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (t.finished) {
+                        Icon(Icons.Filled.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+                    } else {
+                        Text("%$pct", style = MaterialTheme.typography.labelSmall, color = Color.White, maxLines = 1)
+                    }
+                }
+            }
+        },
+        secondaryLabel = { Text(sizeLine, maxLines = 1) },
+        label = { Text(t.name, maxLines = 1) },
+    )
+}
+
+/** Dosya pill'leri + çerçevede canlı genel ilerleme çubuğu (kaydırmaya bağlı değil). */
+@Composable
+private fun TransferView(state: ShareState, onDone: (() -> Unit)?) {
+    val active = state.stage == Stage.Transferring && state.transfers.any { !it.finished }
+    val progress by animateFloatAsState(targetValue = state.overall, animationSpec = tween(350), label = "overall")
+    val sendingNow = state.transfers.firstOrNull()?.sending == true
+    val pct = (state.overall * 100).toInt()
+    val headerText = if (active) (if (sendingNow) "Gönderiliyor" else "Alınıyor") + " %$pct" else "Tamamlandı"
+
+    val content: TransformingLazyColumnScope.(TransformationSpec) -> Unit = { spec ->
+        item { KHeader(spec, headerText) }
+        for (t in state.transfers) {
+            item(key = t.id) { FilePill(spec, t) }
+        }
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        if (onDone != null && state.stage == Stage.Done) {
+            ListScreen(edgeButton = { EdgeButton(onClick = onDone) { Text("Bitti") } }, content = content)
+        } else {
+            ListScreen(content = content)
+        }
+        AnimatedVisibility(visible = active, enter = fadeIn(), exit = fadeOut()) {
+            CircularProgressIndicator(
+                progress = { progress },
+                modifier = Modifier.fillMaxSize().padding(2.dp),
+            )
         }
     }
 }
@@ -235,6 +343,7 @@ private fun HomeScreen(
             KButton(
                 spec, onClick = onFiles, tonal = true,
                 icon = { Icon(Icons.Filled.Menu, contentDescription = null) },
+                secondary = { Text("Tüm dosyalar") },
                 label = { Text("Dosyalar") },
             )
         }
@@ -251,8 +360,8 @@ private fun HomeScreen(
 
 @Composable
 private fun PickScreen(
-    selected: List<android.net.Uri>,
-    onToggle: (android.net.Uri) -> Unit,
+    selected: List<Uri>,
+    onToggle: (Uri) -> Unit,
     onNext: () -> Unit,
 ) {
     val ctx = LocalContext.current
@@ -266,7 +375,7 @@ private fun PickScreen(
         if (files.isEmpty()) {
             item {
                 Text(
-                    "Dosya bulunamadı. Medya iznini kontrol et.",
+                    "Dosya bulunamadı. Medya iznini kontrol et ya da Dosyalar'dan gönder.",
                     textAlign = TextAlign.Center,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -288,20 +397,9 @@ private fun PickScreen(
 
 @Composable
 private fun PeersScreen(state: ShareState, onPick: (Peer) -> Unit, onDone: () -> Unit) {
-    when (state.stage) {
-        Stage.Connecting, Stage.Transferring -> TransferView(
-            title = if (state.stage == Stage.Connecting) "Bağlanıyor…" else state.progress?.fileName ?: "Gönderiliyor…",
-            fraction = state.progress?.fraction,
-            showBezel = true,
-        )
-        Stage.Done -> ListScreen(
-            edgeButton = { EdgeButton(onClick = onDone) { Text("Bitti") } },
-        ) { spec ->
-            item { KHeader(spec, "Gönderildi") }
-            item {
-                Text("${state.sentCount} dosya", textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
-            }
-        }
+    when {
+        state.stage == Stage.Connecting -> LoaderView("Bağlanıyor…")
+        state.stage == Stage.Transferring || state.stage == Stage.Done -> TransferView(state, onDone)
         else -> ListScreen { spec ->
             item { KHeader(spec, "Cihaz seç") }
             if (state.peers.isEmpty()) {
@@ -325,119 +423,72 @@ private fun PeersScreen(state: ShareState, onPick: (Peer) -> Unit, onDone: () ->
 
 @Composable
 private fun ReceiveScreen(state: ShareState, name: String, onAccept: () -> Unit, onDecline: () -> Unit) {
-    val listState = rememberTransformingLazyColumnState()
-    val spec = rememberTransformationSpec()
-    val scrolled by remember { derivedStateOf { listState.canScrollBackward } }
-
     val inc = state.incoming
-    val busy = state.stage == Stage.Transferring
-    val fraction = state.progress?.fraction
-    val title = when {
-        inc != null -> "${inc.name} dosya göndermek istiyor"
-        busy -> state.progress?.fileName ?: "Alınıyor…"
-        else -> "Görünürsün\n$name"
-    }
-    val heroHeight = (LocalConfiguration.current.screenHeightDp * 0.8f).dp
-
-    Box(Modifier.fillMaxSize()) {
-        ScreenScaffold(scrollState = listState) { padding ->
-            TransformingLazyColumn(state = listState, contentPadding = padding) {
-                item {
-                    Column(
-                        Modifier.fillMaxWidth().height(heroHeight),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center,
-                    ) {
-                        ExpressiveLoader(Modifier.size(120.dp))
-                        Spacer(Modifier.height(10.dp))
-                        Text(
-                            title,
-                            textAlign = TextAlign.Center,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 24.dp),
-                        )
-                        if (inc != null) {
-                            Text("Kod: ${inc.code}", style = MaterialTheme.typography.labelMedium)
-                        } else if (busy && fraction != null) {
-                            Text("%${(fraction * 100).toInt()}", style = MaterialTheme.typography.labelMedium)
-                        }
-                    }
-                }
-                if (inc != null) {
-                    item { KButton(spec, onClick = onAccept, label = { Text("Kabul et") }) }
-                    item { KButton(spec, onClick = onDecline, tonal = true, label = { Text("Reddet") }) }
-                }
-                if (busy && state.progress != null) {
-                    item {
-                        KButton(
-                            spec, onClick = {}, tonal = true,
-                            secondary = { Text("%${((fraction ?: 0f) * 100).toInt()}") },
-                            label = { Text(state.progress?.fileName ?: "", maxLines = 1) },
-                        )
-                    }
-                }
-                if (state.received.isNotEmpty()) {
-                    item { KHeader(spec, "Alınanlar") }
-                    for (f in state.received) {
-                        item {
-                            KButton(
-                                spec, onClick = {}, tonal = true,
-                                icon = { Icon(Icons.Filled.Check, contentDescription = null) },
-                                label = { Text(f.name, maxLines = 1) },
-                            )
-                        }
-                    }
-                }
-                state.error?.let { err ->
-                    item { Text(err, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()) }
-                }
-            }
-        }
-        AnimatedVisibility(
-            visible = scrolled && busy && fraction != null,
-            enter = fadeIn(),
-            exit = fadeOut(),
-        ) {
-            CircularProgressIndicator(
-                progress = { fraction ?: 0f },
-                modifier = Modifier.fillMaxSize().padding(2.dp),
-            )
+    val hasTransfers = state.transfers.isNotEmpty()
+    if (inc != null) {
+        IncomingView(inc, onAccept, onDecline)
+    } else {
+        Box(Modifier.fillMaxSize()) {
+            // Dosya gelmeye başlayınca animasyon küçülüp kaybolur
+            AnimatedVisibility(
+                visible = !hasTransfers,
+                enter = fadeIn(),
+                exit = fadeOut(tween(250)) + scaleOut(animationSpec = tween(350), targetScale = 0.3f),
+            ) { LoaderView("Görünürsün\n$name") }
+            // ...ve yerine dosya pill'leri gelir
+            AnimatedVisibility(
+                visible = hasTransfers,
+                enter = fadeIn(tween(350, delayMillis = 150)) +
+                    scaleIn(animationSpec = tween(350, delayMillis = 150), initialScale = 0.85f),
+                exit = fadeOut(),
+            ) { TransferView(state, onDone = null) }
         }
     }
 }
 
 @Composable
-private fun SavedScreen(
-    files: List<SavedFile>,
-    onRefresh: () -> Unit,
-    onSend: (SavedFile) -> Unit,
-    onDelete: (SavedFile) -> Unit,
-) {
-    var detail by remember { mutableStateOf<SavedFile?>(null) }
-    LaunchedEffect(Unit) { onRefresh() }
-    BackHandler(enabled = detail != null) { detail = null }
-
-    val d = detail
-    if (d == null) {
-        ListScreen { spec ->
-            item { KHeader(spec, "Dosyalar") }
-            if (files.isEmpty()) {
-                item {
-                    Text("Alınmış dosya yok", textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
-                }
-            }
-            for (f in files) {
-                item {
-                    KButton(
-                        spec, onClick = { detail = f }, tonal = true,
-                        secondary = { Text(FileStore.sizeText(f.size)) },
-                        label = { Text(f.name, maxLines = 1) },
-                    )
-                }
+private fun IncomingView(inc: IncomingRequest, onAccept: () -> Unit, onDecline: () -> Unit) {
+    ListScreen { spec ->
+        item {
+            Column(
+                Modifier.fillMaxWidth().padding(top = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                ExpressiveLoader(Modifier.size(72.dp))
+                Spacer(Modifier.height(8.dp))
+                Text("${inc.name} dosya göndermek istiyor", textAlign = TextAlign.Center)
+                Text("Kod: ${inc.code}", style = MaterialTheme.typography.labelMedium)
             }
         }
-    } else {
+        item { KButton(spec, onClick = onAccept, label = { Text("Kabul et") }) }
+        item { KButton(spec, onClick = onDecline, tonal = true, label = { Text("Reddet") }) }
+    }
+}
+
+@Composable
+private fun FilesScreen(onSendUri: (Uri) -> Unit) {
+    val ctx = LocalContext.current
+    val root = remember { FileBrowser.root }
+    var access by remember { mutableStateOf(FileBrowser.hasAllFilesAccess()) }
+    var dir by remember { mutableStateOf(root) }
+    var detail by remember { mutableStateOf<File?>(null) }
+    var tick by remember { mutableIntStateOf(0) }
+
+    LifecycleResumeEffect(Unit) {
+        access = FileBrowser.hasAllFilesAccess()
+        tick++
+        onPauseOrDispose { }
+    }
+    BackHandler(enabled = detail != null || dir != root) {
+        if (detail != null) detail = null else dir = dir.parentFile ?: root
+    }
+    val entries by produceState<List<FileEntry>?>(initialValue = null, dir, tick) {
+        value = withContext(Dispatchers.IO) { FileBrowser.list(dir) }
+    }
+
+    val d = detail
+    if (d != null) {
+        val isApk = d.name.endsWith(".apk", ignoreCase = true)
         ListScreen { spec ->
             item { KHeader(spec, "Dosya") }
             item {
@@ -445,17 +496,67 @@ private fun SavedScreen(
             }
             item {
                 KButton(
-                    spec, onClick = { onSend(d) },
+                    spec,
+                    onClick = {
+                        FileActions.open(ctx, d)?.let { Toast.makeText(ctx, it, Toast.LENGTH_LONG).show() }
+                    },
+                    icon = { Icon(Icons.Filled.Check, contentDescription = null) },
+                    label = { Text(if (isApk) "Yükle" else "Aç") },
+                )
+            }
+            item {
+                KButton(
+                    spec, onClick = { onSendUri(Uri.fromFile(d)) }, tonal = true,
                     icon = { Icon(Icons.Filled.Share, contentDescription = null) },
                     label = { Text("Telefona gönder") },
                 )
             }
             item {
                 KButton(
-                    spec, onClick = { onDelete(d); detail = null }, tonal = true,
+                    spec, onClick = { FileBrowser.delete(d); detail = null; tick++ }, tonal = true,
                     icon = { Icon(Icons.Filled.Delete, contentDescription = null) },
                     label = { Text("Sil") },
                 )
+            }
+        }
+    } else {
+        ListScreen { spec ->
+            item { KHeader(spec, if (dir == root) "Depolama" else dir.name) }
+            if (!access) {
+                item {
+                    KButton(
+                        spec,
+                        onClick = {
+                            try {
+                                ctx.startActivity(FileBrowser.accessIntent(ctx.packageName))
+                            } catch (_: Exception) {
+                                Toast.makeText(ctx, "Bu saatte izin ekranı açılamadı", Toast.LENGTH_LONG).show()
+                            }
+                        },
+                        tonal = true,
+                        icon = { Icon(Icons.Filled.Settings, contentDescription = null) },
+                        secondary = { Text("Tüm dosyaları gör") },
+                        label = { Text("Erişim ver") },
+                    )
+                }
+            }
+            val list = entries
+            if (list == null) {
+                item { Text("Yükleniyor…", textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()) }
+            } else if (list.isEmpty()) {
+                item { Text("Boş ya da erişim yok", textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()) }
+            } else {
+                for (e in list) {
+                    item(key = e.file.path) {
+                        KButton(
+                            spec,
+                            onClick = { if (e.isDir) dir = e.file else detail = e.file },
+                            tonal = true,
+                            secondary = { Text(if (e.isDir) "Klasör" else FileStore.sizeText(e.size), maxLines = 1) },
+                            label = { Text(e.name, maxLines = 1) },
+                        )
+                    }
+                }
             }
         }
     }
