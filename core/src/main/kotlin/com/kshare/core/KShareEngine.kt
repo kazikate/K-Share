@@ -33,7 +33,7 @@ import kotlinx.coroutines.withContext
  * Discovery/handshake over BLE, then the connection is upgraded to Wi-Fi
  * (P2P_POINT_TO_POINT = highest bandwidth strategy) for the actual payload.
  */
-class KShareEngine(context: Context, private val deviceName: String) {
+class KShareEngine(context: Context, var deviceName: String) {
 
     private val app = context.applicationContext
     private val client: ConnectionsClient = Nearby.getConnectionsClient(app)
