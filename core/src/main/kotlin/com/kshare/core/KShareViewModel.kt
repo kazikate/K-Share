@@ -69,8 +69,15 @@ class KShareViewModel(app: Application) : AndroidViewModel(app) {
         refreshFiles()
     }
 
-    fun startSending() = engine.startDiscovery()
-    fun startReceiving() = engine.startReceiving()
+        fun startSending() {
+        engine.clearTransfers()
+        engine.startDiscovery()
+    }
+
+    fun startReceiving() {
+        engine.clearTransfers()
+        engine.startReceiving()
+    }
     fun sendTo(peer: Peer) = engine.sendTo(peer.id, _selected.value)
     fun accept() = engine.accept()
     fun decline() = engine.decline()
