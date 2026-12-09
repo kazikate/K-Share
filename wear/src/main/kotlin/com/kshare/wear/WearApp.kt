@@ -15,7 +15,6 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
@@ -77,6 +76,7 @@ import com.kshare.core.ShareState
 import com.kshare.core.Stage
 import com.kshare.core.Thumbs
 import com.kshare.core.TransferItem
+import com.kshare.core.WifiHelper
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -91,6 +91,8 @@ fun WearApp(vm: KShareViewModel) {
     val name by vm.deviceNameFlow.collectAsStateWithLifecycle()
     var screen by remember { mutableStateOf(Screen.Home) }
     var granted by remember { mutableStateOf(KSharePermissions.granted(ctx)) }
+    var wifiOn by remember { mutableStateOf(WifiHelper.isEnabled(ctx)) }
+    var resumeTick by remember { mutableIntStateOf(0) }
 
     val permLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
@@ -99,14 +101,21 @@ fun WearApp(vm: KShareViewModel) {
     LaunchedEffect(Unit) {
         if (!granted) permLauncher.launch(KSharePermissions.required() + mediaPermissions())
     }
-    LaunchedEffect(screen, granted) {
-        if (!granted) return@LaunchedEffect
-        when (screen) {
-            Screen.Peers -> vm.startSending()
-            Screen.Receive -> vm.startReceiving()
-            else -> Unit
-        }
+
+    // Wi-Fi ayarlarından dönünce Wi-Fi durumunu yenile ve bağlantıyı yeniden başlat
+    LifecycleResumeEffect(Unit) {
+        wifiOn = WifiHelper.isEnabled(ctx)
+        resumeTick++
+        onPauseOrDispose { }
     }
+    LaunchedEffect(screen, granted, resumeTick) {
+        if (!granted) return@LaunchedEffect
+        val s = vm.state.value.stage
+        val idle = s == Stage.Idle || s == Stage.Advertising || s == Stage.Discovering
+        if (idle && screen == Screen.Peers) vm.startSending()
+        if (idle && screen == Screen.Receive) vm.startReceiving()
+    }
+
     BackHandler(enabled = screen != Screen.Home) {
         vm.stop()
         screen = Screen.Home
@@ -117,6 +126,8 @@ fun WearApp(vm: KShareViewModel) {
         when (screen) {
             Screen.Home -> HomeScreen(
                 name = name,
+                wifiOn = wifiOn,
+                onWifi = { openWifi(ctx) },
                 onSend = { screen = Screen.Pick },
                 onReceive = { screen = Screen.Receive },
                 onFiles = { screen = Screen.Files },
@@ -147,6 +158,12 @@ fun WearApp(vm: KShareViewModel) {
                 onReset = { vm.resetDeviceName(); screen = Screen.Home },
             )
         }
+    }
+}
+
+private fun openWifi(ctx: android.content.Context) {
+    if (!WifiHelper.openSettings(ctx)) {
+        Toast.makeText(ctx, "Wi-Fi ayarları açılamadı", Toast.LENGTH_SHORT).show()
     }
 }
 
@@ -282,6 +299,7 @@ private fun TransformingLazyColumnItemScope.FilePill(spec: TransformationSpec, t
 /** Dosya pill'leri + çerçevede canlı genel ilerleme çubuğu (kaydırmaya bağlı değil). */
 @Composable
 private fun TransferView(state: ShareState, onDone: (() -> Unit)?) {
+    val ctx = LocalContext.current
     val active = state.stage == Stage.Transferring && state.transfers.any { !it.finished }
     val progress by animateFloatAsState(targetValue = state.overall, animationSpec = tween(350), label = "overall")
     val sendingNow = state.transfers.firstOrNull()?.sending == true
@@ -290,6 +308,19 @@ private fun TransferView(state: ShareState, onDone: (() -> Unit)?) {
 
     val content: TransformingLazyColumnScope.(TransformationSpec) -> Unit = { spec ->
         item { KHeader(spec, headerText) }
+        if (state.isSlow && active) {
+            item {
+                Text(
+                    "Bluetooth ile gidiyor, yavaş. Wi-Fi'yi kapatıp aç ve telefonla aynı ağa bağla.",
+                    textAlign = TextAlign.Center,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+                )
+            }
+            item {
+                KButton(spec, onClick = { openWifi(ctx) }, tonal = true, label = { Text("Wi-Fi ayarları") })
+            }
+        }
         for (t in state.transfers) {
             item(key = t.id) { FilePill(spec, t) }
         }
@@ -315,6 +346,8 @@ private fun TransferView(state: ShareState, onDone: (() -> Unit)?) {
 @Composable
 private fun HomeScreen(
     name: String,
+    wifiOn: Boolean,
+    onWifi: () -> Unit,
     onSend: () -> Unit,
     onReceive: () -> Unit,
     onFiles: () -> Unit,
@@ -322,6 +355,13 @@ private fun HomeScreen(
 ) {
     ListScreen { spec ->
         item { KHeader(spec, "K-Share") }
+        item {
+            KButton(
+                spec, onClick = onWifi, tonal = true,
+                secondary = { Text("Dokun: Wi-Fi'yi yenile") },
+                label = { Text(if (wifiOn) "Wi-Fi açık" else "Wi-Fi kapalı") },
+            )
+        }
         item {
             KButton(
                 spec, onClick = onSend,
@@ -398,6 +438,8 @@ private fun PickScreen(
 private fun PeersScreen(state: ShareState, onPick: (Peer) -> Unit, onDone: () -> Unit) {
     when {
         state.stage == Stage.Connecting -> LoaderView("Bağlanıyor…")
+        state.stage == Stage.Transferring && state.transfers.isEmpty() ->
+            LoaderView("Hızlı bağlantı kuruluyor…")
         state.stage == Stage.Transferring || state.stage == Stage.Done -> TransferView(state, onDone)
         else -> ListScreen { spec ->
             item { KHeader(spec, "Cihaz seç") }
@@ -526,16 +568,29 @@ private fun FilesScreen(onSendUri: (Uri) -> Unit) {
                     KButton(
                         spec,
                         onClick = {
-                            try {
-                                ctx.startActivity(FileBrowser.accessIntent(ctx.packageName))
-                            } catch (_: Exception) {
-                                Toast.makeText(ctx, "Bu saatte izin ekranı açılamadı", Toast.LENGTH_LONG).show()
+                            if (!FileBrowser.requestAccess(ctx)) {
+                                Toast.makeText(
+                                    ctx,
+                                    "Bu saatte izin ekranı yok. K-Share klasörü yine de çalışır.",
+                                    Toast.LENGTH_LONG,
+                                ).show()
                             }
                         },
                         tonal = true,
                         icon = { Icon(Icons.Filled.Settings, contentDescription = null) },
                         secondary = { Text("Tüm dosyaları gör") },
                         label = { Text("Erişim ver") },
+                    )
+                }
+            }
+            if (dir == root) {
+                item {
+                    KButton(
+                        spec,
+                        onClick = { dir = File(root, "Download/K-Share") },
+                        icon = { Icon(Icons.Filled.Menu, contentDescription = null) },
+                        secondary = { Text("Alınan dosyalar") },
+                        label = { Text("K-Share klasörü") },
                     )
                 }
             }
