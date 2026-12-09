@@ -103,8 +103,14 @@ private fun ListScreen(
     content: TransformingLazyColumnScope.() -> Unit,
 ) {
     val listState = rememberTransformingLazyColumnState()
-    ScreenScaffold(scrollState = listState, edgeButton = edgeButton) { padding ->
-        TransformingLazyColumn(state = listState, contentPadding = padding, content = content)
+    if (edgeButton != null) {
+        ScreenScaffold(scrollState = listState, edgeButton = edgeButton) { padding ->
+            TransformingLazyColumn(state = listState, contentPadding = padding, content = content)
+        }
+    } else {
+        ScreenScaffold(scrollState = listState) { padding ->
+            TransformingLazyColumn(state = listState, contentPadding = padding, content = content)
+        }
     }
 }
 
