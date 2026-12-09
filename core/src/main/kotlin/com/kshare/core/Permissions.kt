@@ -9,7 +9,8 @@ import androidx.core.content.ContextCompat
 object KSharePermissions {
     /** Runtime permissions Nearby Connections needs on this Android version. */
     fun required(): Array<String> = buildList {
-        if (Build.VERSION.SDK_INT <= 31) add(Manifest.permission.ACCESS_FINE_LOCATION)
+        add(Manifest.permission.ACCESS_FINE_LOCATION)
+add(Manifest.permission.ACCESS_COARSE_LOCATION)
         if (Build.VERSION.SDK_INT >= 31) {
             add(Manifest.permission.BLUETOOTH_ADVERTISE)
             add(Manifest.permission.BLUETOOTH_CONNECT)
