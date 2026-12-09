@@ -21,6 +21,8 @@ kotlin { jvmToolchain(17) }
 
 dependencies {
     implementation(project(":core"))
+    implementation(libs.graphics.shapes)
+    implementation(libs.compose.animation)
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
     implementation(libs.compose.material.icons.core)
