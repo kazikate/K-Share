@@ -6,7 +6,7 @@ plugins {
 
 android {
     namespace = "com.kshare.phone"
-    compileSdk = 36
+    compileSdk = 37
     defaultConfig {
         applicationId = "com.kshare.app"
         minSdk = 29
