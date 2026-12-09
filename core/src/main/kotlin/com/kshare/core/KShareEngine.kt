@@ -8,7 +8,9 @@ import com.google.android.gms.nearby.Nearby
 import com.google.android.gms.nearby.connection.AdvertisingOptions
 import com.google.android.gms.nearby.connection.ConnectionInfo
 import com.google.android.gms.nearby.connection.ConnectionLifecycleCallback
+import com.google.android.gms.nearby.connection.ConnectionOptions
 import com.google.android.gms.nearby.connection.ConnectionResolution
+import com.google.android.gms.nearby.connection.ConnectionType
 import com.google.android.gms.nearby.connection.ConnectionsClient
 import com.google.android.gms.nearby.connection.DiscoveredEndpointInfo
 import com.google.android.gms.nearby.connection.DiscoveryOptions
@@ -29,9 +31,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Quick Share-style transfer on top of Nearby Connections.
- * Discovery/handshake over BLE, then the connection is upgraded to Wi-Fi
- * (P2P_POINT_TO_POINT = highest bandwidth strategy) for the actual payload.
+ * Quick Share tarzı aktarım (Nearby Connections).
+ * Keşif BLE ile, asıl aktarım mümkünse Wi-Fi'ye yükseltilerek yapılır.
  */
 class KShareEngine(context: Context, var deviceName: String) {
 
@@ -47,19 +48,28 @@ class KShareEngine(context: Context, var deviceName: String) {
     private var receiving = false
     private var pendingUris: List<Uri> = emptyList()
     private var activeEndpoint: String? = null
-    private var totalOutgoing = 0
+    private var outgoingTotal = 0
     private val names = HashMap<Long, String>()
     private val incomingFiles = HashMap<Long, Payload>()
     private val outgoing = HashSet<Long>()
 
-    // ---------- public API ----------
+    // ---------- genel API ----------
+
+    fun clearTransfers() {
+        _state.update { it.copy(transfers = emptyList(), error = null) }
+    }
 
     fun startReceiving() {
         stopAll()
         receiving = true
-        val options = AdvertisingOptions.Builder().setStrategy(STRATEGY).build()
+        val options = AdvertisingOptions.Builder()
+            .setStrategy(STRATEGY)
+            .setConnectionType(ConnectionType.DISRUPTIVE)
+            .build()
         client.startAdvertising(deviceName, SERVICE_ID, connectionCallback, options)
-            .addOnSuccessListener { _state.update { it.copy(stage = Stage.Advertising) } }
+            .addOnSuccessListener {
+                _state.update { s -> if (s.stage == Stage.Idle) s.copy(stage = Stage.Advertising) else s }
+            }
             .addOnFailureListener { fail(it.message) }
     }
 
@@ -68,15 +78,20 @@ class KShareEngine(context: Context, var deviceName: String) {
         sending = true
         val options = DiscoveryOptions.Builder().setStrategy(STRATEGY).build()
         client.startDiscovery(SERVICE_ID, discoveryCallback, options)
-            .addOnSuccessListener { _state.update { it.copy(stage = Stage.Discovering) } }
+            .addOnSuccessListener {
+                _state.update { s -> if (s.stage == Stage.Idle) s.copy(stage = Stage.Discovering) else s }
+            }
             .addOnFailureListener { fail(it.message) }
     }
 
     fun sendTo(peerId: String, uris: List<Uri>) {
         if (uris.isEmpty()) return
         pendingUris = uris
-        _state.update { it.copy(stage = Stage.Connecting, error = null) }
-        client.requestConnection(deviceName, peerId, connectionCallback)
+        _state.update { it.copy(stage = Stage.Connecting, transfers = emptyList(), error = null) }
+        val options = ConnectionOptions.Builder()
+            .setConnectionType(ConnectionType.DISRUPTIVE)
+            .build()
+        client.requestConnection(deviceName, peerId, connectionCallback, options)
             .addOnFailureListener { e ->
                 _state.update { s -> s.copy(stage = Stage.Discovering, error = e.message) }
             }
@@ -101,12 +116,12 @@ class KShareEngine(context: Context, var deviceName: String) {
         names.clear()
         incomingFiles.clear()
         outgoing.clear()
-        totalOutgoing = 0
+        outgoingTotal = 0
         activeEndpoint = null
-        _state.update { ShareState(received = it.received) }
+        _state.update { ShareState(received = it.received, transfers = it.transfers) }
     }
 
-    // ---------- callbacks ----------
+    // ---------- geri çağrılar ----------
 
     private val discoveryCallback = object : EndpointDiscoveryCallback() {
         override fun onEndpointFound(id: String, info: DiscoveredEndpointInfo) {
@@ -123,7 +138,6 @@ class KShareEngine(context: Context, var deviceName: String) {
     private val connectionCallback = object : ConnectionLifecycleCallback() {
         override fun onConnectionInitiated(id: String, info: ConnectionInfo) {
             if (sending) {
-                // We initiated the connection, so accept automatically.
                 client.acceptConnection(id, payloadCallback)
             } else {
                 _state.update {
@@ -138,7 +152,13 @@ class KShareEngine(context: Context, var deviceName: String) {
                 client.stopAdvertising()
                 activeEndpoint = id
                 _state.update {
-                    it.copy(stage = Stage.Transferring, incoming = null, peers = emptyList(), error = null)
+                    it.copy(
+                        stage = Stage.Transferring,
+                        incoming = null,
+                        peers = emptyList(),
+                        error = null,
+                        transfers = if (sending) it.transfers else emptyList(),
+                    )
                 }
                 if (sending) sendFiles(id)
             } else {
@@ -168,9 +188,22 @@ class KShareEngine(context: Context, var deviceName: String) {
                 Payload.Type.BYTES -> payload.asBytes()?.let { bytes ->
                     val s = String(bytes)
                     val i = s.indexOf('|')
-                    if (i > 0) s.substring(0, i).toLongOrNull()?.let { names[it] = s.substring(i + 1) }
+                    val pid = if (i > 0) s.substring(0, i).toLongOrNull() else null
+                    if (pid != null) {
+                        val fileName = s.substring(i + 1)
+                        names[pid] = fileName
+                        updateItem(pid) { it.copy(name = fileName) }
+                    }
                 }
-                Payload.Type.FILE -> incomingFiles[payload.id] = payload
+                Payload.Type.FILE -> {
+                    incomingFiles[payload.id] = payload
+                    _state.update {
+                        it.copy(
+                            transfers = it.transfers +
+                                TransferItem(payload.id, names[payload.id] ?: "dosya", sending = false),
+                        )
+                    }
+                }
             }
         }
 
@@ -180,43 +213,52 @@ class KShareEngine(context: Context, var deviceName: String) {
             val isIn = pid in incomingFiles
             if (!isOut && !isIn) return
             when (u.status) {
-                PayloadTransferUpdate.Status.IN_PROGRESS -> _state.update {
+                PayloadTransferUpdate.Status.IN_PROGRESS -> updateItem(pid) {
                     it.copy(
-                        progress = TransferProgress(names[pid] ?: "…", u.bytesTransferred, u.totalBytes, isOut),
+                        done = u.bytesTransferred,
+                        total = if (u.totalBytes > 0) u.totalBytes else it.total,
                     )
                 }
-                PayloadTransferUpdate.Status.SUCCESS -> if (isOut) onOutgoingSuccess(pid) else saveReceived(pid)
+                PayloadTransferUpdate.Status.SUCCESS -> if (isOut) onOutgoingSuccess(pid) else saveReceived(pid, u.totalBytes)
                 PayloadTransferUpdate.Status.FAILURE,
                 PayloadTransferUpdate.Status.CANCELED -> fail("Aktarım başarısız oldu")
             }
         }
     }
 
-    // ---------- helpers ----------
+    // ---------- yardımcılar ----------
+
+    private fun updateItem(id: Long, block: (TransferItem) -> TransferItem) {
+        _state.update { s -> s.copy(transfers = s.transfers.map { if (it.id == id) block(it) else it }) }
+    }
 
     private fun sendFiles(endpointId: String) {
+        val items = ArrayList<TransferItem>()
         for (uri in pendingUris) {
             try {
                 val name = displayName(uri)
                 val pfd = app.contentResolver.openFileDescriptor(uri, "r") ?: continue
+                val size = pfd.statSize
                 val file = Payload.fromFile(pfd)
                 names[file.id] = name
                 outgoing.add(file.id)
-                // Header first so the receiver knows the file name.
+                items += TransferItem(file.id, name, sending = true, total = size, uri = uri.toString())
                 client.sendPayload(endpointId, Payload.fromBytes("${file.id}|$name".toByteArray()))
                 client.sendPayload(endpointId, file)
             } catch (e: Exception) {
                 fail("Dosya açılamadı: ${e.message}")
             }
         }
-        totalOutgoing = outgoing.size
+        outgoingTotal = outgoing.size
+        _state.update { it.copy(transfers = items) }
         if (outgoing.isEmpty()) fail("Gönderilecek dosya açılamadı")
     }
 
     private fun onOutgoingSuccess(pid: Long) {
+        updateItem(pid) { it.copy(finished = true, done = if (it.total > 0) it.total else it.done) }
         outgoing.remove(pid)
         if (outgoing.isEmpty()) {
-            _state.update { it.copy(stage = Stage.Done, progress = null, sentCount = totalOutgoing) }
+            _state.update { it.copy(stage = Stage.Done, sentCount = outgoingTotal) }
             val id = activeEndpoint
             scope.launch {
                 delay(1500)
@@ -225,7 +267,7 @@ class KShareEngine(context: Context, var deviceName: String) {
         }
     }
 
-    private fun saveReceived(pid: Long) {
+    private fun saveReceived(pid: Long, totalBytes: Long) {
         val payload = incomingFiles.remove(pid) ?: return
         val name = names.remove(pid) ?: "kshare_$pid"
         val pfd = payload.asFile()?.asParcelFileDescriptor() ?: return
@@ -237,10 +279,19 @@ class KShareEngine(context: Context, var deviceName: String) {
             }
             result
                 .onSuccess { uri ->
-                    _state.update {
-                        it.copy(
-                            progress = null,
-                            received = listOf(ReceivedFile(name, uri.toString(), System.currentTimeMillis())) + it.received,
+                    _state.update { s ->
+                        s.copy(
+                            transfers = s.transfers.map {
+                                if (it.id == pid) {
+                                    it.copy(
+                                        finished = true,
+                                        total = if (it.total > 0) it.total else totalBytes,
+                                        done = if (it.total > 0) it.total else totalBytes,
+                                        uri = uri.toString(),
+                                    )
+                                } else it
+                            },
+                            received = listOf(ReceivedFile(name, uri.toString(), System.currentTimeMillis())) + s.received,
                         )
                     }
                 }
