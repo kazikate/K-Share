@@ -23,6 +23,8 @@ wear-compose-material3 = { module = "androidx.wear.compose:compose-material3", v
 wear-compose-foundation = { module = "androidx.wear.compose:compose-foundation", version.ref = "wearCompose" }
 play-services-nearby = { module = "com.google.android.gms:play-services-nearby", version.ref = "nearby" }
 kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }
+graphics-shapes = { module = "androidx.graphics:graphics-shapes", version = "1.0.1" }
+compose-animation = { module = "androidx.compose.animation:animation" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
