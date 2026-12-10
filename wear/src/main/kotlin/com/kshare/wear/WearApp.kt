@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -53,6 +54,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -89,6 +91,7 @@ private enum class Screen { Home, Pick, Peers, Receive, Files, Name }
 @Composable
 fun WearApp(vm: KShareViewModel) {
     val ctx = LocalContext.current
+    val view = LocalView.current
     val state by vm.state.collectAsStateWithLifecycle()
     val selected by vm.selected.collectAsStateWithLifecycle()
     val name by vm.deviceNameFlow.collectAsStateWithLifecycle()
@@ -103,6 +106,12 @@ fun WearApp(vm: KShareViewModel) {
 
     LaunchedEffect(Unit) {
         if (!granted) permLauncher.launch(KSharePermissions.required() + mediaPermissions())
+    }
+
+    // Gönder/Al ekranlarında ekran açık kalır; yoksa saat Wi-Fi'yi uykuya alıyor
+    DisposableEffect(screen) {
+        view.keepScreenOn = screen == Screen.Peers || screen == Screen.Receive
+        onDispose { view.keepScreenOn = false }
     }
 
     // Wi-Fi ayarlarından dönünce Wi-Fi durumunu yenile ve bağlantıyı yeniden başlat
@@ -261,11 +270,11 @@ private fun TransformingLazyColumnItemScope.FilePill(spec: TransformationSpec, t
         modifier = Modifier
             .fillMaxWidth()
             .transformedHeight(this, spec)
-            .padding(horizontal = 18.dp),
+            .padding(horizontal = 4.dp),
         colors = ButtonDefaults.filledTonalButtonColors(),
         transformation = SurfaceTransformation(spec),
         icon = {
-            Box(Modifier.size(40.dp).clip(CircleShape), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(42.dp).clip(CircleShape), contentAlignment = Alignment.Center) {
                 val bmp = thumb
                 if (bmp != null) {
                     Image(
@@ -318,12 +327,12 @@ private fun TransferView(state: ShareState) {
         animationSpec = tween(250),
         label = "overall",
     )
-    var showBar by remember { mutableStateOf(false) }
+    var showBar by remember { mutableStateOf(true) }
     LaunchedEffect(active) {
         if (active) {
             showBar = true
         } else {
-            delay(800)
+            delay(900)
             showBar = false
         }
     }
@@ -333,7 +342,7 @@ private fun TransferView(state: ShareState) {
 
     Box(Modifier.fillMaxSize()) {
         // Liste, çerçevedeki çubuğun içine kırpılır; içerik çubuğa değmez
-        Box(Modifier.fillMaxSize().padding(12.dp).clip(CircleShape)) {
+        Box(Modifier.fillMaxSize().padding(9.dp).clip(CircleShape)) {
             ListScreen { spec ->
                 item { KHeader(spec, headerText) }
                 if (state.isSlow && active) {
@@ -342,7 +351,7 @@ private fun TransferView(state: ShareState) {
                             "Bluetooth ile gidiyor, yavaş. Wi-Fi'yi kapatıp aç ve telefonla aynı ağa bağla.",
                             textAlign = TextAlign.Center,
                             style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp),
                         )
                     }
                     item {
@@ -355,10 +364,7 @@ private fun TransferView(state: ShareState) {
             }
         }
         AnimatedVisibility(visible = showBar, enter = fadeIn(), exit = fadeOut()) {
-            CircularProgressIndicator(
-                progress = { progress },
-                modifier = Modifier.fillMaxSize().padding(2.dp),
-            )
+            BezelProgress(progress = progress, modifier = Modifier.fillMaxSize())
         }
     }
 }
