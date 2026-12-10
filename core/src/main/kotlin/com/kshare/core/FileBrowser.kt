@@ -29,6 +29,23 @@ object FileBrowser {
         return intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
 
+       /** İzin ekranını açmayı dener; hiçbiri açılmazsa false döner. */
+    fun requestAccess(ctx: Context): Boolean {
+        val candidates = listOf(
+            accessIntent(ctx.packageName),
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}"))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+        for (i in candidates) {
+            try {
+                ctx.startActivity(i)
+                return true
+            } catch (_: Exception) {
+            }
+        }
+        return false
+    }
+
     /** Erişim yoksa null döner. Klasörler önce, sonra ada göre. */
     fun list(dir: File): List<FileEntry>? {
         val files = dir.listFiles() ?: return null
