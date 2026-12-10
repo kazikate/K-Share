@@ -42,6 +42,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,6 +51,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -79,6 +81,7 @@ import com.kshare.core.TransferItem
 import com.kshare.core.WifiHelper
 import java.io.File
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 private enum class Screen { Home, Pick, Peers, Receive, Files, Name }
@@ -141,6 +144,7 @@ fun WearApp(vm: KShareViewModel) {
             Screen.Peers -> PeersScreen(
                 state = state,
                 onPick = vm::sendTo,
+                onRetry = { vm.startSending() },
                 onDone = { vm.stop(); screen = Screen.Home },
             )
             Screen.Receive -> ReceiveScreen(
@@ -176,8 +180,13 @@ private fun ListScreen(
 ) {
     val listState = rememberTransformingLazyColumnState()
     val spec = rememberTransformationSpec()
+    // Liste sonunda boşluk: en alttaki öğe ortaya kadar kayabilsin
+    val trailing = (LocalConfiguration.current.screenHeightDp * 0.38f).dp
     val body: @Composable (androidx.compose.foundation.layout.PaddingValues) -> Unit = { padding ->
-        TransformingLazyColumn(state = listState, contentPadding = padding) { content(this, spec) }
+        TransformingLazyColumn(state = listState, contentPadding = padding) {
+            content(this, spec)
+            item { Spacer(Modifier.height(trailing)) }
+        }
     }
     // scrollIndicator = {} → sağdaki kaydırma göstergesi kalkar
     if (edgeButton != null) {
@@ -252,7 +261,7 @@ private fun TransformingLazyColumnItemScope.FilePill(spec: TransformationSpec, t
         modifier = Modifier
             .fillMaxWidth()
             .transformedHeight(this, spec)
-            .padding(horizontal = 14.dp),
+            .padding(horizontal = 18.dp),
         colors = ButtonDefaults.filledTonalButtonColors(),
         transformation = SurfaceTransformation(spec),
         icon = {
@@ -296,43 +305,56 @@ private fun TransformingLazyColumnItemScope.FilePill(spec: TransformationSpec, t
     )
 }
 
-/** Dosya pill'leri + çerçevede canlı genel ilerleme çubuğu (kaydırmaya bağlı değil). */
+/** Alma ekranı: dosya pill'leri + çerçevede canlı genel ilerleme çubuğu. */
 @Composable
-private fun TransferView(state: ShareState, onDone: (() -> Unit)?) {
+private fun TransferView(state: ShareState) {
     val ctx = LocalContext.current
     val active = state.stage == Stage.Transferring && state.transfers.any { !it.finished }
-    val progress by animateFloatAsState(targetValue = state.overall, animationSpec = tween(350), label = "overall")
-    val sendingNow = state.transfers.firstOrNull()?.sending == true
-    val pct = (state.overall * 100).toInt()
-    val headerText = if (active) (if (sendingNow) "Gönderiliyor" else "Alınıyor") + " %$pct" else "Tamamlandı"
+    val allDone = state.transfers.isNotEmpty() && state.transfers.all { it.finished }
 
-    val content: TransformingLazyColumnScope.(TransformationSpec) -> Unit = { spec ->
-        item { KHeader(spec, headerText) }
-        if (state.isSlow && active) {
-            item {
-                Text(
-                    "Bluetooth ile gidiyor, yavaş. Wi-Fi'yi kapatıp aç ve telefonla aynı ağa bağla.",
-                    textAlign = TextAlign.Center,
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
-                )
-            }
-            item {
-                KButton(spec, onClick = { openWifi(ctx) }, tonal = true, label = { Text("Wi-Fi ayarları") })
-            }
-        }
-        for (t in state.transfers) {
-            item(key = t.id) { FilePill(spec, t) }
+    // Bitince çubuk önce %100'e dolar, sonra kaybolur
+    val progress by animateFloatAsState(
+        targetValue = if (allDone) 1f else state.overall,
+        animationSpec = tween(250),
+        label = "overall",
+    )
+    var showBar by remember { mutableStateOf(false) }
+    LaunchedEffect(active) {
+        if (active) {
+            showBar = true
+        } else {
+            delay(800)
+            showBar = false
         }
     }
 
+    val pct = (state.overall * 100).toInt()
+    val headerText = if (active) "Alınıyor %$pct" else "Tamamlandı"
+
     Box(Modifier.fillMaxSize()) {
-        if (onDone != null && state.stage == Stage.Done) {
-            ListScreen(edgeButton = { EdgeButton(onClick = onDone) { Text("Bitti") } }, content = content)
-        } else {
-            ListScreen(content = content)
+        // Liste, çerçevedeki çubuğun içine kırpılır; içerik çubuğa değmez
+        Box(Modifier.fillMaxSize().padding(12.dp).clip(CircleShape)) {
+            ListScreen { spec ->
+                item { KHeader(spec, headerText) }
+                if (state.isSlow && active) {
+                    item {
+                        Text(
+                            "Bluetooth ile gidiyor, yavaş. Wi-Fi'yi kapatıp aç ve telefonla aynı ağa bağla.",
+                            textAlign = TextAlign.Center,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+                        )
+                    }
+                    item {
+                        KButton(spec, onClick = { openWifi(ctx) }, tonal = true, label = { Text("Wi-Fi ayarları") })
+                    }
+                }
+                for (t in state.transfers) {
+                    item(key = t.id) { FilePill(spec, t) }
+                }
+            }
         }
-        AnimatedVisibility(visible = active, enter = fadeIn(), exit = fadeOut()) {
+        AnimatedVisibility(visible = showBar, enter = fadeIn(), exit = fadeOut()) {
             CircularProgressIndicator(
                 progress = { progress },
                 modifier = Modifier.fillMaxSize().padding(2.dp),
@@ -435,30 +457,54 @@ private fun PickScreen(
 }
 
 @Composable
-private fun PeersScreen(state: ShareState, onPick: (Peer) -> Unit, onDone: () -> Unit) {
-    when {
-        state.stage == Stage.Connecting -> LoaderView("Bağlanıyor…")
-        state.stage == Stage.Transferring && state.transfers.isEmpty() ->
-            LoaderView("Hızlı bağlantı kuruluyor…")
-        state.stage == Stage.Transferring || state.stage == Stage.Done -> TransferView(state, onDone)
-        else -> ListScreen { spec ->
+private fun PeersScreen(
+    state: ShareState,
+    onPick: (Peer) -> Unit,
+    onRetry: () -> Unit,
+    onDone: () -> Unit,
+) {
+    var chosen by remember { mutableStateOf<Peer?>(null) }
+    var timedOut by remember { mutableStateOf(false) }
+    var searchKey by remember { mutableIntStateOf(0) }
+    val latest by rememberUpdatedState(state)
+
+    // 10 saniyede cihaz çıkmazsa "bulunamadı"
+    LaunchedEffect(searchKey) {
+        timedOut = false
+        delay(10_000)
+        if (latest.peers.isEmpty()) timedOut = true
+    }
+
+    val phase = when {
+        state.stage == Stage.Done -> WPhase.Done
+        state.stage == Stage.Connecting -> WPhase.Connecting
+        state.stage == Stage.Transferring ->
+            if (state.transfers.isEmpty()) WPhase.Connecting else WPhase.Sending
+        state.peers.isNotEmpty() -> WPhase.Found
+        timedOut -> WPhase.NotFound
+        else -> WPhase.Searching
+    }
+
+    if (phase == WPhase.Found && state.peers.size > 1) {
+        ListScreen { spec ->
             item { KHeader(spec, "Cihaz seç") }
-            if (state.peers.isEmpty()) {
+            for (p in state.peers) {
                 item {
-                    Text(
-                        "Aranıyor… Telefonda K-Share'i “Al” modunda aç.",
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                    KButton(spec, onClick = { chosen = p; onPick(p) }, label = { Text(p.name, maxLines = 1) })
                 }
             }
-            for (p in state.peers) {
-                item { KButton(spec, onClick = { onPick(p) }, label = { Text(p.name, maxLines = 1) }) }
-            }
-            state.error?.let { err ->
-                item { Text(err, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()) }
-            }
         }
+    } else {
+        WearPeerStage(
+            phase = phase,
+            peerName = (chosen ?: state.peers.firstOrNull())?.name,
+            progress = state.overall,
+            slow = state.isSlow && phase == WPhase.Sending,
+            error = state.error,
+            onTap = { state.peers.firstOrNull()?.let { chosen = it; onPick(it) } },
+            onRetry = { chosen = null; searchKey++; onRetry() },
+            onDone = onDone,
+        )
     }
 }
 
@@ -482,7 +528,7 @@ private fun ReceiveScreen(state: ShareState, name: String, onAccept: () -> Unit,
                 enter = fadeIn(tween(350, delayMillis = 150)) +
                     scaleIn(animationSpec = tween(350, delayMillis = 150), initialScale = 0.85f),
                 exit = fadeOut(),
-            ) { TransferView(state, onDone = null) }
+            ) { TransferView(state) }
         }
     }
 }
