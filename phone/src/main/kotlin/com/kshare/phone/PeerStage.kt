@@ -1,0 +1,308 @@
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
+package com.kshare.phone
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Phone
+import androidx.compose.material3.CircularWavyProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LoadingIndicator
+import androidx.compose.material3.MaterialShapes
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.toShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import com.kshare.core.Peer
+import kotlinx.coroutines.delay
+
+enum class Phase { Searching, NotFound, Found, Connecting, Sending, Done }
+
+private enum class BadgeMode { Idle, Connecting, Sending, Done }
+
+/** Tarama → cihaz bulundu → gönderiliyor → tamamlandı akışını tek bir sahnede gösterir. */
+@Composable
+fun PeerStage(
+    phase: Phase,
+    peers: List<Peer>,
+    chosen: Peer?,
+    progress: Float,
+    sentCount: Int,
+    needsFiles: Boolean,
+    onPeer: (Peer) -> Unit,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val spatial = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
+    val spatialOffset = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
+
+    // Önce yükleme animasyonu ortaya küçülür, sonra cihaz ikonu zıplayarak gelir
+    val badgesNeeded = phase == Phase.Found || phase == Phase.Connecting ||
+        phase == Phase.Sending || phase == Phase.Done
+    var showBadges by remember { mutableStateOf(false) }
+    LaunchedEffect(badgesNeeded) {
+        if (badgesNeeded) {
+            delay(260)
+            showBadges = true
+        } else {
+            showBadges = false
+        }
+    }
+    val notFound = phase == Phase.NotFound
+    var showX by remember { mutableStateOf(false) }
+    LaunchedEffect(notFound) {
+        if (notFound) {
+            delay(260)
+            showX = true
+        } else {
+            showX = false
+        }
+    }
+
+    Column(
+        modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Box(Modifier.fillMaxWidth().height(260.dp), contentAlignment = Alignment.Center) {
+            AnimatedVisibility(
+                visible = phase == Phase.Searching,
+                enter = fadeIn() + scaleIn(animationSpec = spatial, initialScale = 0.4f),
+                exit = fadeOut() + scaleOut(animationSpec = spatial, targetScale = 0.1f),
+            ) { LoadingIndicator(Modifier.size(170.dp)) }
+
+            AnimatedVisibility(
+                visible = showX,
+                enter = fadeIn() + scaleIn(animationSpec = spatial, initialScale = 0.2f),
+                exit = fadeOut() + scaleOut(animationSpec = spatial, targetScale = 0.1f),
+            ) { ShakingX() }
+
+            AnimatedVisibility(
+                visible = showBadges,
+                enter = fadeIn() + scaleIn(animationSpec = spatial, initialScale = 0.15f) +
+                    slideInVertically(animationSpec = spatialOffset) { it / 3 },
+                exit = fadeOut() + scaleOut(animationSpec = spatial, targetScale = 0.6f),
+            ) {
+                val inTransfer = phase == Phase.Connecting || phase == Phase.Sending || phase == Phase.Done
+                if (inTransfer) {
+                    PeerBadge(
+                        mode = when (phase) {
+                            Phase.Connecting -> BadgeMode.Connecting
+                            Phase.Sending -> BadgeMode.Sending
+                            else -> BadgeMode.Done
+                        },
+                        progress = progress,
+                        size = 130.dp,
+                        device = chosen?.name ?: "",
+                        onClick = {},
+                    )
+                } else if (peers.size <= 1) {
+                    peers.firstOrNull()?.let { p ->
+                        PeerBadge(BadgeMode.Idle, 0f, 130.dp, p.name) { onPeer(p) }
+                    }
+                } else {
+                    Row(
+                        Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(20.dp),
+                    ) {
+                        peers.forEach { p ->
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                PeerBadge(BadgeMode.Idle, 0f, 92.dp, p.name) { onPeer(p) }
+                                Text(
+                                    p.name,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.widthIn(max = 110.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+        AnimatedContent(
+            targetState = phase,
+            transitionSpec = { fadeIn() togetherWith fadeOut() },
+            label = "stageText",
+        ) { p ->
+            Text(
+                stageLabel(p, peers, chosen, progress, sentCount, needsFiles),
+                style = MaterialTheme.typography.titleMedium,
+                textAlign = TextAlign.Center,
+            )
+        }
+        if (notFound) {
+            Spacer(Modifier.height(12.dp))
+            FilledTonalButton(onClick = onRetry) { Text("Yeniden dene") }
+        }
+    }
+}
+
+private fun stageLabel(
+    phase: Phase,
+    peers: List<Peer>,
+    chosen: Peer?,
+    progress: Float,
+    sentCount: Int,
+    needsFiles: Boolean,
+): String {
+    val name = chosen?.name ?: peers.firstOrNull()?.name ?: ""
+    return when (phase) {
+        Phase.Searching -> "Cihaz aranıyor…"
+        Phase.NotFound -> "Cihaz bulunamadı"
+        Phase.Found ->
+            if (peers.size > 1) "Bir cihaz seç"
+            else "$name\n" + if (needsFiles) "Dokun: dosya seç" else "Dokun ve gönder"
+        Phase.Connecting -> "$name\nBağlanıyor…"
+        Phase.Sending -> "$name\nGönderiliyor %${(progress * 100).toInt()}"
+        Phase.Done -> "$name\nGönderildi ($sentCount dosya)"
+    }
+}
+
+@Composable
+private fun PeerBadge(
+    mode: BadgeMode,
+    progress: Float,
+    size: Dp,
+    device: String,
+    onClick: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val dark = isSystemInDarkTheme()
+    // M3 tonal paletine uyumlu yeşil
+    val greenContainer = if (dark) Color(0xFF0B5128) else Color(0xFFBDF0C4)
+    val onGreen = if (dark) Color(0xFFB7F5C0) else Color(0xFF00210B)
+    val done = mode == BadgeMode.Done
+
+    val colorSpec = MaterialTheme.motionScheme.defaultEffectsSpec<Color>()
+    val spatial = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
+    val container by animateColorAsState(
+        if (done) greenContainer else scheme.primaryContainer, colorSpec, label = "badgeBg",
+    )
+    val onContainer by animateColorAsState(
+        if (done) onGreen else scheme.onPrimaryContainer, colorSpec, label = "badgeFg",
+    )
+    val p by animateFloatAsState(progress, tween(300), label = "badgeProgress")
+
+    val pop = remember { Animatable(1f) }
+    LaunchedEffect(done) {
+        if (done) {
+            pop.animateTo(1.15f, spring(dampingRatio = 0.4f, stiffness = 600f))
+            pop.animateTo(1f, spring(dampingRatio = 0.4f, stiffness = 600f))
+        }
+    }
+
+    Box(Modifier.size(size * 1.35f), contentAlignment = Alignment.Center) {
+        // Gönderim sırasında ikonun etrafında dalgalı yuvarlak ilerleme
+        AnimatedVisibility(
+            visible = mode == BadgeMode.Connecting || mode == BadgeMode.Sending,
+            enter = fadeIn() + scaleIn(initialScale = 0.8f),
+            exit = fadeOut() + scaleOut(targetScale = 1.1f),
+        ) {
+            if (mode == BadgeMode.Sending) {
+                CircularWavyProgressIndicator(progress = { p }, modifier = Modifier.size(size * 1.35f))
+            } else {
+                CircularWavyProgressIndicator(modifier = Modifier.size(size * 1.35f))
+            }
+        }
+        Box(
+            Modifier
+                .size(size)
+                .graphicsLayer { scaleX = pop.value; scaleY = pop.value }
+                .clip(MaterialShapes.Cookie9Sided.toShape())
+                .background(container)
+                .clickable(enabled = mode == BadgeMode.Idle, onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) {
+            AnimatedContent(
+                targetState = done,
+                transitionSpec = {
+                    (fadeIn() + scaleIn(animationSpec = spatial, initialScale = 0.3f)) togetherWith
+                        (fadeOut() + scaleOut(targetScale = 0.3f))
+                },
+                label = "badgeGlyph",
+            ) { d ->
+                if (d) {
+                    Icon(Icons.Filled.Check, contentDescription = null, tint = onContainer, modifier = Modifier.size(size * 0.5f))
+                } else if (device.contains("watch", ignoreCase = true)) {
+                    Text("⌚", style = MaterialTheme.typography.displayMedium)
+                } else {
+                    Icon(Icons.Filled.Phone, contentDescription = null, tint = onContainer, modifier = Modifier.size(size * 0.45f))
+                }
+            }
+        }
+    }
+}
+
+/** Cihaz bulunamadığında: kırmızı çarpı, hafifçe titrer. */
+@Composable
+private fun ShakingX() {
+    val scheme = MaterialTheme.colorScheme
+    val shake = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        repeat(3) {
+            shake.animateTo(14f, spring(dampingRatio = 0.35f, stiffness = 900f))
+            shake.animateTo(-14f, spring(dampingRatio = 0.35f, stiffness = 900f))
+        }
+        shake.animateTo(0f, spring(dampingRatio = 0.4f, stiffness = 500f))
+    }
+    Box(
+        Modifier
+            .size(130.dp)
+            .offset { IntOffset(shake.value.dp.roundToPx(), 0) }
+            .clip(MaterialShapes.Cookie9Sided.toShape())
+            .background(scheme.errorContainer),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(Icons.Filled.Close, contentDescription = null, tint = scheme.onErrorContainer, modifier = Modifier.size(60.dp))
+    }
+}
