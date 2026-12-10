@@ -29,8 +29,11 @@ data class ShareState(
     val transfers: List<TransferItem> = emptyList(),
     val sentCount: Int = 0,
     val received: List<ReceivedFile> = emptyList(),
-    val error: String? = null,
+        val error: String? = null,
+    val linkQuality: Int = 0,
 ) {
+    /** 1-2: Bluetooth (yavaş), 3: Wi-Fi (hızlı) */
+    val isSlow: Boolean get() = linkQuality in 1..2
     /** Tüm dosyaların toplam ilerlemesi (0..1). */
     val overall: Float
         get() {
