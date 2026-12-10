@@ -1,0 +1,322 @@
+package com.kshare.wear
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Phone
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.graphics.shapes.CornerRounding
+import androidx.graphics.shapes.Morph
+import androidx.graphics.shapes.RoundedPolygon
+import androidx.graphics.shapes.star
+import androidx.wear.compose.material3.Button
+import androidx.wear.compose.material3.ButtonDefaults
+import androidx.wear.compose.material3.Icon
+import androidx.wear.compose.material3.MaterialTheme
+import androidx.wear.compose.material3.Text
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlinx.coroutines.delay
+
+enum class WPhase { Searching, NotFound, Found, Connecting, Sending, Done }
+
+// ---------- M3'te olmayan parçalar: kendi çizimimiz ----------
+
+private val badgePolygon: RoundedPolygon by lazy {
+    RoundedPolygon.star(numVerticesPerRadius = 9, innerRadius = 0.86f, rounding = CornerRounding(0.5f))
+}
+
+/** Material "cookie" benzeri çokgen şekil. */
+private class PolygonShape(private val polygon: RoundedPolygon) : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
+        val path = Path()
+        val r = size.minDimension / 2f
+        val cx = size.width / 2f
+        val cy = size.height / 2f
+        Morph(polygon, polygon).asCubics(0f).forEachIndexed { i, c ->
+            if (i == 0) path.moveTo(cx + c.anchor0X * r, cy + c.anchor0Y * r)
+            path.cubicTo(
+                cx + c.control0X * r, cy + c.control0Y * r,
+                cx + c.control1X * r, cy + c.control1Y * r,
+                cx + c.anchor1X * r, cy + c.anchor1Y * r,
+            )
+        }
+        path.close()
+        return Outline.Generic(path)
+    }
+}
+
+/** Dalgalı yuvarlak ilerleme göstergesi. progress == null ise dönen belirsiz ilerleme. */
+@Composable
+fun WavyRing(progress: Float?, color: Color, trackColor: Color, modifier: Modifier = Modifier) {
+    val infinite = rememberInfiniteTransition(label = "ring")
+    val phase by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = (2 * PI).toFloat(),
+        animationSpec = infiniteRepeatable(tween(1800, easing = LinearEasing)),
+        label = "phase",
+    )
+    Canvas(modifier) {
+        val cx = size.width / 2f
+        val cy = size.height / 2f
+        val amp = 2.5.dp.toPx()
+        val base = size.minDimension / 2f - amp - 4.dp.toPx()
+        val waves = 12
+        val full = 2f * PI.toFloat()
+        fun point(a: Float): Offset {
+            val r = base + amp * sin(waves * a + phase)
+            return Offset(cx + r * cos(a), cy + r * sin(a))
+        }
+
+        val steps = 240
+        val track = Path()
+        for (i in 0..steps) {
+            val p = point(i * full / steps)
+            if (i == 0) track.moveTo(p.x, p.y) else track.lineTo(p.x, p.y)
+        }
+        track.close()
+        drawPath(track, trackColor, style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round))
+
+        val frac = (progress ?: 0.28f).coerceIn(0f, 1f)
+        val start = -PI.toFloat() / 2f + if (progress == null) phase else 0f
+        val sweep = frac * full
+        val n = maxOf(2, (steps * frac).toInt())
+        val arc = Path()
+        for (i in 0..n) {
+            val p = point(start + sweep * i / n)
+            if (i == 0) arc.moveTo(p.x, p.y) else arc.lineTo(p.x, p.y)
+        }
+        drawPath(arc, color, style = Stroke(width = 6.dp.toPx(), cap = StrokeCap.Round))
+    }
+}
+
+// ---------- cihaz tarama / gönderim sahnesi ----------
+
+@Composable
+fun WearPeerStage(
+    phase: WPhase,
+    peerName: String?,
+    progress: Float,
+    slow: Boolean,
+    error: String?,
+    onTap: () -> Unit,
+    onRetry: () -> Unit,
+    onDone: () -> Unit,
+) {
+    val spatial = spring<Float>(dampingRatio = 0.45f, stiffness = 280f)
+
+    // Yükleme animasyonu küçülür, sonra cihaz ikonu zıplayarak gelir
+    val badgesNeeded = phase == WPhase.Found || phase == WPhase.Connecting ||
+        phase == WPhase.Sending || phase == WPhase.Done
+    var showBadge by remember { mutableStateOf(false) }
+    LaunchedEffect(badgesNeeded) {
+        if (badgesNeeded) {
+            delay(260)
+            showBadge = true
+        } else {
+            showBadge = false
+        }
+    }
+    val notFound = phase == WPhase.NotFound
+    var showX by remember { mutableStateOf(false) }
+    LaunchedEffect(notFound) {
+        if (notFound) {
+            delay(260)
+            showX = true
+        } else {
+            showX = false
+        }
+    }
+
+    val name = peerName ?: ""
+    val label = when (phase) {
+        WPhase.Searching -> "Cihaz aranıyor…"
+        WPhase.NotFound -> "Cihaz bulunamadı"
+        WPhase.Found -> "$name\nDokun ve gönder"
+        WPhase.Connecting -> "$name\nBağlanıyor…"
+        WPhase.Sending -> "$name\n%${(progress * 100).toInt()}"
+        WPhase.Done -> "$name\nGönderildi"
+    }
+
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Column(
+            Modifier.padding(horizontal = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Box(Modifier.size(140.dp), contentAlignment = Alignment.Center) {
+                AnimatedVisibility(
+                    visible = phase == WPhase.Searching,
+                    enter = fadeIn() + scaleIn(animationSpec = spatial, initialScale = 0.4f),
+                    exit = fadeOut() + scaleOut(animationSpec = tween(350), targetScale = 0.1f),
+                ) { ExpressiveLoader(Modifier.size(120.dp)) }
+
+                AnimatedVisibility(
+                    visible = showX,
+                    enter = fadeIn() + scaleIn(animationSpec = spatial, initialScale = 0.2f),
+                    exit = fadeOut() + scaleOut(animationSpec = tween(250), targetScale = 0.1f),
+                ) { WearShakingX() }
+
+                AnimatedVisibility(
+                    visible = showBadge,
+                    enter = fadeIn() + scaleIn(animationSpec = spatial, initialScale = 0.15f),
+                    exit = fadeOut() + scaleOut(animationSpec = tween(250), targetScale = 0.6f),
+                ) { WearBadge(phase, progress, onTap) }
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(label, textAlign = TextAlign.Center, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            if (slow) {
+                Text("Bluetooth, yavaş", style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
+            }
+            error?.let { Text(it, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center, maxLines = 2) }
+            if (notFound) {
+                Spacer(Modifier.height(4.dp))
+                Button(
+                    onClick = onRetry,
+                    colors = ButtonDefaults.filledTonalButtonColors(),
+                    label = { Text("Yeniden dene") },
+                )
+            }
+            if (phase == WPhase.Done) {
+                Spacer(Modifier.height(4.dp))
+                Button(
+                    onClick = onDone,
+                    colors = ButtonDefaults.filledTonalButtonColors(),
+                    label = { Text("Bitti") },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun WearBadge(phase: WPhase, progress: Float, onTap: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    val done = phase == WPhase.Done
+    val container by animateColorAsState(
+        if (done) Color(0xFF0B5128) else scheme.primaryContainer, tween(350), label = "bg",
+    )
+    val content by animateColorAsState(
+        if (done) Color(0xFFB7F5C0) else scheme.onPrimaryContainer, tween(350), label = "fg",
+    )
+    val p by animateFloatAsState(progress, tween(300), label = "p")
+
+    val pop = remember { Animatable(1f) }
+    LaunchedEffect(done) {
+        if (done) {
+            pop.animateTo(1.15f, spring(dampingRatio = 0.4f, stiffness = 600f))
+            pop.animateTo(1f, spring(dampingRatio = 0.4f, stiffness = 600f))
+        }
+    }
+
+    Box(Modifier.size(132.dp), contentAlignment = Alignment.Center) {
+        AnimatedVisibility(
+            visible = phase == WPhase.Connecting || phase == WPhase.Sending,
+            enter = fadeIn(),
+            exit = fadeOut(),
+        ) {
+            WavyRing(
+                progress = if (phase == WPhase.Sending) p else null,
+                color = scheme.primary,
+                trackColor = scheme.onSurface.copy(alpha = 0.15f),
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        Box(
+            Modifier
+                .size(84.dp)
+                .graphicsLayer { scaleX = pop.value; scaleY = pop.value }
+                .clip(PolygonShape(badgePolygon))
+                .background(container)
+                .clickable(enabled = phase == WPhase.Found, onClick = onTap),
+            contentAlignment = Alignment.Center,
+        ) {
+            AnimatedContent(
+                targetState = done,
+                transitionSpec = {
+                    (fadeIn() + scaleIn(initialScale = 0.3f)) togetherWith (fadeOut() + scaleOut(targetScale = 0.3f))
+                },
+                label = "glyph",
+            ) { d ->
+                if (d) {
+                    Icon(Icons.Filled.Check, contentDescription = null, tint = content, modifier = Modifier.size(40.dp))
+                } else {
+                    Icon(Icons.Filled.Phone, contentDescription = null, tint = content, modifier = Modifier.size(36.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WearShakingX() {
+    val scheme = MaterialTheme.colorScheme
+    val shake = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        repeat(3) {
+            shake.animateTo(9f, spring(dampingRatio = 0.35f, stiffness = 900f))
+            shake.animateTo(-9f, spring(dampingRatio = 0.35f, stiffness = 900f))
+        }
+        shake.animateTo(0f, spring(dampingRatio = 0.4f, stiffness = 500f))
+    }
+    Box(
+        Modifier
+            .size(90.dp)
+            .offset { IntOffset(shake.value.dp.roundToPx(), 0) }
+            .clip(PolygonShape(badgePolygon))
+            .background(scheme.errorContainer),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(Icons.Filled.Close, contentDescription = null, tint = scheme.onErrorContainer, modifier = Modifier.size(42.dp))
+    }
+}
