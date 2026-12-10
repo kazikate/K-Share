@@ -15,6 +15,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -26,7 +27,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -52,7 +52,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -111,19 +116,20 @@ fun PeerStage(
         verticalArrangement = Arrangement.Center,
     ) {
         Box(Modifier.fillMaxWidth().height(260.dp), contentAlignment = Alignment.Center) {
-            androidx.compose.animation.AnimatedVisibility(
+            AnimatedVisibility(
                 visible = phase == Phase.Searching,
                 enter = fadeIn() + scaleIn(animationSpec = spatial, initialScale = 0.4f),
                 exit = fadeOut() + scaleOut(animationSpec = spatial, targetScale = 0.1f),
             ) { LoadingIndicator(Modifier.size(170.dp)) }
 
-            androidx.compose.animation.AnimatedVisibility(
+            // Yaylı büyüme (M3 spatial spring); sağa sola oynama yok
+            AnimatedVisibility(
                 visible = showX,
                 enter = fadeIn() + scaleIn(animationSpec = spatial, initialScale = 0.2f),
                 exit = fadeOut() + scaleOut(animationSpec = spatial, targetScale = 0.1f),
-            ) { ShakingX() }
+            ) { ErrorBadge() }
 
-            androidx.compose.animation.AnimatedVisibility(
+            AnimatedVisibility(
                 visible = showBadges,
                 enter = fadeIn() + scaleIn(animationSpec = spatial, initialScale = 0.15f) +
                     slideInVertically(animationSpec = spatialOffset) { it / 3 },
@@ -139,12 +145,12 @@ fun PeerStage(
                         },
                         progress = progress,
                         size = 130.dp,
-                        device = chosen?.name ?: "",
+                        isWatch = chosen?.isWatch == true,
                         onClick = {},
                     )
                 } else if (peers.size <= 1) {
                     peers.firstOrNull()?.let { p ->
-                        PeerBadge(BadgeMode.Idle, 0f, 130.dp, p.name) { onPeer(p) }
+                        PeerBadge(BadgeMode.Idle, 0f, 130.dp, p.isWatch) { onPeer(p) }
                     }
                 } else {
                     Row(
@@ -153,7 +159,7 @@ fun PeerStage(
                     ) {
                         peers.forEach { p ->
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                PeerBadge(BadgeMode.Idle, 0f, 92.dp, p.name) { onPeer(p) }
+                                PeerBadge(BadgeMode.Idle, 0f, 92.dp, p.isWatch) { onPeer(p) }
                                 Text(
                                     p.name,
                                     style = MaterialTheme.typography.labelLarge,
@@ -175,7 +181,7 @@ fun PeerStage(
             label = "stageText",
         ) { p ->
             Text(
-                stageLabel(p, peers, chosen, progress, sentCount, needsFiles),
+                stageLabel(p, peers, chosen, progress, sentCount),
                 style = MaterialTheme.typography.titleMedium,
                 textAlign = TextAlign.Center,
             )
@@ -193,15 +199,12 @@ private fun stageLabel(
     chosen: Peer?,
     progress: Float,
     sentCount: Int,
-    needsFiles: Boolean,
 ): String {
     val name = chosen?.name ?: peers.firstOrNull()?.name ?: ""
     return when (phase) {
         Phase.Searching -> "Cihaz aranıyor…"
         Phase.NotFound -> "Cihaz bulunamadı"
-        Phase.Found ->
-            if (peers.size > 1) "Bir cihaz seç"
-            else "$name\n" + if (needsFiles) "Dokun: dosya seç" else "Dokun ve gönder"
+        Phase.Found -> if (peers.size > 1) "Bir cihaz seç" else name
         Phase.Connecting -> "$name\nBağlanıyor…"
         Phase.Sending -> "$name\nGönderiliyor %${(progress * 100).toInt()}"
         Phase.Done -> "$name\nGönderildi ($sentCount dosya)"
@@ -213,7 +216,7 @@ private fun PeerBadge(
     mode: BadgeMode,
     progress: Float,
     size: Dp,
-    device: String,
+    isWatch: Boolean,
     onClick: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -273,8 +276,8 @@ private fun PeerBadge(
             ) { d ->
                 if (d) {
                     Icon(Icons.Filled.Check, contentDescription = null, tint = onContainer, modifier = Modifier.size(size * 0.5f))
-                } else if (device.contains("watch", ignoreCase = true)) {
-                    Text("⌚", style = MaterialTheme.typography.displayMedium)
+                } else if (isWatch) {
+                    WatchGlyph(size * 0.5f, onContainer)
                 } else {
                     Icon(Icons.Filled.Phone, contentDescription = null, tint = onContainer, modifier = Modifier.size(size * 0.45f))
                 }
@@ -283,26 +286,33 @@ private fun PeerBadge(
     }
 }
 
-/** Cihaz bulunamadığında: kırmızı çarpı, hafifçe titrer. */
+/** Cihaz bulunamadı: kırmızı çarpı. */
 @Composable
-private fun ShakingX() {
+private fun ErrorBadge() {
     val scheme = MaterialTheme.colorScheme
-    val shake = remember { Animatable(0f) }
-    LaunchedEffect(Unit) {
-        repeat(3) {
-            shake.animateTo(14f, spring(dampingRatio = 0.35f, stiffness = 900f))
-            shake.animateTo(-14f, spring(dampingRatio = 0.35f, stiffness = 900f))
-        }
-        shake.animateTo(0f, spring(dampingRatio = 0.4f, stiffness = 500f))
-    }
     Box(
         Modifier
             .size(130.dp)
-            .offset { IntOffset(shake.value.dp.roundToPx(), 0) }
             .clip(MaterialShapes.Cookie9Sided.toShape())
             .background(scheme.errorContainer),
         contentAlignment = Alignment.Center,
     ) {
         Icon(Icons.Filled.Close, contentDescription = null, tint = scheme.onErrorContainer, modifier = Modifier.size(60.dp))
+    }
+}
+
+/** Saat ikonu (Material core ikon setinde olmadığı için çizildi). */
+@Composable
+private fun WatchGlyph(glyphSize: Dp, color: Color) {
+    Canvas(Modifier.size(glyphSize)) {
+        val w = size.width
+        val h = size.height
+        val strapSize = Size(w * 0.34f, h * 0.24f)
+        val corner = CornerRadius(w * 0.06f, w * 0.06f)
+        drawRoundRect(color, topLeft = Offset(w * 0.33f, 0f), size = strapSize, cornerRadius = corner)
+        drawRoundRect(color, topLeft = Offset(w * 0.33f, h * 0.76f), size = strapSize, cornerRadius = corner)
+        drawCircle(color, radius = w * 0.33f, center = Offset(w / 2f, h / 2f), style = Stroke(width = w * 0.09f))
+        drawLine(color, Offset(w / 2f, h / 2f), Offset(w / 2f, h * 0.36f), strokeWidth = w * 0.07f, cap = StrokeCap.Round)
+        drawLine(color, Offset(w / 2f, h / 2f), Offset(w * 0.62f, h * 0.56f), strokeWidth = w * 0.07f, cap = StrokeCap.Round)
     }
 }
