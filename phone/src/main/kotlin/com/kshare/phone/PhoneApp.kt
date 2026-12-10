@@ -30,6 +30,8 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -63,7 +65,11 @@ fun PhoneApp(vm: KShareViewModel) {
     val state by vm.state.collectAsStateWithLifecycle()
     val selected by vm.selected.collectAsStateWithLifecycle()
     val tab by vm.tab.collectAsStateWithLifecycle()
-    val deviceName by vm.deviceNameFlow.collectAsStateWithLifecycle()
+        val view = LocalView.current
+    DisposableEffect(tab) {
+        view.keepScreenOn = tab != Tab.Files
+        onDispose { view.keepScreenOn = false }
+    }
     var showName by remember { mutableStateOf(false) }
 
     var chosen by remember { mutableStateOf<Peer?>(null) }
@@ -233,9 +239,7 @@ fun PhoneApp(vm: KShareViewModel) {
                         if (state.isSlow && (phase == Phase.Connecting || phase == Phase.Sending)) {
                             item { SlowHint() }
                         }
-                        if (phase == Phase.Sending || phase == Phase.Done) {
-                            items(state.transfers, key = { it.id }) { TransferRow(it) }
-                        }
+                        
                         if (phase == Phase.Done) {
                             item {
                                 Button(onClick = { restartSearch() }, modifier = Modifier.fillMaxWidth()) {
