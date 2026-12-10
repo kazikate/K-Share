@@ -24,7 +24,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
@@ -52,7 +51,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.graphics.shapes.CornerRounding
@@ -94,6 +92,32 @@ private class PolygonShape(private val polygon: RoundedPolygon) : Shape {
         }
         path.close()
         return Outline.Generic(path)
+    }
+}
+
+/** Ekran çerçevesi boyunca ilerleme çubuğu (her zaman çizilir, Wear'ın bileşenine bağlı değil). */
+@Composable
+fun BezelProgress(progress: Float, modifier: Modifier = Modifier) {
+    val scheme = MaterialTheme.colorScheme
+    val track = scheme.onSurface.copy(alpha = 0.16f)
+    val color = scheme.primary
+    Canvas(modifier) {
+        val stroke = 5.dp.toPx()
+        val inset = stroke / 2f + 2.dp.toPx()
+        val d = size.minDimension - inset * 2f
+        val topLeft = Offset((size.width - d) / 2f, (size.height - d) / 2f)
+        val arcSize = Size(d, d)
+        drawArc(
+            color = track, startAngle = 0f, sweepAngle = 360f, useCenter = false,
+            topLeft = topLeft, size = arcSize, style = Stroke(width = stroke, cap = StrokeCap.Round),
+        )
+        val p = progress.coerceIn(0f, 1f)
+        if (p > 0.004f) {
+            drawArc(
+                color = color, startAngle = -90f, sweepAngle = 360f * p, useCenter = false,
+                topLeft = topLeft, size = arcSize, style = Stroke(width = stroke, cap = StrokeCap.Round),
+            )
+        }
     }
 }
 
@@ -183,7 +207,7 @@ fun WearPeerStage(
     val label = when (phase) {
         WPhase.Searching -> "Cihaz aranıyor…"
         WPhase.NotFound -> "Cihaz bulunamadı"
-        WPhase.Found -> "$name\nDokun ve gönder"
+        WPhase.Found -> name
         WPhase.Connecting -> "$name\nBağlanıyor…"
         WPhase.Sending -> "$name\n%${(progress * 100).toInt()}"
         WPhase.Done -> "$name\nGönderildi"
@@ -195,19 +219,20 @@ fun WearPeerStage(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Box(Modifier.size(140.dp), contentAlignment = Alignment.Center) {
-                androidx.compose.animation.AnimatedVisibility(
+                AnimatedVisibility(
                     visible = phase == WPhase.Searching,
                     enter = fadeIn() + scaleIn(animationSpec = spatial, initialScale = 0.4f),
                     exit = fadeOut() + scaleOut(animationSpec = tween(350), targetScale = 0.1f),
                 ) { ExpressiveLoader(Modifier.size(120.dp)) }
 
-                androidx.compose.animation.AnimatedVisibility(
+                // Yaylı büyüme; sağa sola oynama yok
+                AnimatedVisibility(
                     visible = showX,
                     enter = fadeIn() + scaleIn(animationSpec = spatial, initialScale = 0.2f),
                     exit = fadeOut() + scaleOut(animationSpec = tween(250), targetScale = 0.1f),
-                ) { WearShakingX() }
+                ) { WearErrorBadge() }
 
-                androidx.compose.animation.AnimatedVisibility(
+                AnimatedVisibility(
                     visible = showBadge,
                     enter = fadeIn() + scaleIn(animationSpec = spatial, initialScale = 0.15f),
                     exit = fadeOut() + scaleOut(animationSpec = tween(250), targetScale = 0.6f),
@@ -299,20 +324,11 @@ private fun WearBadge(phase: WPhase, progress: Float, onTap: () -> Unit) {
 }
 
 @Composable
-private fun WearShakingX() {
+private fun WearErrorBadge() {
     val scheme = MaterialTheme.colorScheme
-    val shake = remember { Animatable(0f) }
-    LaunchedEffect(Unit) {
-        repeat(3) {
-            shake.animateTo(9f, spring(dampingRatio = 0.35f, stiffness = 900f))
-            shake.animateTo(-9f, spring(dampingRatio = 0.35f, stiffness = 900f))
-        }
-        shake.animateTo(0f, spring(dampingRatio = 0.4f, stiffness = 500f))
-    }
     Box(
         Modifier
             .size(90.dp)
-            .offset { IntOffset(shake.value.dp.roundToPx(), 0) }
             .clip(PolygonShape(badgePolygon))
             .background(scheme.errorContainer),
         contentAlignment = Alignment.Center,
