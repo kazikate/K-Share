@@ -1,6 +1,6 @@
 package com.kshare.core
 
-data class Peer(val id: String, val name: String)
+data class Peer(val id: String, val name: String, val isWatch: Boolean = false)
 
 data class IncomingRequest(val endpointId: String, val name: String, val code: String)
 
