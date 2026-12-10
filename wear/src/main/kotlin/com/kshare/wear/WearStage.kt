@@ -195,19 +195,19 @@ fun WearPeerStage(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Box(Modifier.size(140.dp), contentAlignment = Alignment.Center) {
-                AnimatedVisibility(
+                androidx.compose.animation.AnimatedVisibility(
                     visible = phase == WPhase.Searching,
                     enter = fadeIn() + scaleIn(animationSpec = spatial, initialScale = 0.4f),
                     exit = fadeOut() + scaleOut(animationSpec = tween(350), targetScale = 0.1f),
                 ) { ExpressiveLoader(Modifier.size(120.dp)) }
 
-                AnimatedVisibility(
+                androidx.compose.animation.AnimatedVisibility(
                     visible = showX,
                     enter = fadeIn() + scaleIn(animationSpec = spatial, initialScale = 0.2f),
                     exit = fadeOut() + scaleOut(animationSpec = tween(250), targetScale = 0.1f),
                 ) { WearShakingX() }
 
-                AnimatedVisibility(
+                androidx.compose.animation.AnimatedVisibility(
                     visible = showBadge,
                     enter = fadeIn() + scaleIn(animationSpec = spatial, initialScale = 0.15f),
                     exit = fadeOut() + scaleOut(animationSpec = tween(250), targetScale = 0.6f),
