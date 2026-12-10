@@ -6,6 +6,7 @@ import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
 import com.google.android.gms.nearby.Nearby
 import com.google.android.gms.nearby.connection.AdvertisingOptions
+import com.google.android.gms.nearby.connection.BandwidthInfo
 import com.google.android.gms.nearby.connection.ConnectionInfo
 import com.google.android.gms.nearby.connection.ConnectionLifecycleCallback
 import com.google.android.gms.nearby.connection.ConnectionOptions
@@ -19,8 +20,21 @@ import com.google.android.gms.nearby.connection.Payload
 import com.google.android.gms.nearby.connection.PayloadCallback
 import com.google.android.gms.nearby.connection.PayloadTransferUpdate
 import com.google.android.gms.nearby.connection.Strategy
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.EOFException
+import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.NetworkInterface
+import java.net.ServerSocket
+import java.net.Socket
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -29,10 +43,14 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+
+private data class FastAddr(val ip: String, val port: Int, val token: String)
 
 /**
- * Quick Share tarzı aktarım (Nearby Connections).
- * Keşif BLE ile, asıl aktarım mümkünse Wi-Fi'ye yükseltilerek yapılır.
+ * Quick Share tarzı aktarım.
+ * Eşleşme ve adres alışverişi Nearby ile, dosya akışı mümkünse aynı Wi-Fi ağı üzerinden doğrudan TCP ile
+ * yapılır. Wi-Fi yolu kurulamazsa Nearby'ın kendi aktarımına düşer.
  */
 class KShareEngine(context: Context, var deviceName: String) {
 
@@ -53,6 +71,13 @@ class KShareEngine(context: Context, var deviceName: String) {
     private val incomingFiles = HashMap<Long, Payload>()
     private val outgoing = HashSet<Long>()
 
+    // Wi-Fi (doğrudan TCP) yolu
+    private var fastAddr: CompletableDeferred<FastAddr>? = null
+    private var fastJob: Job? = null
+    private var fastServer: ServerSocket? = null
+    private var fastSocket: Socket? = null
+    private var fastIdSeq = 0L
+
     // ---------- genel API ----------
 
     fun clearTransfers() {
@@ -64,7 +89,7 @@ class KShareEngine(context: Context, var deviceName: String) {
         receiving = true
         val options = AdvertisingOptions.Builder()
             .setStrategy(STRATEGY)
-            .setConnectionType(ConnectionType.DISRUPTIVE)
+            .setConnectionType(ConnectionType.NON_DISRUPTIVE)
             .build()
         client.startAdvertising(deviceName, SERVICE_ID, connectionCallback, options)
             .addOnSuccessListener {
@@ -87,9 +112,10 @@ class KShareEngine(context: Context, var deviceName: String) {
     fun sendTo(peerId: String, uris: List<Uri>) {
         if (uris.isEmpty()) return
         pendingUris = uris
+        fastAddr = CompletableDeferred()
         _state.update { it.copy(stage = Stage.Connecting, transfers = emptyList(), error = null) }
         val options = ConnectionOptions.Builder()
-            .setConnectionType(ConnectionType.DISRUPTIVE)
+            .setConnectionType(ConnectionType.NON_DISRUPTIVE)
             .build()
         client.requestConnection(deviceName, peerId, connectionCallback, options)
             .addOnFailureListener { e ->
@@ -110,6 +136,8 @@ class KShareEngine(context: Context, var deviceName: String) {
     }
 
     fun stopAll() {
+        closeFast()
+        fastAddr = null
         client.stopAllEndpoints()
         sending = false
         receiving = false
@@ -160,7 +188,18 @@ class KShareEngine(context: Context, var deviceName: String) {
                         transfers = if (sending) it.transfers else emptyList(),
                     )
                 }
-                if (sending) sendFiles(id)
+                if (sending) {
+                    fastJob = scope.launch {
+                        val addr = withTimeoutOrNull(3500) { fastAddr?.await() }
+                        val viaWifi = addr != null && sendViaWifi(addr)
+                        if (!viaWifi && sending) {
+                            awaitFastLink()
+                            if (sending) sendFiles(id)
+                        }
+                    }
+                } else {
+                    startFastServer(id)
+                }
             } else {
                 _state.update { it.copy(incoming = null) }
                 if (sending) {
@@ -169,6 +208,15 @@ class KShareEngine(context: Context, var deviceName: String) {
                     }
                 }
             }
+        }
+
+        override fun onBandwidthChanged(id: String, info: BandwidthInfo) {
+            val q = when (info.quality) {
+                BandwidthInfo.Quality.HIGH -> 3
+                BandwidthInfo.Quality.MEDIUM -> 2
+                else -> 1
+            }
+            _state.update { if (q > it.linkQuality) it.copy(linkQuality = q) else it }
         }
 
         override fun onDisconnected(id: String) {
@@ -187,12 +235,18 @@ class KShareEngine(context: Context, var deviceName: String) {
             when (payload.type) {
                 Payload.Type.BYTES -> payload.asBytes()?.let { bytes ->
                     val s = String(bytes)
-                    val i = s.indexOf('|')
-                    val pid = if (i > 0) s.substring(0, i).toLongOrNull() else null
-                    if (pid != null) {
-                        val fileName = s.substring(i + 1)
-                        names[pid] = fileName
-                        updateItem(pid) { it.copy(name = fileName) }
+                    if (s.startsWith("FASTADDR|")) {
+                        val p = s.split("|")
+                        val port = p.getOrNull(2)?.toIntOrNull()
+                        if (p.size >= 4 && port != null) fastAddr?.complete(FastAddr(p[1], port, p[3]))
+                    } else {
+                        val i = s.indexOf('|')
+                        val pid = if (i > 0) s.substring(0, i).toLongOrNull() else null
+                        if (pid != null) {
+                            val fileName = s.substring(i + 1)
+                            names[pid] = fileName
+                            updateItem(pid) { it.copy(name = fileName) }
+                        }
                     }
                 }
                 Payload.Type.FILE -> {
@@ -219,14 +273,196 @@ class KShareEngine(context: Context, var deviceName: String) {
                         total = if (u.totalBytes > 0) u.totalBytes else it.total,
                     )
                 }
-                PayloadTransferUpdate.Status.SUCCESS -> if (isOut) onOutgoingSuccess(pid) else saveReceived(pid, u.totalBytes)
+                PayloadTransferUpdate.Status.SUCCESS ->
+                    if (isOut) onOutgoingSuccess(pid) else saveReceived(pid, u.totalBytes)
                 PayloadTransferUpdate.Status.FAILURE,
                 PayloadTransferUpdate.Status.CANCELED -> fail("Aktarım başarısız oldu")
             }
         }
     }
 
-    // ---------- yardımcılar ----------
+    // ---------- Wi-Fi (doğrudan TCP) yolu ----------
+
+    /** Alıcı: kendi Wi-Fi adresinde bir soket açar ve adresi göndericiye bildirir. */
+    private fun startFastServer(endpointId: String) {
+        val ip = localIp() ?: return
+        val token = (1..12).map { TOKEN_CHARS.random() }.joinToString("")
+        val server = try {
+            ServerSocket(0, 1, InetAddress.getByName(ip))
+        } catch (_: Exception) {
+            return
+        }
+        fastServer = server
+        client.sendPayload(
+            endpointId,
+            Payload.fromBytes("FASTADDR|$ip|${server.localPort}|$token".toByteArray()),
+        )
+        fastJob = scope.launch(Dispatchers.IO) { receiveViaWifi(server, token) }
+    }
+
+    private fun receiveViaWifi(server: ServerSocket, token: String) {
+        val socket = try {
+            server.soTimeout = 20_000
+            server.accept()
+        } catch (_: Exception) {
+            // Gönderici bağlanmadı (Nearby yoluna düştü) ya da kapatıldı
+            return
+        }
+        fastSocket = socket
+        try {
+            socket.tcpNoDelay = true
+            socket.receiveBufferSize = 1 shl 20
+            socket.soTimeout = 30_000
+            val inp = DataInputStream(BufferedInputStream(socket.getInputStream(), 1 shl 16))
+            val out = DataOutputStream(socket.getOutputStream())
+            if (inp.readUTF() != token) return
+            val count = inp.readInt()
+            _state.update { it.copy(linkQuality = 3) }
+            repeat(count) {
+                val name = inp.readUTF()
+                val size = inp.readLong()
+                val id = -(++fastIdSeq)
+                _state.update { it.copy(transfers = it.transfers + TransferItem(id, name, sending = false, total = size)) }
+                var lastUi = 0L
+                val uri = saver.saveFrom(name, size, inp) { done ->
+                    val now = System.nanoTime()
+                    if (now - lastUi > 120_000_000L) {
+                        lastUi = now
+                        updateItem(id) { it.copy(done = done) }
+                    }
+                }
+                _state.update { s ->
+                    s.copy(
+                        transfers = s.transfers.map {
+                            if (it.id == id) it.copy(done = size, total = size, finished = true, uri = uri.toString()) else it
+                        },
+                        received = listOf(ReceivedFile(name, uri.toString(), System.currentTimeMillis())) + s.received,
+                    )
+                }
+            }
+            out.writeInt(1)
+            out.flush()
+        } catch (e: Exception) {
+            fail("Wi-Fi aktarımı kesildi: ${e.message}")
+        } finally {
+            runCatching { socket.close() }
+            runCatching { server.close() }
+        }
+    }
+
+    /** Gönderici: true = Wi-Fi yolu kullanıldı (başarılı ya da hata bildirildi), false = bağlanılamadı → Nearby'a düş. */
+    private suspend fun sendViaWifi(addr: FastAddr): Boolean = withContext(Dispatchers.IO) {
+        val files = pendingUris.mapNotNull { uri ->
+            val size = runCatching {
+                app.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize }
+            }.getOrNull() ?: -1L
+            if (size >= 0) Triple(uri, displayName(uri), size) else null
+        }
+        if (files.isEmpty() || files.size != pendingUris.size) return@withContext false
+
+        val socket = Socket()
+        try {
+            socket.connect(InetSocketAddress(addr.ip, addr.port), 3000)
+        } catch (_: Exception) {
+            runCatching { socket.close() }
+            return@withContext false
+        }
+        fastSocket = socket
+        try {
+            socket.tcpNoDelay = true
+            socket.sendBufferSize = 1 shl 20
+            socket.soTimeout = 30_000
+            val out = DataOutputStream(BufferedOutputStream(socket.getOutputStream(), 1 shl 16))
+            val inp = DataInputStream(socket.getInputStream())
+
+            val items = files.mapIndexed { i, f ->
+                TransferItem(-(i + 1L), f.second, sending = true, total = f.third, uri = f.first.toString())
+            }
+            _state.update { it.copy(transfers = items, linkQuality = 3) }
+
+            out.writeUTF(addr.token)
+            out.writeInt(files.size)
+            val buf = ByteArray(256 * 1024)
+            files.forEachIndexed { i, f ->
+                val id = -(i + 1L)
+                val size = f.third
+                out.writeUTF(f.second)
+                out.writeLong(size)
+                var sent = 0L
+                var lastUi = 0L
+                (app.contentResolver.openInputStream(f.first) ?: throw EOFException()).use { ins ->
+                    while (sent < size) {
+                        val n = ins.read(buf, 0, minOf(buf.size.toLong(), size - sent).toInt())
+                        if (n < 0) throw EOFException()
+                        out.write(buf, 0, n)
+                        sent += n
+                        val now = System.nanoTime()
+                        if (now - lastUi > 120_000_000L) {
+                            lastUi = now
+                            updateItem(id) { it.copy(done = sent) }
+                        }
+                    }
+                }
+                updateItem(id) { it.copy(done = size, finished = true) }
+            }
+            out.flush()
+            inp.readInt() // alıcının onayı
+
+            _state.update { it.copy(stage = Stage.Done, sentCount = files.size) }
+            val endpoint = activeEndpoint
+            scope.launch {
+                delay(1500)
+                if (endpoint != null) client.disconnectFromEndpoint(endpoint)
+            }
+        } catch (e: Exception) {
+            fail("Wi-Fi aktarımı kesildi: ${e.message}")
+        } finally {
+            runCatching { socket.close() }
+            fastSocket = null
+        }
+        true
+    }
+
+    private fun localIp(): String? {
+        val all = try {
+            NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
+        } catch (_: Exception) {
+            emptyList()
+        }
+        fun v4(nif: NetworkInterface): String? =
+            nif.inetAddresses.toList()
+                .filterIsInstance<Inet4Address>()
+                .firstOrNull { !it.isLoopbackAddress && it.isSiteLocalAddress }
+                ?.hostAddress
+
+        val up = all.filter { it.isUp && !it.isLoopback }
+        val wifi = up.firstOrNull { n ->
+            val name = n.name
+            (name.startsWith("wlan") || name.startsWith("swlan") || name.startsWith("ap") || name.startsWith("p2p")) &&
+                v4(n) != null
+        }
+        return (wifi ?: up.firstOrNull { v4(it) != null })?.let { v4(it) }
+    }
+
+    private fun closeFast() {
+        fastJob?.cancel()
+        fastJob = null
+        runCatching { fastServer?.close() }
+        fastServer = null
+        runCatching { fastSocket?.close() }
+        fastSocket = null
+    }
+
+    // ---------- Nearby (yedek) yolu ----------
+
+    /** Wi-Fi'ye geçiş için en fazla 8 sn bekler. */
+    private suspend fun awaitFastLink() {
+        var waited = 0
+        while (_state.value.linkQuality < 3 && waited < 8000) {
+            delay(200)
+            waited += 200
+        }
+    }
 
     private fun updateItem(id: Long, block: (TransferItem) -> TransferItem) {
         _state.update { s -> s.copy(transfers = s.transfers.map { if (it.id == id) block(it) else it }) }
@@ -311,6 +547,7 @@ class KShareEngine(context: Context, var deviceName: String) {
 
     private companion object {
         const val SERVICE_ID = "com.kshare.v1"
+        const val TOKEN_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789"
         val STRATEGY: Strategy = Strategy.P2P_POINT_TO_POINT
     }
 }
