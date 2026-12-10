@@ -2,18 +2,21 @@
 
 package com.kshare.phone
 
-import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -24,17 +27,18 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
@@ -48,15 +52,25 @@ import com.kshare.core.ShareState
 import com.kshare.core.Stage
 import com.kshare.core.Tab
 import com.kshare.core.TransferItem
+import com.kshare.core.WifiHelper
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @Composable
 fun PhoneApp(vm: KShareViewModel) {
     val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
     val state by vm.state.collectAsStateWithLifecycle()
     val selected by vm.selected.collectAsStateWithLifecycle()
     val tab by vm.tab.collectAsStateWithLifecycle()
     val deviceName by vm.deviceNameFlow.collectAsStateWithLifecycle()
     var showName by remember { mutableStateOf(false) }
+
+    var chosen by remember { mutableStateOf<Peer?>(null) }
+    var timedOut by remember { mutableStateOf(false) }
+    var searchKey by remember { mutableIntStateOf(0) }
+    var filesRefresh by remember { mutableIntStateOf(0) }
+    var refreshing by remember { mutableStateOf(false) }
 
     var granted by remember { mutableStateOf(KSharePermissions.granted(ctx)) }
     val permLauncher = rememberLauncherForActivityResult(
@@ -74,6 +88,46 @@ fun PhoneApp(vm: KShareViewModel) {
             if (tab == Tab.Send) vm.startSending() else vm.startReceiving()
         }
     }
+    // 10 saniyede cihaz çıkmazsa "bulunamadı"
+    LaunchedEffect(searchKey, tab) {
+        timedOut = false
+        if (tab == Tab.Send) {
+            delay(10_000)
+            if (vm.state.value.peers.isEmpty()) timedOut = true
+        }
+    }
+
+    val phase = when {
+        state.stage == Stage.Done -> Phase.Done
+        state.stage == Stage.Connecting -> Phase.Connecting
+        state.stage == Stage.Transferring -> if (state.transfers.isEmpty()) Phase.Connecting else Phase.Sending
+        state.peers.isNotEmpty() -> Phase.Found
+        timedOut -> Phase.NotFound
+        else -> Phase.Searching
+    }
+
+    fun restartSearch() {
+        chosen = null
+        vm.startSending()
+        searchKey++
+    }
+
+    fun refresh() {
+        if (state.stage == Stage.Connecting || state.stage == Stage.Transferring) return
+        scope.launch {
+            refreshing = true
+            when (tab) {
+                Tab.Send -> restartSearch()
+                Tab.Receive -> vm.startReceiving()
+                Tab.Files -> filesRefresh++
+            }
+            delay(900)
+            refreshing = false
+        }
+    }
+
+    val barVisible = tab == Tab.Send && selected.isNotEmpty() &&
+        (phase == Phase.Searching || phase == Phase.NotFound || phase == Phase.Found)
 
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     Scaffold(
@@ -98,54 +152,103 @@ fun PhoneApp(vm: KShareViewModel) {
                 scrollBehavior = scroll,
             )
         },
+        bottomBar = {
+            AnimatedVisibility(
+                visible = barVisible,
+                enter = slideInVertically { it } + fadeIn(),
+                exit = slideOutVertically { it } + fadeOut(),
+            ) {
+                SelectedBar(selected, onRemove = vm::remove, onClear = vm::clearSelected)
+            }
+        },
         floatingActionButton = {
-            if (tab == Tab.Send) {
+            if (tab == Tab.Send && (phase == Phase.Searching || phase == Phase.NotFound || phase == Phase.Found)) {
                 ExtendedFloatingActionButton(
                     onClick = { picker.launch(arrayOf("*/*")) },
                     icon = { Icon(Icons.Filled.Add, contentDescription = null) },
-                    text = {
-                        Text(if (selected.isEmpty()) "Dosya seç" else "${selected.size} dosya seçildi")
-                    },
+                    text = { Text(if (selected.isEmpty()) "Dosya seç" else "Dosya ekle") },
                 )
             }
         },
     ) { pad ->
-        if (tab == Tab.Files) {
-            FileManager(
-                vm = vm,
-                contentPadding = PaddingValues(
-                    start = 16.dp, end = 16.dp, top = pad.calculateTopPadding() + 8.dp,
-                    bottom = pad.calculateBottomPadding() + 16.dp,
-                ),
-            ) { TabToggle(tab) { vm.setTab(it) } }
-        } else {
-            LazyColumn(
-                contentPadding = PaddingValues(
-                    start = 16.dp, end = 16.dp, top = pad.calculateTopPadding() + 8.dp,
-                    bottom = pad.calculateBottomPadding() + 96.dp,
-                ),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                item { TabToggle(tab) { vm.setTab(it) } }
+        PullToRefreshBox(
+            isRefreshing = refreshing,
+            onRefresh = { refresh() },
+            modifier = Modifier.padding(top = pad.calculateTopPadding()).fillMaxSize(),
+        ) {
+            if (tab == Tab.Files) {
+                FileManager(
+                    vm = vm,
+                    contentPadding = PaddingValues(
+                        start = 16.dp, end = 16.dp, top = 8.dp,
+                        bottom = pad.calculateBottomPadding() + 16.dp,
+                    ),
+                    refreshKey = filesRefresh,
+                ) { TabToggle(tab) { vm.setTab(it) } }
+            } else {
+                LazyColumn(
+                    contentPadding = PaddingValues(
+                        start = 16.dp, end = 16.dp, top = 8.dp,
+                        bottom = pad.calculateBottomPadding() + 96.dp,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    item { TabToggle(tab) { vm.setTab(it) } }
 
-                if (!granted) {
-                    item {
-                        Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge) {
-                            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Text("Yakındaki cihazları bulmak için izin gerekli", style = MaterialTheme.typography.titleMedium)
-                                Button(onClick = { permLauncher.launch(KSharePermissions.required()) }) { Text("İzin ver") }
+                    if (!granted) {
+                        item {
+                            Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge) {
+                                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Text("Yakındaki cihazları bulmak için izin gerekli", style = MaterialTheme.typography.titleMedium)
+                                    Button(onClick = { permLauncher.launch(KSharePermissions.required()) }) { Text("İzin ver") }
+                                }
                             }
                         }
                     }
-                }
-                state.error?.let { err ->
-                    item { Text(err, color = MaterialTheme.colorScheme.error) }
-                }
 
-                when (tab) {
-                    Tab.Send -> sendItems(state, selected, onPeer = { vm.sendTo(it) }, onAgain = { vm.startSending() })
-                    Tab.Receive -> receiveItems(state, deviceName)
-                    Tab.Files -> Unit
+                    if (tab == Tab.Send) {
+                        item {
+                            PeerStage(
+                                phase = phase,
+                                peers = state.peers,
+                                chosen = chosen,
+                                progress = state.overall,
+                                sentCount = state.sentCount,
+                                needsFiles = selected.isEmpty(),
+                                onPeer = { p ->
+                                    if (selected.isEmpty()) {
+                                        picker.launch(arrayOf("*/*"))
+                                    } else {
+                                        chosen = p
+                                        vm.sendTo(p)
+                                    }
+                                },
+                                onRetry = { restartSearch() },
+                                modifier = Modifier.fillParentMaxHeight(0.7f),
+                            )
+                        }
+                        state.error?.let { err ->
+                            item { Text(err, color = MaterialTheme.colorScheme.error) }
+                        }
+                        if (state.isSlow && (phase == Phase.Connecting || phase == Phase.Sending)) {
+                            item { SlowHint() }
+                        }
+                        if (phase == Phase.Sending || phase == Phase.Done) {
+                            items(state.transfers, key = { it.id }) { TransferRow(it) }
+                        }
+                        if (phase == Phase.Done) {
+                            item {
+                                Button(onClick = { restartSearch() }, modifier = Modifier.fillMaxWidth()) {
+                                    Text("Yeni gönderim")
+                                }
+                            }
+                        }
+                    } else {
+                        state.error?.let { err ->
+                            item { Text(err, color = MaterialTheme.colorScheme.error) }
+                        }
+                        receiveItems(state, deviceName)
+                    }
                 }
             }
         }
@@ -171,40 +274,6 @@ fun PhoneApp(vm: KShareViewModel) {
     }
 }
 
-private fun LazyListScope.sendItems(
-    state: ShareState,
-    selected: List<Uri>,
-    onPeer: (Peer) -> Unit,
-    onAgain: () -> Unit,
-) {
-    val inTransfer = state.stage == Stage.Connecting || state.stage == Stage.Transferring || state.stage == Stage.Done
-    if (inTransfer) {
-        if (state.stage == Stage.Connecting) item { Searching("Bağlanıyor…") }
-        items(state.transfers, key = { it.id }) { TransferRow(it) }
-        if (state.stage == Stage.Done) {
-            item {
-                Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge) {
-                    Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("Gönderildi (${state.sentCount} dosya)", style = MaterialTheme.typography.titleMedium)
-                        Button(onClick = onAgain) { Text("Yeni gönderim") }
-                    }
-                }
-            }
-        }
-    } else {
-        item { Text("Yakındaki cihazlar", style = MaterialTheme.typography.titleMedium) }
-        if (state.peers.isEmpty()) {
-            item { Searching("Aranıyor… Diğer cihazda K-Share'i “Al” modunda aç.") }
-        }
-        if (selected.isEmpty()) {
-            item { Text("Önce göndermek için dosya seç.", style = MaterialTheme.typography.bodyMedium) }
-        }
-        items(state.peers, key = { it.id }) { peer ->
-            PeerCard(peer, enabled = selected.isNotEmpty()) { onPeer(peer) }
-        }
-    }
-}
-
 private fun LazyListScope.receiveItems(state: ShareState, deviceName: String) {
     item {
         Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge) {
@@ -213,6 +282,7 @@ private fun LazyListScope.receiveItems(state: ShareState, deviceName: String) {
             }
         }
     }
+    if (state.isSlow && state.transfers.any { !it.finished }) item { SlowHint() }
     if (state.transfers.isNotEmpty()) {
         item { Text("Alınanlar", style = MaterialTheme.typography.titleMedium) }
         items(state.transfers, key = { it.id }) { TransferRow(it) }
@@ -288,31 +358,15 @@ private fun Searching(text: String) {
 }
 
 @Composable
-private fun PeerCard(peer: Peer, enabled: Boolean, onClick: () -> Unit) {
-    ElevatedCard(
-        onClick = onClick,
-        enabled = enabled,
-        shape = MaterialTheme.shapes.extraLarge,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Row(
-            Modifier.padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            Box(
-                Modifier
-                    .size(52.dp)
-                    .clip(MaterialShapes.Cookie9Sided.toShape())
-                    .background(MaterialTheme.colorScheme.primaryContainer),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(Icons.Filled.Share, null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
-            }
-            Column {
-                Text(peer.name, style = MaterialTheme.typography.titleMedium)
-                Text("Dokun ve gönder", style = MaterialTheme.typography.bodySmall)
-            }
+private fun SlowHint() {
+    val ctx = LocalContext.current
+    Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                "Bluetooth ile gidiyor, yavaş. İki cihazda da Wi-Fi'yi kapatıp tekrar aç ve aynı ağa bağla.",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Button(onClick = { WifiHelper.openSettings(ctx) }) { Text("Wi-Fi ayarlarını aç") }
         }
     }
 }
