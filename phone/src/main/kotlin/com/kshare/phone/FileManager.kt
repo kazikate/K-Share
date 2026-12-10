@@ -74,7 +74,7 @@ fun FileManager(
     }
     BackHandler(enabled = dir != root) { dir = dir.parentFile ?: root }
 
-    val entries by produceState<List<FileEntry>?>(initialValue = null, dir, tick) {
+        val entries by produceState<List<FileEntry>?>(initialValue = null, dir, tick, refreshKey) {
         value = withContext(Dispatchers.IO) { FileBrowser.list(dir) }
     }
 
