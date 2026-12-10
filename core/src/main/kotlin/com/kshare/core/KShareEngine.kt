@@ -1,6 +1,7 @@
 package com.kshare.core
 
 import android.content.Context
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
@@ -58,6 +59,10 @@ class KShareEngine(context: Context, var deviceName: String) {
     private val client: ConnectionsClient = Nearby.getConnectionsClient(app)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val saver = FileSaver(app)
+    private val wifi = WifiKeeper(app)
+
+    private val myType: String =
+        if (app.packageManager.hasSystemFeature(PackageManager.FEATURE_WATCH)) "W" else "P"
 
     private val _state = MutableStateFlow(ShareState())
     val state: StateFlow<ShareState> = _state.asStateFlow()
@@ -78,6 +83,18 @@ class KShareEngine(context: Context, var deviceName: String) {
     private var fastSocket: Socket? = null
     private var fastIdSeq = 0L
 
+    /** Eşleşme adına cihaz tipi eklenir ("~k:W" saat, "~k:P" telefon). */
+    private fun advName() = "$deviceName$TYPE_TAG$myType"
+
+    private fun parseName(raw: String): Pair<String, Boolean> {
+        val i = raw.lastIndexOf(TYPE_TAG)
+        return if (i >= 0 && raw.length == i + TYPE_TAG.length + 1) {
+            raw.substring(0, i) to (raw.last() == 'W')
+        } else {
+            raw to false
+        }
+    }
+
     // ---------- genel API ----------
 
     fun clearTransfers() {
@@ -85,13 +102,14 @@ class KShareEngine(context: Context, var deviceName: String) {
     }
 
     fun startReceiving() {
-        stopAll()
+        reset()
         receiving = true
+        wifi.start()
         val options = AdvertisingOptions.Builder()
             .setStrategy(STRATEGY)
             .setConnectionType(ConnectionType.NON_DISRUPTIVE)
             .build()
-        client.startAdvertising(deviceName, SERVICE_ID, connectionCallback, options)
+        client.startAdvertising(advName(), SERVICE_ID, connectionCallback, options)
             .addOnSuccessListener {
                 _state.update { s -> if (s.stage == Stage.Idle) s.copy(stage = Stage.Advertising) else s }
             }
@@ -99,8 +117,9 @@ class KShareEngine(context: Context, var deviceName: String) {
     }
 
     fun startDiscovery() {
-        stopAll()
+        reset()
         sending = true
+        wifi.start()
         val options = DiscoveryOptions.Builder().setStrategy(STRATEGY).build()
         client.startDiscovery(SERVICE_ID, discoveryCallback, options)
             .addOnSuccessListener {
@@ -117,7 +136,7 @@ class KShareEngine(context: Context, var deviceName: String) {
         val options = ConnectionOptions.Builder()
             .setConnectionType(ConnectionType.NON_DISRUPTIVE)
             .build()
-        client.requestConnection(deviceName, peerId, connectionCallback, options)
+        client.requestConnection(advName(), peerId, connectionCallback, options)
             .addOnFailureListener { e ->
                 _state.update { s -> s.copy(stage = Stage.Discovering, error = e.message) }
             }
@@ -135,7 +154,14 @@ class KShareEngine(context: Context, var deviceName: String) {
         client.rejectConnection(req.endpointId)
     }
 
+    /** Her şeyi durdurur ve Wi-Fi kilitlerini bırakır. */
     fun stopAll() {
+        reset()
+        wifi.stop()
+    }
+
+    /** Wi-Fi kilitlerine dokunmadan bağlantı durumunu sıfırlar (yeniden başlatmalarda kullanılır). */
+    private fun reset() {
         closeFast()
         fastAddr = null
         client.stopAllEndpoints()
@@ -153,8 +179,9 @@ class KShareEngine(context: Context, var deviceName: String) {
 
     private val discoveryCallback = object : EndpointDiscoveryCallback() {
         override fun onEndpointFound(id: String, info: DiscoveredEndpointInfo) {
+            val (n, isWatch) = parseName(info.endpointName)
             _state.update { s ->
-                s.copy(peers = s.peers.filterNot { it.id == id } + Peer(id, info.endpointName))
+                s.copy(peers = s.peers.filterNot { it.id == id } + Peer(id, n, isWatch))
             }
         }
 
@@ -168,8 +195,9 @@ class KShareEngine(context: Context, var deviceName: String) {
             if (sending) {
                 client.acceptConnection(id, payloadCallback)
             } else {
+                val n = parseName(info.endpointName).first
                 _state.update {
-                    it.copy(incoming = IncomingRequest(id, info.endpointName, info.authenticationDigits))
+                    it.copy(incoming = IncomingRequest(id, n, info.authenticationDigits))
                 }
             }
         }
@@ -190,7 +218,7 @@ class KShareEngine(context: Context, var deviceName: String) {
                 }
                 if (sending) {
                     fastJob = scope.launch {
-                        val addr = withTimeoutOrNull(3500) { fastAddr?.await() }
+                        val addr = withTimeoutOrNull(7000) { fastAddr?.await() }
                         val viaWifi = addr != null && sendViaWifi(addr)
                         if (!viaWifi && sending) {
                             awaitFastLink()
@@ -283,21 +311,30 @@ class KShareEngine(context: Context, var deviceName: String) {
 
     // ---------- Wi-Fi (doğrudan TCP) yolu ----------
 
-    /** Alıcı: kendi Wi-Fi adresinde bir soket açar ve adresi göndericiye bildirir. */
+    /** Alıcı: Wi-Fi adresi hazır olunca bir soket açar ve adresi göndericiye bildirir. */
     private fun startFastServer(endpointId: String) {
-        val ip = localIp() ?: return
-        val token = (1..12).map { TOKEN_CHARS.random() }.joinToString("")
-        val server = try {
-            ServerSocket(0, 1, InetAddress.getByName(ip))
-        } catch (_: Exception) {
-            return
+        fastJob = scope.launch {
+            var ip: String? = null
+            var tries = 0
+            while (ip == null && tries < 25) {
+                ip = withContext(Dispatchers.IO) { localIp() }
+                if (ip == null) {
+                    delay(200)
+                    tries++
+                }
+            }
+            val addr = ip ?: return@launch
+            val server = withContext(Dispatchers.IO) {
+                runCatching { ServerSocket(0, 1, InetAddress.getByName(addr)) }.getOrNull()
+            } ?: return@launch
+            fastServer = server
+            val token = (1..12).map { TOKEN_CHARS.random() }.joinToString("")
+            client.sendPayload(
+                endpointId,
+                Payload.fromBytes("FASTADDR|$addr|${server.localPort}|$token".toByteArray()),
+            )
+            withContext(Dispatchers.IO) { receiveViaWifi(server, token) }
         }
-        fastServer = server
-        client.sendPayload(
-            endpointId,
-            Payload.fromBytes("FASTADDR|$ip|${server.localPort}|$token".toByteArray()),
-        )
-        fastJob = scope.launch(Dispatchers.IO) { receiveViaWifi(server, token) }
     }
 
     private fun receiveViaWifi(server: ServerSocket, token: String) {
@@ -436,12 +473,12 @@ class KShareEngine(context: Context, var deviceName: String) {
                 ?.hostAddress
 
         val up = all.filter { it.isUp && !it.isLoopback }
-        val wifi = up.firstOrNull { n ->
+        val wifiIf = up.firstOrNull { n ->
             val name = n.name
             (name.startsWith("wlan") || name.startsWith("swlan") || name.startsWith("ap") || name.startsWith("p2p")) &&
                 v4(n) != null
         }
-        return (wifi ?: up.firstOrNull { v4(it) != null })?.let { v4(it) }
+        return (wifiIf ?: up.firstOrNull { v4(it) != null })?.let { v4(it) }
     }
 
     private fun closeFast() {
@@ -548,6 +585,7 @@ class KShareEngine(context: Context, var deviceName: String) {
     private companion object {
         const val SERVICE_ID = "com.kshare.v1"
         const val TOKEN_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789"
+        const val TYPE_TAG = "~k:"
         val STRATEGY: Strategy = Strategy.P2P_POINT_TO_POINT
     }
 }
