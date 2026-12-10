@@ -111,19 +111,19 @@ fun PeerStage(
         verticalArrangement = Arrangement.Center,
     ) {
         Box(Modifier.fillMaxWidth().height(260.dp), contentAlignment = Alignment.Center) {
-            AnimatedVisibility(
+            androidx.compose.animation.AnimatedVisibility(
                 visible = phase == Phase.Searching,
                 enter = fadeIn() + scaleIn(animationSpec = spatial, initialScale = 0.4f),
                 exit = fadeOut() + scaleOut(animationSpec = spatial, targetScale = 0.1f),
             ) { LoadingIndicator(Modifier.size(170.dp)) }
 
-            AnimatedVisibility(
+            androidx.compose.animation.AnimatedVisibility(
                 visible = showX,
                 enter = fadeIn() + scaleIn(animationSpec = spatial, initialScale = 0.2f),
                 exit = fadeOut() + scaleOut(animationSpec = spatial, targetScale = 0.1f),
             ) { ShakingX() }
 
-            AnimatedVisibility(
+            androidx.compose.animation.AnimatedVisibility(
                 visible = showBadges,
                 enter = fadeIn() + scaleIn(animationSpec = spatial, initialScale = 0.15f) +
                     slideInVertically(animationSpec = spatialOffset) { it / 3 },
