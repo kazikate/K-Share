@@ -55,7 +55,8 @@ import kotlinx.coroutines.withContext
 @Composable
 fun FileManager(
     vm: KShareViewModel,
-    contentPadding: PaddingValues,
+        contentPadding: PaddingValues,
+    refreshKey: Int,
     header: @Composable () -> Unit,
 ) {
     val ctx = LocalContext.current
