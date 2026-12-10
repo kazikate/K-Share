@@ -9,6 +9,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.launch
 
 enum class Tab { Send, Receive, Files }
 
@@ -83,6 +85,21 @@ class KShareViewModel(app: Application) : AndroidViewModel(app) {
     fun decline() = engine.decline()
     fun stop() = engine.stopAll()
 
+        fun remove(uri: Uri) = _selected.update { it - uri }
+
+    fun clearSelected() {
+        _selected.value = emptyList()
+    }
+
+    init {
+        // Gönderim bitince seçili dosyalar temizlensin
+        viewModelScope.launch {
+            engine.state.collect { s ->
+                if (s.stage == Stage.Done && _selected.value.isNotEmpty()) _selected.value = emptyList()
+            }
+        }
+    }
+    
     override fun onCleared() {
         engine.stopAll()
     }
