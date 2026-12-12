@@ -35,7 +35,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material3.CircularWavyProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
@@ -124,7 +123,6 @@ fun PeerStage(
                 exit = fadeOut() + scaleOut(animationSpec = spatial, targetScale = 0.1f),
             ) { LoadingIndicator(Modifier.size(170.dp)) }
 
-            // Yaylı büyüme (M3 spatial spring); sağa sola oynama yok
             Pop(
                 visible = showX,
                 enter = fadeIn() + scaleIn(animationSpec = spatial, initialScale = 0.2f),
@@ -279,9 +277,9 @@ private fun PeerBadge(
                 if (d) {
                     Icon(Icons.Filled.Check, contentDescription = null, tint = onContainer, modifier = Modifier.size(size * 0.5f))
                 } else if (isWatch) {
-                    WatchGlyph(size * 0.5f, onContainer)
+                    WatchGlyph(size * 0.52f, onContainer)
                 } else {
-                    Icon(Icons.Filled.Phone, contentDescription = null, tint = onContainer, modifier = Modifier.size(size * 0.45f))
+                    PhoneGlyph(size * 0.52f, onContainer)
                 }
             }
         }
@@ -303,19 +301,55 @@ private fun ErrorBadge() {
     }
 }
 
-/** Saat ikonu (Material core ikon setinde olmadığı için çizildi). */
+/** Galaxy Watch 7 esinli saat: tam yuvarlak kasa, iki kayış, sağda iki tuş. */
 @Composable
 private fun WatchGlyph(glyphSize: Dp, color: Color) {
     Canvas(Modifier.size(glyphSize)) {
+        val s = size.minDimension
+        val c = Offset(size.width / 2f, size.height / 2f)
+        val strapW = s * 0.30f
+        val strapR = CornerRadius(s * 0.08f, s * 0.08f)
+        drawRoundRect(color, Offset(c.x - strapW / 2f, 0f), Size(strapW, s * 0.30f), strapR)
+        drawRoundRect(color, Offset(c.x - strapW / 2f, s * 0.70f), Size(strapW, s * 0.30f), strapR)
+        // kasa çerçevesi ve ekran: tam daire
+        drawCircle(color, radius = s * 0.285f, center = c, style = Stroke(width = s * 0.075f))
+        drawCircle(color.copy(alpha = 0.28f), radius = s * 0.2f, center = c)
+        // sağdaki iki tuş
+        val bw = s * 0.055f
+        val br = CornerRadius(bw / 2f, bw / 2f)
+        drawRoundRect(color, Offset(c.x + s * 0.32f, c.y - s * 0.17f), Size(bw, s * 0.12f), br)
+        drawRoundRect(color, Offset(c.x + s * 0.32f, c.y + s * 0.05f), Size(bw, s * 0.12f), br)
+        // akrep ve yelkovan
+        drawLine(color, c, Offset(c.x, c.y - s * 0.14f), strokeWidth = s * 0.05f, cap = StrokeCap.Round)
+        drawLine(color, c, Offset(c.x + s * 0.09f, c.y + s * 0.05f), strokeWidth = s * 0.05f, cap = StrokeCap.Round)
+    }
+}
+
+/** S25 Ultra esinli akıllı telefon: ince çerçeve, delik kamera, yan tuşlar. */
+@Composable
+private fun PhoneGlyph(glyphSize: Dp, color: Color) {
+    Canvas(Modifier.size(glyphSize)) {
         val w = size.width
         val h = size.height
-        val strapSize = Size(w * 0.34f, h * 0.24f)
-        val corner = CornerRadius(w * 0.06f, w * 0.06f)
-        drawRoundRect(color, topLeft = Offset(w * 0.33f, 0f), size = strapSize, cornerRadius = corner)
-        drawRoundRect(color, topLeft = Offset(w * 0.33f, h * 0.76f), size = strapSize, cornerRadius = corner)
-        drawCircle(color, radius = w * 0.33f, center = Offset(w / 2f, h / 2f), style = Stroke(width = w * 0.09f))
-        drawLine(color, Offset(w / 2f, h / 2f), Offset(w / 2f, h * 0.36f), strokeWidth = w * 0.07f, cap = StrokeCap.Round)
-        drawLine(color, Offset(w / 2f, h / 2f), Offset(w * 0.62f, h * 0.56f), strokeWidth = w * 0.07f, cap = StrokeCap.Round)
+        val bodyW = w * 0.46f
+        val bodyH = h * 0.92f
+        val left = (w - bodyW) / 2f
+        val top = (h - bodyH) / 2f
+        drawRoundRect(
+            color, Offset(left, top), Size(bodyW, bodyH), CornerRadius(w * 0.07f, w * 0.07f),
+            style = Stroke(width = w * 0.065f),
+        )
+        drawRoundRect(
+            color.copy(alpha = 0.22f),
+            Offset(left + w * 0.06f, top + w * 0.06f),
+            Size(bodyW - w * 0.12f, bodyH - w * 0.12f),
+            CornerRadius(w * 0.035f, w * 0.035f),
+        )
+        drawCircle(color, radius = w * 0.022f, center = Offset(w / 2f, top + w * 0.115f))
+        val bw = w * 0.035f
+        val br = CornerRadius(bw / 2f, bw / 2f)
+        drawRoundRect(color, Offset(left + bodyW + w * 0.012f, top + bodyH * 0.22f), Size(bw, bodyH * 0.10f), br)
+        drawRoundRect(color, Offset(left + bodyW + w * 0.012f, top + bodyH * 0.38f), Size(bw, bodyH * 0.20f), br)
     }
 }
 
