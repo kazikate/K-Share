@@ -2,6 +2,8 @@ package com.kshare.wear
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
@@ -219,20 +221,20 @@ fun WearPeerStage(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Box(Modifier.size(140.dp), contentAlignment = Alignment.Center) {
-                AnimatedVisibility(
+                Pop(
                     visible = phase == WPhase.Searching,
                     enter = fadeIn() + scaleIn(animationSpec = spatial, initialScale = 0.4f),
                     exit = fadeOut() + scaleOut(animationSpec = tween(350), targetScale = 0.1f),
                 ) { ExpressiveLoader(Modifier.size(120.dp)) }
 
                 // Yaylı büyüme; sağa sola oynama yok
-                AnimatedVisibility(
+                Pop(
                     visible = showX,
                     enter = fadeIn() + scaleIn(animationSpec = spatial, initialScale = 0.2f),
                     exit = fadeOut() + scaleOut(animationSpec = tween(250), targetScale = 0.1f),
                 ) { WearErrorBadge() }
 
-                AnimatedVisibility(
+                Pop(
                     visible = showBadge,
                     enter = fadeIn() + scaleIn(animationSpec = spatial, initialScale = 0.15f),
                     exit = fadeOut() + scaleOut(animationSpec = tween(250), targetScale = 0.6f),
@@ -335,4 +337,18 @@ private fun WearErrorBadge() {
     ) {
         Icon(Icons.Filled.Close, contentDescription = null, tint = scheme.onErrorContainer, modifier = Modifier.size(42.dp))
     }
+}
+
+/**
+ * AnimatedVisibility'yi, dıştaki Column/Box kapsamından bağımsız bir yerde çağırır.
+ * (Doğrudan çağrılınca derleyici "implicit receiver" hatası veriyordu.)
+ */
+@Composable
+private fun Pop(
+    visible: Boolean,
+    enter: EnterTransition,
+    exit: ExitTransition,
+    content: @Composable () -> Unit,
+) {
+    AnimatedVisibility(visible = visible, enter = enter, exit = exit) { content() }
 }
