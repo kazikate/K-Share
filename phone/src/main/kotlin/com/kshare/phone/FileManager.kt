@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -14,10 +15,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -36,10 +35,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.kshare.core.FileActions
@@ -55,7 +59,7 @@ import kotlinx.coroutines.withContext
 @Composable
 fun FileManager(
     vm: KShareViewModel,
-        contentPadding: PaddingValues,
+    contentPadding: PaddingValues,
     refreshKey: Int,
     header: @Composable () -> Unit,
 ) {
@@ -74,7 +78,7 @@ fun FileManager(
     }
     BackHandler(enabled = dir != root) { dir = dir.parentFile ?: root }
 
-        val entries by produceState<List<FileEntry>?>(initialValue = null, dir, tick, refreshKey) {
+    val entries by produceState<List<FileEntry>?>(initialValue = null, dir, tick, refreshKey) {
         value = withContext(Dispatchers.IO) { FileBrowser.list(dir) }
     }
 
@@ -125,7 +129,7 @@ fun FileManager(
                     onClick = { dir = dir.parentFile ?: root },
                     shape = MaterialTheme.shapes.large,
                     modifier = Modifier.fillMaxWidth(),
-                ) { Text("⬆  Üst klasör", Modifier.padding(16.dp)) }
+                ) { Text("↑  Üst klasör", Modifier.padding(16.dp)) }
             }
         }
 
@@ -154,7 +158,9 @@ fun FileManager(
             text = { Text(e.name) },
             confirmButton = {
                 Button(onClick = {
-                    FileBrowser.delete(e.file)
+                    if (!FileBrowser.delete(ctx, e.file)) {
+                        Toast.makeText(ctx, "Silinemedi", Toast.LENGTH_SHORT).show()
+                    }
                     deleting = null
                     tick++
                 }) { Text("Sil") }
@@ -242,29 +248,45 @@ private fun EntryRow(
 @Composable
 private fun FileAvatar(e: FileEntry) {
     val ctx = LocalContext.current
+    val scheme = MaterialTheme.colorScheme
     val thumb by produceState<Bitmap?>(initialValue = null, e.file.path) {
         value = if (e.isDir) null else withContext(Dispatchers.IO) {
             Thumbs.load(ctx, Uri.fromFile(e.file), e.name, 128)
         }
     }
+    // Klasörler M3 tonal paletinin üçüncül rengini kullanır, dosyalar birincil rengini
+    val container = if (e.isDir) scheme.tertiaryContainer else scheme.primaryContainer
+    val onContainer = if (e.isDir) scheme.onTertiaryContainer else scheme.onPrimaryContainer
     Box(
         Modifier
             .size(48.dp)
             .clip(MaterialShapes.Cookie9Sided.toShape())
-            .background(MaterialTheme.colorScheme.primaryContainer),
+            .background(container),
         contentAlignment = Alignment.Center,
     ) {
         val bmp = thumb
         if (bmp != null) {
             Image(bmp.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         } else if (e.isDir) {
-            Text("📁")
+            FolderGlyph(26.dp, onContainer)
         } else {
             Text(
                 e.name.substringAfterLast('.', "?").take(4).uppercase(),
                 style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                color = onContainer,
             )
         }
+    }
+}
+
+/** Klasör simgesi (emoji yerine, tema rengiyle). */
+@Composable
+private fun FolderGlyph(glyphSize: Dp, color: Color) {
+    Canvas(Modifier.size(glyphSize)) {
+        val w = size.width
+        val h = size.height
+        val r = CornerRadius(w * 0.09f, w * 0.09f)
+        drawRoundRect(color, Offset(w * 0.06f, h * 0.18f), Size(w * 0.42f, h * 0.30f), r)
+        drawRoundRect(color, Offset(w * 0.06f, h * 0.30f), Size(w * 0.88f, h * 0.54f), r)
     }
 }
