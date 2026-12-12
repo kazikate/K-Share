@@ -4,6 +4,8 @@ package com.kshare.phone
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
@@ -116,20 +118,20 @@ fun PeerStage(
         verticalArrangement = Arrangement.Center,
     ) {
         Box(Modifier.fillMaxWidth().height(260.dp), contentAlignment = Alignment.Center) {
-            AnimatedVisibility(
+            Pop(
                 visible = phase == Phase.Searching,
                 enter = fadeIn() + scaleIn(animationSpec = spatial, initialScale = 0.4f),
                 exit = fadeOut() + scaleOut(animationSpec = spatial, targetScale = 0.1f),
             ) { LoadingIndicator(Modifier.size(170.dp)) }
 
             // Yaylı büyüme (M3 spatial spring); sağa sola oynama yok
-            AnimatedVisibility(
+            Pop(
                 visible = showX,
                 enter = fadeIn() + scaleIn(animationSpec = spatial, initialScale = 0.2f),
                 exit = fadeOut() + scaleOut(animationSpec = spatial, targetScale = 0.1f),
             ) { ErrorBadge() }
 
-            AnimatedVisibility(
+            Pop(
                 visible = showBadges,
                 enter = fadeIn() + scaleIn(animationSpec = spatial, initialScale = 0.15f) +
                     slideInVertically(animationSpec = spatialOffset) { it / 3 },
@@ -315,4 +317,18 @@ private fun WatchGlyph(glyphSize: Dp, color: Color) {
         drawLine(color, Offset(w / 2f, h / 2f), Offset(w / 2f, h * 0.36f), strokeWidth = w * 0.07f, cap = StrokeCap.Round)
         drawLine(color, Offset(w / 2f, h / 2f), Offset(w * 0.62f, h * 0.56f), strokeWidth = w * 0.07f, cap = StrokeCap.Round)
     }
+}
+
+/**
+ * AnimatedVisibility'yi, dıştaki Column/Box kapsamından bağımsız bir yerde çağırır.
+ * (Doğrudan çağrılınca derleyici "implicit receiver" hatası veriyordu.)
+ */
+@Composable
+private fun Pop(
+    visible: Boolean,
+    enter: EnterTransition,
+    exit: ExitTransition,
+    content: @Composable () -> Unit,
+) {
+    AnimatedVisibility(visible = visible, enter = enter, exit = exit) { content() }
 }
