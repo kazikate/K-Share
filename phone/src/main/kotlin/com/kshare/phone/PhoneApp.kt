@@ -2,6 +2,8 @@
 
 package com.kshare.phone
 
+import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -40,12 +42,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.kshare.core.FileActions
 import com.kshare.core.FileStore
 import com.kshare.core.KSharePermissions
 import com.kshare.core.KShareViewModel
@@ -139,10 +141,9 @@ fun PhoneApp(vm: KShareViewModel) {
     val barVisible = tab == Tab.Send && selected.isNotEmpty() &&
         (phase == Phase.Searching || phase == Phase.NotFound || phase == Phase.Found)
 
-    val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     Scaffold(
-        modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
         topBar = {
+            // scrollBehavior yok: başlık hep büyük kalır
             LargeFlexibleTopAppBar(
                 title = { Text("K-Share") },
                 subtitle = {
@@ -159,7 +160,6 @@ fun PhoneApp(vm: KShareViewModel) {
                         Icon(Icons.Filled.Settings, contentDescription = "Cihaz adı")
                     }
                 },
-                scrollBehavior = scroll,
             )
         },
         bottomBar = {
@@ -298,16 +298,29 @@ private fun LazyListScope.receiveItems(state: ShareState, deviceName: String) {
 
 @Composable
 private fun TransferRow(t: TransferItem) {
+    val ctx = LocalContext.current
     val p by animateFloatAsState(targetValue = t.fraction, animationSpec = tween(300), label = "progress")
-    ElevatedCard(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge) {
+    val canOpen = t.finished && !t.sending && t.uri != null
+    ElevatedCard(
+        onClick = {
+            val u = t.uri
+            if (canOpen && u != null) {
+                FileActions.openUri(ctx, Uri.parse(u), t.name)?.let {
+                    Toast.makeText(ctx, it, Toast.LENGTH_LONG).show()
+                }
+            }
+        },
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.extraLarge,
+    ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(t.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             LinearWavyProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
             Text(
-                if (t.total > 0) {
-                    "${FileStore.sizeText(if (t.finished) t.total else t.done)} / ${FileStore.sizeText(t.total)}  •  %${(t.fraction * 100).toInt()}"
-                } else {
-                    "Bekleniyor…"
+                when {
+                    t.total <= 0 -> "Bekleniyor…"
+                    canOpen -> "${FileStore.sizeText(t.total)}  •  Tamamlandı  •  Dokun: aç"
+                    else -> "${FileStore.sizeText(if (t.finished) t.total else t.done)} / ${FileStore.sizeText(t.total)}  •  %${(t.fraction * 100).toInt()}"
                 },
                 style = MaterialTheme.typography.bodySmall,
             )
