@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.provider.MediaStore
 import android.provider.Settings
 import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
@@ -29,7 +30,7 @@ object FileBrowser {
         return intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
 
-       /** İzin ekranını açmayı dener; hiçbiri açılmazsa false döner. */
+    /** İzin ekranını açmayı dener; hiçbiri açılmazsa false döner. */
     fun requestAccess(ctx: Context): Boolean {
         val candidates = listOf(
             accessIntent(ctx.packageName),
@@ -58,6 +59,24 @@ object FileBrowser {
         newName.isNotBlank() && !newName.contains('/') && file.renameTo(File(file.parentFile, newName))
 
     fun delete(file: File): Boolean = file.deleteRecursively()
+
+    /**
+     * Önce doğrudan siler; olmazsa (tüm dosya erişimi yoksa) Android'in medya kaydı üzerinden siler.
+     * K-Share'in kendi aldığı dosyalar için ikinci yol izinsiz çalışır.
+     */
+    fun delete(ctx: Context, file: File): Boolean {
+        if (file.deleteRecursively() && !file.exists()) return true
+        return try {
+            val n = ctx.contentResolver.delete(
+                MediaStore.Files.getContentUri("external"),
+                "${MediaStore.MediaColumns.DATA}=?",
+                arrayOf(file.absolutePath),
+            )
+            n > 0 || !file.exists()
+        } catch (_: Exception) {
+            !file.exists()
+        }
+    }
 }
 
 object FileActions {
@@ -70,9 +89,11 @@ object FileActions {
         return MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "*/*"
     }
 
+    fun open(ctx: Context, file: File): String? = openUri(ctx, uriFor(ctx, file), file.name)
+
     /** Başarılıysa null, değilse kullanıcıya gösterilecek mesaj döner. APK ise kurulum ekranını açar. */
-    fun open(ctx: Context, file: File): String? {
-        val isApk = file.name.endsWith(".apk", ignoreCase = true)
+    fun openUri(ctx: Context, uri: Uri, name: String): String? {
+        val isApk = name.endsWith(".apk", ignoreCase = true)
         if (isApk && !ctx.packageManager.canRequestPackageInstalls()) {
             return try {
                 ctx.startActivity(
@@ -84,9 +105,9 @@ object FileActions {
                 "Bu cihazda APK kurulum izni açılamadı"
             }
         }
-        val mime = if (isApk) "application/vnd.android.package-archive" else mimeOf(file.name)
+        val mime = if (isApk) "application/vnd.android.package-archive" else mimeOf(name)
         val intent = Intent(Intent.ACTION_VIEW)
-            .setDataAndType(uriFor(ctx, file), mime)
+            .setDataAndType(uri, mime)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
         return try {
             ctx.startActivity(intent)
