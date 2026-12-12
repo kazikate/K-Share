@@ -31,7 +31,6 @@ import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -43,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -65,11 +65,15 @@ fun PhoneApp(vm: KShareViewModel) {
     val state by vm.state.collectAsStateWithLifecycle()
     val selected by vm.selected.collectAsStateWithLifecycle()
     val tab by vm.tab.collectAsStateWithLifecycle()
-        val view = LocalView.current
+    val deviceName by vm.deviceNameFlow.collectAsStateWithLifecycle()
+
+    // Gönder/Al ekranlarında ekran açık kalır; yoksa Wi-Fi uykuya geçebilir
+    val view = LocalView.current
     DisposableEffect(tab) {
         view.keepScreenOn = tab != Tab.Files
         onDispose { view.keepScreenOn = false }
     }
+
     var showName by remember { mutableStateOf(false) }
 
     var chosen by remember { mutableStateOf<Peer?>(null) }
@@ -239,7 +243,6 @@ fun PhoneApp(vm: KShareViewModel) {
                         if (state.isSlow && (phase == Phase.Connecting || phase == Phase.Sending)) {
                             item { SlowHint() }
                         }
-                        
                         if (phase == Phase.Done) {
                             item {
                                 Button(onClick = { restartSearch() }, modifier = Modifier.fillMaxWidth()) {
