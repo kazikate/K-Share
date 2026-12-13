@@ -6,6 +6,9 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -47,6 +50,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import com.kshare.core.DeleteResult
 import com.kshare.core.FileActions
 import com.kshare.core.FileBrowser
 import com.kshare.core.FileEntry
@@ -67,13 +71,18 @@ fun FileManager(
 ) {
     val ctx = LocalContext.current
     val root = remember { FileBrowser.root }
-    // toShape() zaten @Composable olduğu için şekli kendi içinde remember eder
-    val cookie = MaterialShapes.Cookie9Sided.toShape()
+    // Şekil bir kez üretilir; her satırda yeniden hesaplanmaz (kaydırma akıcı kalır)
+    val cookie = remember { MaterialShapes.Cookie9Sided.toShape() }
     var access by remember { mutableStateOf(FileBrowser.hasAllFilesAccess()) }
     var dir by remember { mutableStateOf(root) }
     var tick by remember { mutableIntStateOf(0) }
     var deleting by remember { mutableStateOf<FileEntry?>(null) }
     var renaming by remember { mutableStateOf<FileEntry?>(null) }
+
+    // Başka uygulamaya ait dosyalar için sistemin silme onayı
+    val consent = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
+        tick++
+    }
 
     LifecycleResumeEffect(Unit) {
         access = FileBrowser.hasAllFilesAccess()
@@ -164,11 +173,14 @@ fun FileManager(
             text = { Text(e.name) },
             confirmButton = {
                 Button(onClick = {
-                    if (!FileBrowser.delete(ctx, e.file)) {
-                        Toast.makeText(ctx, "Silinemedi", Toast.LENGTH_SHORT).show()
+                    when (val r = FileBrowser.deleteOrRequest(ctx, e.file)) {
+                        DeleteResult.Done -> tick++
+                        DeleteResult.Failed ->
+                            Toast.makeText(ctx, "Silinemedi", Toast.LENGTH_SHORT).show()
+                        is DeleteResult.NeedsConsent ->
+                            consent.launch(IntentSenderRequest.Builder(r.sender).build())
                     }
                     deleting = null
-                    tick++
                 }) { Text("Sil") }
             },
             dismissButton = { TextButton(onClick = { deleting = null }) { Text("İptal") } },
