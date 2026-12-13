@@ -5,6 +5,7 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -83,6 +84,7 @@ import androidx.wear.compose.material3.*
 import androidx.wear.compose.material3.lazy.TransformationSpec
 import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import androidx.wear.compose.material3.lazy.transformedHeight
+import com.kshare.core.DeleteResult
 import com.kshare.core.FileActions
 import com.kshare.core.FileBrowser
 import com.kshare.core.FileEntry
@@ -142,7 +144,6 @@ fun WearApp(vm: KShareViewModel) {
     val name by vm.deviceNameFlow.collectAsStateWithLifecycle()
     var screen by remember { mutableStateOf(Screen.Home) }
     var granted by remember { mutableStateOf(KSharePermissions.granted(ctx)) }
-    var wifiOn by remember { mutableStateOf(WifiHelper.isEnabled(ctx)) }
     var resumeTick by remember { mutableIntStateOf(0) }
 
     val permLauncher = rememberLauncherForActivityResult(
@@ -159,9 +160,8 @@ fun WearApp(vm: KShareViewModel) {
         onDispose { view.keepScreenOn = false }
     }
 
-    // Wi-Fi ayarlarından dönünce Wi-Fi durumunu yenile ve bağlantıyı yeniden başlat
+    // Wi-Fi ayarlarından dönünce bağlantıyı yeniden başlat
     LifecycleResumeEffect(Unit) {
-        wifiOn = WifiHelper.isEnabled(ctx)
         resumeTick++
         onPauseOrDispose { }
     }
@@ -184,9 +184,8 @@ fun WearApp(vm: KShareViewModel) {
             when (s) {
                 Screen.Home -> HomeScreen(
                     name = name,
-                    wifiOn = wifiOn,
-                    onWifi = { openWifi(ctx) },
-                    onSend = { screen = Screen.Pick },
+                    // Seçme ekranına her girişte önceki seçim temizlenir
+                    onSend = { vm.clearSelected(); screen = Screen.Pick },
                     onReceive = { screen = Screen.Receive },
                     onFiles = { screen = Screen.Files },
                     onName = { screen = Screen.Name },
@@ -200,7 +199,7 @@ fun WearApp(vm: KShareViewModel) {
                     state = state,
                     onPick = vm::sendTo,
                     onRetry = { vm.startSending() },
-                    onDone = { vm.stop(); screen = Screen.Home },
+                    onDone = { vm.stop(); vm.clearSelected(); screen = Screen.Home },
                 )
                 Screen.Receive -> ReceiveScreen(
                     state = state,
@@ -221,7 +220,7 @@ fun WearApp(vm: KShareViewModel) {
     }
 }
 
-private fun openWifi(ctx: android.content.Context) {
+internal fun openWifi(ctx: android.content.Context) {
     if (!WifiHelper.openSettings(ctx)) {
         Toast.makeText(ctx, "Wi-Fi ayarları açılamadı", Toast.LENGTH_SHORT).show()
     }
@@ -260,9 +259,12 @@ private fun TransformingLazyColumnItemScope.KHeader(spec: TransformationSpec, te
     ) { Text(text, color = MaterialTheme.colorScheme.primary) }
 }
 
-/** Ana ekran başlığı: dönerek yaylanan şekilli rozet + renkli pill içinde "K-Share" ve sürüm. */
+/**
+ * Ana ekran başlığı: dönerek yaylanan şekilli rozet + renkli pill içinde "K-Share" ve sürüm.
+ * Sabit yükseklikli: kaydırırken alttaki öğelerle üst üste binmez.
+ */
 @Composable
-private fun TransformingLazyColumnItemScope.KTitle(spec: TransformationSpec) {
+private fun TransformingLazyColumnItemScope.KTitle(@Suppress("UNUSED_PARAMETER") spec: TransformationSpec) {
     val scheme = MaterialTheme.colorScheme
     val ctx = LocalContext.current
     val ver = remember {
@@ -279,7 +281,7 @@ private fun TransformingLazyColumnItemScope.KTitle(spec: TransformationSpec) {
         pop.animateTo(1f, spring(dampingRatio = 0.45f, stiffness = 300f))
     }
     Box(
-        Modifier.fillMaxWidth().transformedHeight(this, spec).padding(vertical = 4.dp),
+        Modifier.fillMaxWidth().height(64.dp),
         contentAlignment = Alignment.Center,
     ) {
         Row(
@@ -331,18 +333,16 @@ private fun TransformingLazyColumnItemScope.KButton(
     )
 }
 
-/** Ortada dönen şekil + başlık. */
+/** Ortada dönen şekil + başlık (aşağı kaydırınca küçülen "hero" içeriği). */
 @Composable
-private fun LoaderView(title: String) {
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Column(
-            Modifier.padding(horizontal = 28.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            ExpressiveLoader(Modifier.size(120.dp))
-            Spacer(Modifier.height(10.dp))
-            Text(title, textAlign = TextAlign.Center, maxLines = 3, overflow = TextOverflow.Ellipsis)
-        }
+private fun LoaderHero(title: String) {
+    Column(
+        Modifier.padding(horizontal = 28.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        ExpressiveLoader(Modifier.size(120.dp))
+        Spacer(Modifier.height(10.dp))
+        Text(title, textAlign = TextAlign.Center, maxLines = 3, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -423,7 +423,7 @@ private fun TransformingLazyColumnItemScope.FilePill(spec: TransformationSpec, t
     )
 }
 
-/** Alma ekranı: dosya pill'leri + çerçevede canlı genel ilerleme çubuğu. */
+/** Alma ekranı: dosya pill'leri + çerçevede canlı genel ilerleme çubuğu + liste sonunda Wi-Fi edge butonu. */
 @Composable
 private fun TransferView(state: ShareState) {
     val ctx = LocalContext.current
@@ -457,7 +457,7 @@ private fun TransferView(state: ShareState) {
     Box(Modifier.fillMaxSize()) {
         // Liste, çerçevedeki çubuğun içine kırpılır; içerik çubuğa değmez
         Box(Modifier.fillMaxSize().padding(9.dp).clip(CircleShape)) {
-            ListScreen { spec ->
+            ListScreen(edgeButton = wifiEdge(ctx)) { spec ->
                 item { KHeader(spec, headerText) }
                 if (state.isSlow && active) {
                     item {
@@ -467,9 +467,6 @@ private fun TransferView(state: ShareState) {
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp),
                         )
-                    }
-                    item {
-                        KButton(spec, onClick = { openWifi(ctx) }, tonal = true, label = { Text("Wi-Fi ayarları") })
                     }
                 }
                 for (t in state.transfers) {
@@ -523,8 +520,6 @@ private fun SendFab(onClick: () -> Unit, modifier: Modifier = Modifier) {
 @Composable
 private fun HomeScreen(
     name: String,
-    wifiOn: Boolean,
-    onWifi: () -> Unit,
     onSend: () -> Unit,
     onReceive: () -> Unit,
     onFiles: () -> Unit,
@@ -532,13 +527,6 @@ private fun HomeScreen(
 ) {
     ListScreen { spec ->
         item { KTitle(spec) }
-        item {
-            KButton(
-                spec, onClick = onWifi, tonal = true,
-                secondary = { Text("Dokun: Wi-Fi'yi yenile") },
-                label = { Text(if (wifiOn) "Wi-Fi açık" else "Wi-Fi kapalı") },
-            )
-        }
         item {
             KButton(
                 spec, onClick = onSend,
@@ -672,19 +660,22 @@ private fun PeersScreen(
 
 @Composable
 private fun ReceiveScreen(state: ShareState, name: String, onAccept: () -> Unit, onDecline: () -> Unit) {
+    val ctx = LocalContext.current
     val inc = state.incoming
     val hasTransfers = state.transfers.isNotEmpty()
     if (inc != null) {
         IncomingView(inc, onAccept, onDecline)
     } else {
         Box(Modifier.fillMaxSize()) {
-            // Dosya gelmeye başlayınca animasyon küçülüp kaybolur
+            // Bekleme: animasyon aşağı kaydırdıkça küçülüp ekranda kalır; liste sonunda Wi-Fi edge butonu
             AnimatedVisibility(
                 visible = !hasTransfers,
                 enter = fadeIn(),
                 exit = fadeOut(tween(250)) + scaleOut(animationSpec = tween(350), targetScale = 0.3f),
-            ) { LoaderView("Görünürsün\n$name") }
-            // ...ve yerine dosya pill'leri gelir
+            ) {
+                StickyHeroScreen(edgeButton = wifiEdge(ctx)) { LoaderHero("Görünürsün\n$name") }
+            }
+            // Dosya gelmeye başlayınca yerine dosya pill'leri gelir
             AnimatedVisibility(
                 visible = hasTransfers,
                 enter = fadeIn(tween(350, delayMillis = 150)) +
@@ -723,6 +714,12 @@ private fun FilesScreen(onSendUri: (Uri) -> Unit) {
     var access by remember { mutableStateOf(FileBrowser.hasAllFilesAccess()) }
     var nav by remember { mutableStateOf(FNav(root, null)) }
     var tick by remember { mutableIntStateOf(0) }
+
+    // Başka uygulamaya ait dosyalar için sistemin silme onayı
+    val consent = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
+        nav = FNav(nav.dir, null)
+        tick++
+    }
 
     LifecycleResumeEffect(Unit) {
         access = FileBrowser.hasAllFilesAccess()
@@ -772,11 +769,15 @@ private fun FilesScreen(onSendUri: (Uri) -> Unit) {
                     KButton(
                         spec,
                         onClick = {
-                            if (FileBrowser.delete(ctx, d)) {
-                                nav = FNav(n.dir, null)
-                                tick++
-                            } else {
-                                Toast.makeText(ctx, "Silinemedi", Toast.LENGTH_SHORT).show()
+                            when (val r = FileBrowser.deleteOrRequest(ctx, d)) {
+                                DeleteResult.Done -> {
+                                    nav = FNav(n.dir, null)
+                                    tick++
+                                }
+                                DeleteResult.Failed ->
+                                    Toast.makeText(ctx, "Silinemedi", Toast.LENGTH_SHORT).show()
+                                is DeleteResult.NeedsConsent ->
+                                    consent.launch(IntentSenderRequest.Builder(r.sender).build())
                             }
                         },
                         tonal = true,
