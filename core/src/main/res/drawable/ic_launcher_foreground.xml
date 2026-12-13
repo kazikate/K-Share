@@ -4,33 +4,21 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- iki dönen ok -->
+    <!-- iki yay (ok ucu yok) -->
     <path
         android:fillColor="#00000000"
-        android:pathData="M34.95,43 A22,22 0 0 1 65,34.95"
+        android:pathData="M33.33,46.48 A22,22 0 0 1 65,34.95"
         android:strokeColor="#FFFFFFFF"
         android:strokeLineCap="round"
-        android:strokeWidth="7" />
+        android:strokeWidth="8" />
     <path
         android:fillColor="#00000000"
-        android:pathData="M73.05,65 A22,22 0 0 1 43,73.05"
+        android:pathData="M74.67,61.52 A22,22 0 0 1 43,73.05"
         android:strokeColor="#FFFFFFFF"
         android:strokeLineCap="round"
-        android:strokeWidth="7" />
-    <path
-        android:fillColor="#FFFFFFFF"
-        android:pathData="M71.06,38.45 L62,40.15 L68,29.75 Z"
-        android:strokeColor="#FFFFFFFF"
-        android:strokeLineJoin="round"
-        android:strokeWidth="2" />
-    <path
-        android:fillColor="#FFFFFFFF"
-        android:pathData="M36.94,69.55 L46,67.85 L40,78.25 Z"
-        android:strokeColor="#FFFFFFFF"
-        android:strokeLineJoin="round"
-        android:strokeWidth="2" />
+        android:strokeWidth="8" />
     <!-- orta nokta -->
     <path
         android:fillColor="#FFFFFFFF"
-        android:pathData="M48.5,54 a5.5,5.5 0 1,0 11,0 a5.5,5.5 0 1,0 -11,0 Z" />
+        android:pathData="M48,54 a6,6 0 1,0 12,0 a6,6 0 1,0 -12,0 Z" />
 </vector>
