@@ -31,7 +31,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Phone
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -41,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -53,6 +53,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.graphics.shapes.CornerRounding
@@ -73,12 +74,12 @@ enum class WPhase { Searching, NotFound, Found, Connecting, Sending, Done }
 
 // ---------- M3'te olmayan parçalar: kendi çizimimiz ----------
 
-private val badgePolygon: RoundedPolygon by lazy {
+internal val badgePolygon: RoundedPolygon by lazy {
     RoundedPolygon.star(numVerticesPerRadius = 9, innerRadius = 0.86f, rounding = CornerRounding(0.5f))
 }
 
 /** Material "cookie" benzeri çokgen şekil. */
-private class PolygonShape(private val polygon: RoundedPolygon) : Shape {
+internal class PolygonShape(private val polygon: RoundedPolygon) : Shape {
     override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
         val path = Path()
         val r = size.minDimension / 2f
@@ -167,6 +168,50 @@ fun WavyRing(progress: Float?, color: Color, trackColor: Color, modifier: Modifi
     }
 }
 
+/** S25 Ultra esinli akıllı telefon simgesi. */
+@Composable
+internal fun PhoneGlyph(glyphSize: Dp, color: Color) {
+    Canvas(Modifier.size(glyphSize)) {
+        val w = size.width
+        val h = size.height
+        val bodyW = w * 0.46f
+        val bodyH = h * 0.92f
+        val left = (w - bodyW) / 2f
+        val top = (h - bodyH) / 2f
+        drawRoundRect(
+            color, Offset(left, top), Size(bodyW, bodyH), CornerRadius(w * 0.07f, w * 0.07f),
+            style = Stroke(width = w * 0.065f),
+        )
+        drawRoundRect(
+            color.copy(alpha = 0.22f),
+            Offset(left + w * 0.06f, top + w * 0.06f),
+            Size(bodyW - w * 0.12f, bodyH - w * 0.12f),
+            CornerRadius(w * 0.035f, w * 0.035f),
+        )
+        drawCircle(color, radius = w * 0.022f, center = Offset(w / 2f, top + w * 0.115f))
+        val bw = w * 0.035f
+        val br = CornerRadius(bw / 2f, bw / 2f)
+        drawRoundRect(color, Offset(left + bodyW + w * 0.012f, top + bodyH * 0.22f), Size(bw, bodyH * 0.10f), br)
+        drawRoundRect(color, Offset(left + bodyW + w * 0.012f, top + bodyH * 0.38f), Size(bw, bodyH * 0.20f), br)
+    }
+}
+
+/** Uygulama simgesindeki iki dönen ok (sadeleştirilmiş). */
+@Composable
+internal fun AppGlyph(glyphSize: Dp, color: Color) {
+    Canvas(Modifier.size(glyphSize)) {
+        val w = size.width
+        val stroke = w * 0.14f
+        val inset = stroke / 2f + w * 0.1f
+        val d = w - inset * 2f
+        val tl = Offset(inset, inset)
+        val sz = Size(d, d)
+        drawArc(color, 200f, 100f, false, tl, sz, style = Stroke(stroke, cap = StrokeCap.Round))
+        drawArc(color, 20f, 100f, false, tl, sz, style = Stroke(stroke, cap = StrokeCap.Round))
+        drawCircle(color, radius = w * 0.09f, center = Offset(w / 2f, size.height / 2f))
+    }
+}
+
 // ---------- cihaz tarama / gönderim sahnesi ----------
 
 @Composable
@@ -227,7 +272,6 @@ fun WearPeerStage(
                     exit = fadeOut() + scaleOut(animationSpec = tween(350), targetScale = 0.1f),
                 ) { ExpressiveLoader(Modifier.size(120.dp)) }
 
-                // Yaylı büyüme; sağa sola oynama yok
                 Pop(
                     visible = showX,
                     enter = fadeIn() + scaleIn(animationSpec = spatial, initialScale = 0.2f),
@@ -318,7 +362,7 @@ private fun WearBadge(phase: WPhase, progress: Float, onTap: () -> Unit) {
                 if (d) {
                     Icon(Icons.Filled.Check, contentDescription = null, tint = content, modifier = Modifier.size(40.dp))
                 } else {
-                    Icon(Icons.Filled.Phone, contentDescription = null, tint = content, modifier = Modifier.size(36.dp))
+                    PhoneGlyph(46.dp, content)
                 }
             }
         }
