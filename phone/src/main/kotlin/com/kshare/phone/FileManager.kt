@@ -39,6 +39,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -54,6 +55,7 @@ import com.kshare.core.KShareViewModel
 import com.kshare.core.Thumbs
 import java.io.File
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 @Composable
@@ -65,6 +67,8 @@ fun FileManager(
 ) {
     val ctx = LocalContext.current
     val root = remember { FileBrowser.root }
+    // Şekil bir kez üretilir; her satırda yeniden hesaplanmaz (kaydırma akıcı kalır)
+    val cookie = remember { MaterialShapes.Cookie9Sided.toShape() }
     var access by remember { mutableStateOf(FileBrowser.hasAllFilesAccess()) }
     var dir by remember { mutableStateOf(root) }
     var tick by remember { mutableIntStateOf(0) }
@@ -82,7 +86,7 @@ fun FileManager(
         value = withContext(Dispatchers.IO) { FileBrowser.list(dir) }
     }
 
-    LazyColumn(contentPadding = contentPadding, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    LazyColumn(contentPadding = contentPadding, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item { header() }
 
         if (!access) {
@@ -125,9 +129,10 @@ fun FileManager(
 
         if (dir != root) {
             item {
-                ElevatedCard(
+                Card(
                     onClick = { dir = dir.parentFile ?: root },
                     shape = MaterialTheme.shapes.large,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text("↑  Üst klasör", Modifier.padding(16.dp)) }
             }
@@ -142,6 +147,7 @@ fun FileManager(
             items(list, key = { it.file.path }) { e ->
                 EntryRow(
                     e,
+                    cookie,
                     onOpenDir = { dir = e.file },
                     onSend = { vm.setSelected(listOf(Uri.fromFile(e.file))) },
                     onDelete = { deleting = e },
@@ -192,6 +198,7 @@ fun FileManager(
 @Composable
 private fun EntryRow(
     e: FileEntry,
+    shape: Shape,
     onOpenDir: () -> Unit,
     onSend: () -> Unit,
     onDelete: () -> Unit,
@@ -205,9 +212,11 @@ private fun EntryRow(
         FileActions.open(ctx, e.file)?.let { Toast.makeText(ctx, it, Toast.LENGTH_LONG).show() }
     }
 
-    ElevatedCard(
+    // Gölgesiz düz kart: uzun listede çok daha akıcı
+    Card(
         onClick = { if (e.isDir) onOpenDir() else open() },
         shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
@@ -215,7 +224,7 @@ private fun EntryRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            FileAvatar(e)
+            FileAvatar(e, shape)
             Column(Modifier.weight(1f)) {
                 Text(e.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(if (e.isDir) "Klasör" else FileStore.sizeText(e.size), style = MaterialTheme.typography.bodySmall)
@@ -246,12 +255,17 @@ private fun EntryRow(
 }
 
 @Composable
-private fun FileAvatar(e: FileEntry) {
+private fun FileAvatar(e: FileEntry, shape: Shape) {
     val ctx = LocalContext.current
     val scheme = MaterialTheme.colorScheme
-    val thumb by produceState<Bitmap?>(initialValue = null, e.file.path) {
-        value = if (e.isDir) null else withContext(Dispatchers.IO) {
-            Thumbs.load(ctx, Uri.fromFile(e.file), e.name, 128)
+    val uri = remember(e.file.path) { Uri.fromFile(e.file) }
+    val thumb by produceState<Bitmap?>(
+        initialValue = if (e.isDir) null else Thumbs.cached(uri, 128),
+        e.file.path,
+    ) {
+        if (!e.isDir && value == null) {
+            delay(120) // hızlı kaydırmada bu satır ekrandan çıkarsa iş hiç başlamaz
+            value = Thumbs.loadAsync(ctx, uri, e.name, 128)
         }
     }
     // Klasörler M3 tonal paletinin üçüncül rengini kullanır, dosyalar birincil rengini
@@ -260,7 +274,7 @@ private fun FileAvatar(e: FileEntry) {
     Box(
         Modifier
             .size(48.dp)
-            .clip(MaterialShapes.Cookie9Sided.toShape())
+            .clip(shape)
             .background(container),
         contentAlignment = Alignment.Center,
     ) {
