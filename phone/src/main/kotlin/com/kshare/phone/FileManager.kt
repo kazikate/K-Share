@@ -67,8 +67,8 @@ fun FileManager(
 ) {
     val ctx = LocalContext.current
     val root = remember { FileBrowser.root }
-    // Şekil bir kez üretilir; her satırda yeniden hesaplanmaz (kaydırma akıcı kalır)
-    val cookie = remember { MaterialShapes.Cookie9Sided.toShape() }
+    // toShape() zaten @Composable olduğu için şekli kendi içinde remember eder
+    val cookie = MaterialShapes.Cookie9Sided.toShape()
     var access by remember { mutableStateOf(FileBrowser.hasAllFilesAccess()) }
     var dir by remember { mutableStateOf(root) }
     var tick by remember { mutableIntStateOf(0) }
