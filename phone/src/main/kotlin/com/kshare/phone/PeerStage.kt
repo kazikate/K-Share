@@ -55,10 +55,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -277,7 +280,7 @@ private fun PeerBadge(
                 if (d) {
                     Icon(Icons.Filled.Check, contentDescription = null, tint = onContainer, modifier = Modifier.size(size * 0.5f))
                 } else if (isWatch) {
-                    WatchGlyph(size * 0.52f, onContainer)
+                    WatchGlyph(size * 0.56f, onContainer)
                 } else {
                     PhoneGlyph(size * 0.52f, onContainer)
                 }
@@ -301,27 +304,35 @@ private fun ErrorBadge() {
     }
 }
 
-/** Galaxy Watch 7 esinli saat: tam yuvarlak kasa, iki kayış, sağda iki tuş. */
+/**
+ * Galaxy Watch 7 esinli saat: yuvarlak kasa, kasaya bağlı iki kordon, sağ kenara yapışık iki tuş.
+ * Kordonlar ve tuşlar kasa halkasıyla aynı renkte ve halkaya bindirildiği için kopukluk olmaz.
+ */
 @Composable
 private fun WatchGlyph(glyphSize: Dp, color: Color) {
     Canvas(Modifier.size(glyphSize)) {
         val s = size.minDimension
-        val c = Offset(size.width / 2f, size.height / 2f)
-        val strapW = s * 0.30f
-        val strapR = CornerRadius(s * 0.08f, s * 0.08f)
-        drawRoundRect(color, Offset(c.x - strapW / 2f, 0f), Size(strapW, s * 0.30f), strapR)
-        drawRoundRect(color, Offset(c.x - strapW / 2f, s * 0.70f), Size(strapW, s * 0.30f), strapR)
-        // kasa çerçevesi ve ekran: tam daire
-        drawCircle(color, radius = s * 0.285f, center = c, style = Stroke(width = s * 0.075f))
-        drawCircle(color.copy(alpha = 0.28f), radius = s * 0.2f, center = c)
-        // sağdaki iki tuş
-        val bw = s * 0.055f
-        val br = CornerRadius(bw / 2f, bw / 2f)
-        drawRoundRect(color, Offset(c.x + s * 0.32f, c.y - s * 0.17f), Size(bw, s * 0.12f), br)
-        drawRoundRect(color, Offset(c.x + s * 0.32f, c.y + s * 0.05f), Size(bw, s * 0.12f), br)
-        // akrep ve yelkovan
-        drawLine(color, c, Offset(c.x, c.y - s * 0.14f), strokeWidth = s * 0.05f, cap = StrokeCap.Round)
-        drawLine(color, c, Offset(c.x + s * 0.09f, c.y + s * 0.05f), strokeWidth = s * 0.05f, cap = StrokeCap.Round)
+        fun rr(l: Float, t: Float, r: Float, b: Float, tl: Float, tr: Float, br: Float, bl: Float) =
+            RoundRect(
+                l * s, t * s, r * s, b * s,
+                CornerRadius(tl * s), CornerRadius(tr * s), CornerRadius(br * s), CornerRadius(bl * s),
+            )
+        // tuşlar sağda olduğu için tüm çizimi biraz sola kaydır: görsel olarak ortalı kalır
+        translate(left = -0.03f * s) {
+            // kordonlar: dış uçları yuvarlak, kasaya bakan uçları düz ve halkanın içine biner
+            drawPath(Path().apply { addRoundRect(rr(0.32f, 0f, 0.68f, 0.265f, 0.10f, 0.10f, 0f, 0f)) }, color)
+            drawPath(Path().apply { addRoundRect(rr(0.32f, 0.735f, 0.68f, 1f, 0f, 0f, 0.10f, 0.10f)) }, color)
+            // iki yan tuş: sol uçları halkanın içinde, sağ uçları yuvarlak
+            drawPath(Path().apply { addRoundRect(rr(0.74f, 0.355f, 0.86f, 0.465f, 0f, 0.045f, 0.045f, 0f)) }, color)
+            drawPath(Path().apply { addRoundRect(rr(0.74f, 0.535f, 0.86f, 0.645f, 0f, 0.045f, 0.045f, 0f)) }, color)
+            // kasa halkası (dış yarıçap 0.30, iç 0.23) ve ekran
+            val c = Offset(0.5f * s, 0.5f * s)
+            drawCircle(color, radius = 0.265f * s, center = c, style = Stroke(width = 0.07f * s))
+            drawCircle(color.copy(alpha = 0.28f), radius = 0.23f * s, center = c)
+            // akrep ve yelkovan
+            drawLine(color, c, Offset(0.5f * s, 0.355f * s), strokeWidth = 0.045f * s, cap = StrokeCap.Round)
+            drawLine(color, c, Offset(0.595f * s, 0.55f * s), strokeWidth = 0.045f * s, cap = StrokeCap.Round)
+        }
     }
 }
 
