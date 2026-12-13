@@ -8,13 +8,25 @@ import android.net.Uri
 import android.provider.MediaStore
 import android.util.LruCache
 import androidx.core.graphics.drawable.toBitmap
+import java.util.concurrent.Executors
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.withContext
 
 /** Resim önizlemesi, video karesi, albüm kapağı ve APK simgesi üretir. */
 object Thumbs {
-    private val cache = LruCache<String, Bitmap>(48)
+    private val cache = LruCache<String, Bitmap>(96)
     private val imageExt = setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif", "avif")
     private val videoExt = setOf("mp4", "mkv", "webm", "3gp", "mov", "avi", "m4v", "ts")
     private val audioExt = setOf("mp3", "m4a", "flac", "ogg", "opus", "wav", "aac")
+
+    // Aynı anda en fazla 2 küçük resim işi: kaydırma akıcı kalır
+    private val pool = Executors.newFixedThreadPool(2).asCoroutineDispatcher()
+
+    /** Önbellekte varsa anında döner. */
+    fun cached(uri: Uri, px: Int): Bitmap? = cache.get("$uri@$px")
+
+    suspend fun loadAsync(ctx: Context, uri: Uri, name: String, px: Int): Bitmap? =
+        withContext(pool) { load(ctx, uri, name, px) }
 
     fun load(ctx: Context, uri: Uri, name: String, px: Int): Bitmap? {
         val key = "$uri@$px"
