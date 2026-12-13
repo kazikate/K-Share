@@ -1,7 +1,10 @@
 package com.kshare.core
 
+import android.app.RecoverableSecurityException
+import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
+import android.content.IntentSender
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -13,6 +16,14 @@ import java.io.File
 
 data class FileEntry(val file: File, val isDir: Boolean, val size: Long) {
     val name: String get() = file.name
+}
+
+sealed interface DeleteResult {
+    data object Done : DeleteResult
+    data object Failed : DeleteResult
+
+    /** Dosya başka bir uygulamaya ait: sistemin onay penceresi açılmalı. */
+    class NeedsConsent(val sender: IntentSender) : DeleteResult
 }
 
 object FileBrowser {
@@ -61,22 +72,53 @@ object FileBrowser {
     fun delete(file: File): Boolean = file.deleteRecursively()
 
     /**
-     * Önce doğrudan siler; olmazsa (tüm dosya erişimi yoksa) Android'in medya kaydı üzerinden siler.
-     * K-Share'in kendi aldığı dosyalar için ikinci yol izinsiz çalışır.
+     * Önce doğrudan siler. Olmazsa dosyanın Android medya kaydını bulup sildirir.
+     * Dosya başka bir uygulamaya aitse (eski kurulum, başka uygulama) sistem onay penceresi gerekir.
      */
-    fun delete(ctx: Context, file: File): Boolean {
-        if (file.deleteRecursively() && !file.exists()) return true
-        return try {
-            val n = ctx.contentResolver.delete(
-                MediaStore.Files.getContentUri("external"),
+    fun deleteOrRequest(ctx: Context, file: File): DeleteResult {
+        file.deleteRecursively()
+        if (!file.exists()) return DeleteResult.Done
+
+        val filesUri = MediaStore.Files.getContentUri("external")
+        val uri: Uri? = try {
+            ctx.contentResolver.query(
+                filesUri,
+                arrayOf(MediaStore.MediaColumns._ID),
                 "${MediaStore.MediaColumns.DATA}=?",
                 arrayOf(file.absolutePath),
-            )
-            n > 0 || !file.exists()
+                null,
+            )?.use { c -> if (c.moveToFirst()) ContentUris.withAppendedId(filesUri, c.getLong(0)) else null }
         } catch (_: Exception) {
-            !file.exists()
+            null
+        }
+        if (uri == null) return DeleteResult.Failed
+
+        return try {
+            if (ctx.contentResolver.delete(uri, null, null) > 0 || !file.exists()) {
+                DeleteResult.Done
+            } else {
+                DeleteResult.Failed
+            }
+        } catch (e: SecurityException) {
+            when {
+                Build.VERSION.SDK_INT >= 30 -> try {
+                    DeleteResult.NeedsConsent(
+                        MediaStore.createDeleteRequest(ctx.contentResolver, listOf(uri)).intentSender,
+                    )
+                } catch (_: Exception) {
+                    DeleteResult.Failed
+                }
+                e is RecoverableSecurityException ->
+                    DeleteResult.NeedsConsent(e.userAction.actionIntent.intentSender)
+                else -> DeleteResult.Failed
+            }
+        } catch (_: Exception) {
+            DeleteResult.Failed
         }
     }
+
+    /** Eski kullanım: sadece true/false (onay penceresi açmaz). */
+    fun delete(ctx: Context, file: File): Boolean = deleteOrRequest(ctx, file) == DeleteResult.Done
 }
 
 object FileActions {
