@@ -8,7 +8,12 @@ import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -21,12 +26,14 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
@@ -114,17 +121,28 @@ fun PeerStage(
         }
     }
 
+    // Alan yüksekliği aşamaya göre değişir: yazı animasyonun hemen altında kalır
+    val boxHeight by animateDpAsState(
+        targetValue = when (phase) {
+            Phase.Searching -> 240.dp
+            Phase.NotFound -> 150.dp
+            else -> 190.dp
+        },
+        animationSpec = tween(350),
+        label = "stageHeight",
+    )
+
     Column(
         modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Box(Modifier.fillMaxWidth().height(260.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxWidth().height(boxHeight), contentAlignment = Alignment.Center) {
             Pop(
                 visible = phase == Phase.Searching,
                 enter = fadeIn() + scaleIn(animationSpec = spatial, initialScale = 0.4f),
                 exit = fadeOut() + scaleOut(animationSpec = spatial, targetScale = 0.1f),
-            ) { LoadingIndicator(Modifier.size(170.dp)) }
+            ) { LoadingIndicator(Modifier.size(230.dp)) }
 
             Pop(
                 visible = showX,
@@ -177,7 +195,7 @@ fun PeerStage(
             }
         }
 
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(4.dp))
         AnimatedContent(
             targetState = phase,
             transitionSpec = { fadeIn() togetherWith fadeOut() },
@@ -247,6 +265,16 @@ private fun PeerBadge(
         }
     }
 
+    // Şekil yavaşça döner; içindeki ikon dik kalır
+    val spinTransition = rememberInfiniteTransition(label = "badgeSpin")
+    val spin by spinTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(durationMillis = 20_000, easing = LinearEasing)),
+        label = "spin",
+    )
+    val cookie = remember { MaterialShapes.Cookie9Sided.toShape() }
+
     Box(Modifier.size(size * 1.35f), contentAlignment = Alignment.Center) {
         // Gönderim sırasında ikonun etrafında dalgalı yuvarlak ilerleme
         AnimatedVisibility(
@@ -264,11 +292,21 @@ private fun PeerBadge(
             Modifier
                 .size(size)
                 .graphicsLayer { scaleX = pop.value; scaleY = pop.value }
-                .clip(MaterialShapes.Cookie9Sided.toShape())
-                .background(container)
-                .clickable(enabled = mode == BadgeMode.Idle, onClick = onClick),
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    enabled = mode == BadgeMode.Idle,
+                    onClick = onClick,
+                ),
             contentAlignment = Alignment.Center,
         ) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { rotationZ = spin }
+                    .clip(cookie)
+                    .background(container),
+            )
             AnimatedContent(
                 targetState = done,
                 transitionSpec = {
@@ -317,19 +355,14 @@ private fun WatchGlyph(glyphSize: Dp, color: Color) {
                 l * s, t * s, r * s, b * s,
                 CornerRadius(tl * s), CornerRadius(tr * s), CornerRadius(br * s), CornerRadius(bl * s),
             )
-        // tuşlar sağda olduğu için tüm çizimi biraz sola kaydır: görsel olarak ortalı kalır
         translate(left = -0.03f * s) {
-            // kordonlar: dış uçları yuvarlak, kasaya bakan uçları düz ve halkanın içine biner
             drawPath(Path().apply { addRoundRect(rr(0.32f, 0f, 0.68f, 0.265f, 0.10f, 0.10f, 0f, 0f)) }, color)
             drawPath(Path().apply { addRoundRect(rr(0.32f, 0.735f, 0.68f, 1f, 0f, 0f, 0.10f, 0.10f)) }, color)
-            // iki yan tuş: sol uçları halkanın içinde, sağ uçları yuvarlak
             drawPath(Path().apply { addRoundRect(rr(0.74f, 0.355f, 0.86f, 0.465f, 0f, 0.045f, 0.045f, 0f)) }, color)
             drawPath(Path().apply { addRoundRect(rr(0.74f, 0.535f, 0.86f, 0.645f, 0f, 0.045f, 0.045f, 0f)) }, color)
-            // kasa halkası (dış yarıçap 0.30, iç 0.23) ve ekran
             val c = Offset(0.5f * s, 0.5f * s)
             drawCircle(color, radius = 0.265f * s, center = c, style = Stroke(width = 0.07f * s))
             drawCircle(color.copy(alpha = 0.28f), radius = 0.23f * s, center = c)
-            // akrep ve yelkovan
             drawLine(color, c, Offset(0.5f * s, 0.355f * s), strokeWidth = 0.045f * s, cap = StrokeCap.Round)
             drawLine(color, c, Offset(0.595f * s, 0.55f * s), strokeWidth = 0.045f * s, cap = StrokeCap.Round)
         }
