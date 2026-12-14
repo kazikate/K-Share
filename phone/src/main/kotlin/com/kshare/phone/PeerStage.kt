@@ -63,12 +63,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.style.TextAlign
@@ -278,7 +279,7 @@ private fun PeerBadge(
         animationSpec = infiniteRepeatable(tween(durationMillis = 20_000, easing = LinearEasing)),
         label = "spin",
     )
-    val cookie = MaterialShapes.Cookie9Sided.toShape()
+    val cookie = remember { MaterialShapes.Cookie9Sided.toShape() }
 
     Box(Modifier.size(size * 1.35f), contentAlignment = Alignment.Center) {
         // Gönderim sırasında ikonun etrafında dalgalı yuvarlak ilerleme
@@ -323,9 +324,9 @@ private fun PeerBadge(
                 if (d) {
                     Icon(Icons.Filled.Check, contentDescription = null, tint = onContainer, modifier = Modifier.size(size * 0.5f))
                 } else if (isWatch) {
-                    WatchGlyph(size * 0.78f)
+                    WatchGlyph(size * 0.78f, onContainer, container)
                 } else {
-                    PhoneGlyph(size * 0.52f, onContainer)
+                    PhoneGlyph(size * 0.62f, onContainer, container)
                 }
             }
         }
@@ -348,11 +349,11 @@ private fun ErrorBadge() {
 }
 
 /**
- * Referans mavi saate göre: mavi kordonlar (alta doğru lavantaya geçer), koyu kasa,
- * altta pembe parıltı, mor akrep, beyaz yelkovan ve kasaya yapışık açık mavi tuş.
+ * Referans mavi saatin birebir şekli, tek renkli (monochrome): kordonlar tema renginde (alta doğru solar),
+ * kasa zemin rengiyle oyuk gibi durur, altta parıltı, akrep/yelkovan ve kasaya yapışık tuş.
  */
 @Composable
-private fun WatchGlyph(glyphSize: Dp) {
+private fun WatchGlyph(glyphSize: Dp, color: Color, bg: Color) {
     Canvas(Modifier.size(glyphSize)) {
         val s = size.minDimension
         fun x(v: Float) = v / 512f * s
@@ -360,17 +361,17 @@ private fun WatchGlyph(glyphSize: Dp) {
 
         // tuş (kasanın arkasında, sağ kenara bağlı)
         drawRoundRect(
-            Color(0xFF7FBEFF),
+            color.copy(alpha = 0.85f),
             topLeft = o(378f, 226f),
             size = Size(x(28f), x(60f)),
             cornerRadius = CornerRadius(x(10f)),
         )
 
-        // kordonlar: dikey gradyan, üstte canlı mavi, altta lavanta
+        // kordonlar: üstte tam renk, altta soluk
         val strap = Brush.verticalGradient(
-            0f to Color(0xFF2F6FED),
-            0.6f to Color(0xFF2F6FED),
-            1f to Color(0xFFAAA8FF),
+            0f to color,
+            0.6f to color,
+            1f to color.copy(alpha = 0.55f),
             startY = x(63f),
             endY = x(449f),
         )
@@ -395,27 +396,21 @@ private fun WatchGlyph(glyphSize: Dp) {
         drawPath(top, strap)
         drawPath(bottom, strap)
 
-        // kasa: ortası siyah, kenarlar lacivert-mor
+        // kasa: ortası zemin rengi, kenara doğru hafifçe aydınlanır
         val c = o(256f, 256f)
         val r = x(131f)
+        val edge = color.copy(alpha = 0.30f).compositeOver(bg)
         drawCircle(
-            Brush.radialGradient(
-                0f to Color.Black,
-                0.55f to Color.Black,
-                0.85f to Color(0xFF28308F),
-                1f to Color(0xFF6F65D8),
-                center = c,
-                radius = r,
-            ),
+            Brush.radialGradient(0f to bg, 0.6f to bg, 1f to edge, center = c, radius = r),
             radius = r,
             center = c,
         )
-        // alttaki pembe parıltı (kasanın içine kırpılır)
+        // alttaki parıltı (kasanın içine kırpılır)
         clipPath(Path().apply { addOval(Rect(center = c, radius = r)) }) {
             val g = o(256f, 372f)
             drawCircle(
                 Brush.radialGradient(
-                    listOf(Color(0xD9FFB8F0), Color(0x00FFB8F0)),
+                    listOf(color.copy(alpha = 0.5f), color.copy(alpha = 0f)),
                     center = g,
                     radius = x(95f),
                 ),
@@ -424,14 +419,13 @@ private fun WatchGlyph(glyphSize: Dp) {
             )
         }
 
-        // yelkovan (beyaz) önce, akrep (mor) üstte
-        drawLine(Color.White, o(262f, 254f), o(324f, 219f), strokeWidth = x(17f), cap = StrokeCap.Round)
-        drawLine(Color(0xFF6F6BFF), o(198f, 220f), o(258f, 256f), strokeWidth = x(44f), cap = StrokeCap.Round)
-        // iki ibrenin birleştiği yerdeki pembe parıltı
+        // yelkovan ve akrep
+        drawLine(color.copy(alpha = 0.8f), o(262f, 254f), o(324f, 219f), strokeWidth = x(17f), cap = StrokeCap.Round)
+        drawLine(color, o(198f, 220f), o(258f, 256f), strokeWidth = x(44f), cap = StrokeCap.Round)
         val m = o(260f, 254f)
         drawCircle(
             Brush.radialGradient(
-                listOf(Color(0xFFFFC2F2), Color(0x00FFC2F2)),
+                listOf(color.copy(alpha = 0.9f), color.copy(alpha = 0f)),
                 center = m,
                 radius = x(20f),
             ),
@@ -441,31 +435,62 @@ private fun WatchGlyph(glyphSize: Dp) {
     }
 }
 
-/** S25 Ultra esinli akıllı telefon: ince çerçeve, delik kamera, yan tuşlar. */
+/**
+ * Galaxy Ultra esinli telefon, tek renkli (monochrome): dar çerçeve, delik kamera, sağda ses ve güç
+ * tuşu, ekranda dalga ve uygulama kareleri. Ekran, zemin rengiyle oyuk gibi görünür.
+ */
 @Composable
-private fun PhoneGlyph(glyphSize: Dp, color: Color) {
+private fun PhoneGlyph(glyphSize: Dp, color: Color, bg: Color) {
     Canvas(Modifier.size(glyphSize)) {
         val w = size.width
         val h = size.height
-        val bodyW = w * 0.46f
-        val bodyH = h * 0.92f
+        val bodyH = h * 0.94f
+        val bodyW = bodyH * 0.465f
         val left = (w - bodyW) / 2f
         val top = (h - bodyH) / 2f
-        drawRoundRect(
-            color, Offset(left, top), Size(bodyW, bodyH), CornerRadius(w * 0.07f, w * 0.07f),
-            style = Stroke(width = w * 0.065f),
-        )
-        drawRoundRect(
-            color.copy(alpha = 0.22f),
-            Offset(left + w * 0.06f, top + w * 0.06f),
-            Size(bodyW - w * 0.12f, bodyH - w * 0.12f),
-            CornerRadius(w * 0.035f, w * 0.035f),
-        )
-        drawCircle(color, radius = w * 0.022f, center = Offset(w / 2f, top + w * 0.115f))
-        val bw = w * 0.035f
-        val br = CornerRadius(bw / 2f, bw / 2f)
-        drawRoundRect(color, Offset(left + bodyW + w * 0.012f, top + bodyH * 0.22f), Size(bw, bodyH * 0.10f), br)
-        drawRoundRect(color, Offset(left + bodyW + w * 0.012f, top + bodyH * 0.38f), Size(bw, bodyH * 0.20f), br)
+        val r = bodyW * 0.13f
+
+        // yan tuşlar
+        val bw = bodyW * 0.05f
+        val bx = left + bodyW - bw * 0.45f
+        val br = CornerRadius(bw / 2f)
+        drawRoundRect(color.copy(alpha = 0.85f), Offset(bx, top + bodyH * 0.19f), Size(bw, bodyH * 0.13f), br)
+        drawRoundRect(color.copy(alpha = 0.85f), Offset(bx, top + bodyH * 0.37f), Size(bw, bodyH * 0.07f), br)
+
+        // çerçeve
+        drawRoundRect(color, Offset(left, top), Size(bodyW, bodyH), CornerRadius(r))
+
+        // ekran
+        val inset = bodyW * 0.05f
+        val sl = left + inset
+        val st = top + inset
+        val sw = bodyW - inset * 2f
+        val sh = bodyH - inset * 2f
+        val sr = CornerRadius(r - inset * 0.7f)
+        drawRoundRect(bg, Offset(sl, st), Size(sw, sh), sr)
+        clipPath(Path().apply { addRoundRect(RoundRect(sl, st, sl + sw, st + sh, sr)) }) {
+            val wave = Path().apply {
+                moveTo(sl, st + sh * 0.40f)
+                cubicTo(sl + sw * 0.30f, st + sh * 0.20f, sl + sw * 0.62f, st + sh * 0.58f, sl + sw, st + sh * 0.34f)
+                lineTo(sl + sw, st + sh)
+                lineTo(sl, st + sh)
+                close()
+            }
+            drawPath(wave, color.copy(alpha = 0.22f))
+            val cell = sw * 0.17f
+            val gap = (sw - cell * 4f) / 5f
+            for (i in 0 until 4) {
+                val cx = sl + gap + i * (cell + gap)
+                drawRoundRect(
+                    color.copy(alpha = 0.55f), Offset(cx, st + sh * 0.72f), Size(cell, cell), CornerRadius(cell * 0.3f),
+                )
+                drawRoundRect(
+                    color.copy(alpha = 0.40f), Offset(cx, st + sh * 0.86f), Size(cell, cell), CornerRadius(cell * 0.3f),
+                )
+            }
+        }
+        // delik kamera
+        drawCircle(color, radius = bodyW * 0.032f, center = Offset(left + bodyW / 2f, st + bodyW * 0.07f))
     }
 }
 
