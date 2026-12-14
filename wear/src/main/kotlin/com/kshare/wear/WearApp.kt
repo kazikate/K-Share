@@ -19,11 +19,14 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
@@ -331,19 +334,6 @@ private fun TransformingLazyColumnItemScope.KButton(
         secondaryLabel = secondary,
         label = label,
     )
-}
-
-/** Ortada dönen şekil + başlık (aşağı kaydırınca küçülen "hero" içeriği). */
-@Composable
-private fun LoaderHero(title: String) {
-    Column(
-        Modifier.padding(horizontal = 28.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        ExpressiveLoader(Modifier.size(120.dp))
-        Spacer(Modifier.height(10.dp))
-        Text(title, textAlign = TextAlign.Center, maxLines = 3, overflow = TextOverflow.Ellipsis)
-    }
 }
 
 /**
@@ -658,66 +648,105 @@ private fun PeersScreen(
     }
 }
 
+/**
+ * Alma ekranı. Bekleme ve "gelen istek" aynı sahnede: istek gelince yükleme animasyonu yaylı şekilde
+ * küçülüp yukarı oturur, yazı kayarak değişir, "Reddet / Kabul et" yazılarıyla birlikte alttan gelir.
+ */
 @Composable
 private fun ReceiveScreen(state: ShareState, name: String, onAccept: () -> Unit, onDecline: () -> Unit) {
     val ctx = LocalContext.current
     val inc = state.incoming
     val hasTransfers = state.transfers.isNotEmpty()
-    if (inc != null) {
-        IncomingView(inc, onAccept, onDecline)
-    } else {
-        Box(Modifier.fillMaxSize()) {
-            // Bekleme: animasyon aşağı kaydırdıkça küçülüp ekranda kalır; liste sonunda Wi-Fi edge butonu
-            AnimatedVisibility(
-                visible = !hasTransfers,
-                enter = fadeIn(),
-                exit = fadeOut(tween(250)) + scaleOut(animationSpec = tween(350), targetScale = 0.3f),
+    Box(Modifier.fillMaxSize()) {
+        Pop(
+            visible = !hasTransfers,
+            enter = fadeIn(),
+            exit = fadeOut(tween(250)) + scaleOut(animationSpec = tween(350), targetScale = 0.3f),
+        ) {
+            StickyHeroScreen(
+                edgeButton = { if (inc == null) EdgeButton(onClick = { openWifi(ctx) }) { Text("Wi-Fi ayarları") } },
+                icon = {
+                    Box(Modifier.size(150.dp), contentAlignment = Alignment.Center) {
+                        ExpressiveLoader(Modifier.size(120.dp))
+                    }
+                },
+                text = { ReceiveText(name, inc) },
+                shrink = if (inc != null) 1f else 0f,
+                overlay = { IncomingButtons(inc, onAccept, onDecline) },
+            )
+        }
+        // Dosya gelmeye başlayınca yerine dosya pill'leri gelir
+        Pop(
+            visible = hasTransfers,
+            enter = fadeIn(tween(350, delayMillis = 150)) +
+                scaleIn(animationSpec = tween(350, delayMillis = 150), initialScale = 0.85f),
+            exit = fadeOut(),
+        ) { TransferView(state) }
+    }
+}
+
+@Composable
+private fun ReceiveText(name: String, inc: IncomingRequest?) {
+    AnimatedContent(
+        targetState = inc,
+        transitionSpec = {
+            (fadeIn(tween(260, delayMillis = 120)) + slideInVertically(tween(300)) { it / 4 }) togetherWith
+                (fadeOut(tween(140)) + slideOutVertically(tween(200)) { -it / 4 })
+        },
+        label = "recvText",
+    ) { i ->
+        if (i == null) {
+            Text(
+                "Görünürsün\n$name",
+                textAlign = TextAlign.Center,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 28.dp),
+            )
+        } else {
+            Column(
+                Modifier.padding(horizontal = 26.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                                StickyHeroScreen(
-                    edgeButton = wifiEdge(ctx),
-                    icon = {
-                        Box(Modifier.size(140.dp), contentAlignment = Alignment.Center) {
-                            ExpressiveLoader(Modifier.size(120.dp))
-                        }
-                    },
-                    text = {
-                        Text(
-                            "Görünürsün\n$name",
-                            textAlign = TextAlign.Center,
-                            maxLines = 3,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 28.dp),
-                        )
-                    },
+                Text(
+                    "${i.name} dosya göndermek istiyor",
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodyMedium,
                 )
+                Text("Kod: ${i.code}", style = MaterialTheme.typography.labelMedium)
             }
-            // Dosya gelmeye başlayınca yerine dosya pill'leri gelir
-            AnimatedVisibility(
-                visible = hasTransfers,
-                enter = fadeIn(tween(350, delayMillis = 150)) +
-                    scaleIn(animationSpec = tween(350, delayMillis = 150), initialScale = 0.85f),
-                exit = fadeOut(),
-            ) { TransferView(state) }
         }
     }
 }
 
 @Composable
-private fun IncomingView(inc: IncomingRequest, onAccept: () -> Unit, onDecline: () -> Unit) {
-    ListScreen { spec ->
-        item {
-            Column(
-                Modifier.fillMaxWidth().padding(top = 8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                ExpressiveLoader(Modifier.size(72.dp))
-                Spacer(Modifier.height(8.dp))
-                Text("${inc.name} dosya göndermek istiyor", textAlign = TextAlign.Center)
-                Text("Kod: ${inc.code}", style = MaterialTheme.typography.labelMedium)
-            }
+private fun BoxScope.IncomingButtons(inc: IncomingRequest?, onAccept: () -> Unit, onDecline: () -> Unit) {
+    Pop(
+        visible = inc != null,
+        enter = fadeIn(tween(260, delayMillis = 160)) + slideInVertically(tween(320, delayMillis = 160)) { it / 2 },
+        exit = fadeOut(tween(120)),
+        modifier = Modifier.align(Alignment.BottomCenter),
+    ) {
+        Row(
+            Modifier.padding(horizontal = 38.dp).padding(bottom = 32.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Button(
+                onClick = onDecline,
+                modifier = Modifier.weight(1f),
+                colors = ButtonDefaults.filledTonalButtonColors(),
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
+                label = { Text("Reddet", maxLines = 1, style = MaterialTheme.typography.labelMedium) },
+            )
+            Button(
+                onClick = onAccept,
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
+                label = { Text("Kabul et", maxLines = 1, style = MaterialTheme.typography.labelMedium) },
+            )
         }
-        item { KButton(spec, onClick = onAccept, label = { Text("Kabul et") }) }
-        item { KButton(spec, onClick = onDecline, tonal = true, label = { Text("Reddet") }) }
     }
 }
 
@@ -813,7 +842,7 @@ private fun FilesScreen(onSendUri: (Uri) -> Unit) {
                                 if (!FileBrowser.requestAccess(ctx)) {
                                     Toast.makeText(
                                         ctx,
-                                        "Bu saatte izin ekranı yok. K-Share klasörü yine de çalışır.",
+                                        "Saatte bu izin ekranı yok, adb ile verilir. K-Share klasörü yine de çalışır.",
                                         Toast.LENGTH_LONG,
                                     ).show()
                                 }
