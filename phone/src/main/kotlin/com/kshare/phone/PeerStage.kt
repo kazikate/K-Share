@@ -279,7 +279,7 @@ private fun PeerBadge(
         animationSpec = infiniteRepeatable(tween(durationMillis = 20_000, easing = LinearEasing)),
         label = "spin",
     )
-    val cookie = remember { MaterialShapes.Cookie9Sided.toShape() }
+    val cookie = MaterialShapes.Cookie9Sided.toShape()
 
     Box(Modifier.size(size * 1.35f), contentAlignment = Alignment.Center) {
         // Gönderim sırasında ikonun etrafında dalgalı yuvarlak ilerleme
