@@ -20,8 +20,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -40,24 +39,26 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -65,9 +66,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.util.lerp
 import androidx.graphics.shapes.CornerRounding
 import androidx.graphics.shapes.Morph
 import androidx.graphics.shapes.RoundedPolygon
@@ -82,6 +83,9 @@ import androidx.wear.compose.material3.Text
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlinx.coroutines.delay
 
@@ -183,31 +187,62 @@ fun WavyRing(progress: Float?, color: Color, trackColor: Color, modifier: Modifi
     }
 }
 
-/** S25 Ultra esinli akıllı telefon simgesi. */
+/**
+ * Galaxy Ultra esinli telefon, tek renkli (monochrome): dar çerçeve, delik kamera, sağda ses ve güç
+ * tuşu, ekranda dalga ve uygulama kareleri. Ekran, zemin rengiyle oyuk gibi görünür.
+ */
 @Composable
-internal fun PhoneGlyph(glyphSize: Dp, color: Color) {
+internal fun PhoneGlyph(glyphSize: Dp, color: Color, bg: Color) {
     Canvas(Modifier.size(glyphSize)) {
         val w = size.width
         val h = size.height
-        val bodyW = w * 0.46f
-        val bodyH = h * 0.92f
+        val bodyH = h * 0.94f
+        val bodyW = bodyH * 0.465f
         val left = (w - bodyW) / 2f
         val top = (h - bodyH) / 2f
-        drawRoundRect(
-            color, Offset(left, top), Size(bodyW, bodyH), CornerRadius(w * 0.07f, w * 0.07f),
-            style = Stroke(width = w * 0.065f),
-        )
-        drawRoundRect(
-            color.copy(alpha = 0.22f),
-            Offset(left + w * 0.06f, top + w * 0.06f),
-            Size(bodyW - w * 0.12f, bodyH - w * 0.12f),
-            CornerRadius(w * 0.035f, w * 0.035f),
-        )
-        drawCircle(color, radius = w * 0.022f, center = Offset(w / 2f, top + w * 0.115f))
-        val bw = w * 0.035f
-        val br = CornerRadius(bw / 2f, bw / 2f)
-        drawRoundRect(color, Offset(left + bodyW + w * 0.012f, top + bodyH * 0.22f), Size(bw, bodyH * 0.10f), br)
-        drawRoundRect(color, Offset(left + bodyW + w * 0.012f, top + bodyH * 0.38f), Size(bw, bodyH * 0.20f), br)
+        val r = bodyW * 0.13f
+
+        // yan tuşlar
+        val bw = bodyW * 0.05f
+        val bx = left + bodyW - bw * 0.45f
+        val br = CornerRadius(bw / 2f)
+        drawRoundRect(color.copy(alpha = 0.85f), Offset(bx, top + bodyH * 0.19f), Size(bw, bodyH * 0.13f), br)
+        drawRoundRect(color.copy(alpha = 0.85f), Offset(bx, top + bodyH * 0.37f), Size(bw, bodyH * 0.07f), br)
+
+        // çerçeve
+        drawRoundRect(color, Offset(left, top), Size(bodyW, bodyH), CornerRadius(r))
+
+        // ekran
+        val inset = bodyW * 0.05f
+        val sl = left + inset
+        val st = top + inset
+        val sw = bodyW - inset * 2f
+        val sh = bodyH - inset * 2f
+        val sr = CornerRadius(r - inset * 0.7f)
+        drawRoundRect(bg, Offset(sl, st), Size(sw, sh), sr)
+        clipPath(Path().apply { addRoundRect(RoundRect(sl, st, sl + sw, st + sh, sr)) }) {
+            val wave = Path().apply {
+                moveTo(sl, st + sh * 0.40f)
+                cubicTo(sl + sw * 0.30f, st + sh * 0.20f, sl + sw * 0.62f, st + sh * 0.58f, sl + sw, st + sh * 0.34f)
+                lineTo(sl + sw, st + sh)
+                lineTo(sl, st + sh)
+                close()
+            }
+            drawPath(wave, color.copy(alpha = 0.22f))
+            val cell = sw * 0.17f
+            val gap = (sw - cell * 4f) / 5f
+            for (i in 0 until 4) {
+                val cx = sl + gap + i * (cell + gap)
+                drawRoundRect(
+                    color.copy(alpha = 0.55f), Offset(cx, st + sh * 0.72f), Size(cell, cell), CornerRadius(cell * 0.3f),
+                )
+                drawRoundRect(
+                    color.copy(alpha = 0.40f), Offset(cx, st + sh * 0.86f), Size(cell, cell), CornerRadius(cell * 0.3f),
+                )
+            }
+        }
+        // delik kamera
+        drawCircle(color, radius = bodyW * 0.032f, center = Offset(left + bodyW / 2f, st + bodyW * 0.07f))
     }
 }
 
@@ -232,71 +267,96 @@ internal fun wifiEdge(ctx: android.content.Context): @Composable BoxScope.() -> 
     EdgeButton(onClick = { openWifi(ctx) }) { Text("Wi-Fi ayarları") }
 }
 
+private class HeroCalib(var maxScroll: Float) {
+    var base: Float = 0f
+}
+
 /**
- * Üstte duran "hero": ikon + yazı.
- * Kaydırma miktarıyla orantılı olarak İKON küçülür ve yukarı çıkar, geri kaydırınca büyür.
- * Yazı küçülmez; ikonun hemen altında kalır, bu yüzden alttaki edge butonun üstüne binmez.
- * Liste sonuna gelince (edge buton tam görününce) ikon en küçük boyutunda durur.
+ * Normal bir sayfa gibi kayar: parmağın kadar (piksel piksel) hareket eder.
+ * İkon ve yazı parmakla birlikte yukarı çıkar ve bir yerde durur; ikon kaydırdıkça orantılı küçülmeye
+ * devam eder (geri kaydırınca büyür). Yazı küçülmez ve ikonun hemen altında kalır, bu yüzden alttaki
+ * edge butonun üstüne binmez. Liste sonuna gelince (edge buton tam görününce) ikon en küçük boyutunda durur.
+ *
+ * [shrink] 0..1: kaydırmadan bağımsız, programla küçültme (ör. gelen istek). [overlay]: alta yerleşen içerik.
  */
 @Composable
 internal fun StickyHeroScreen(
     edgeButton: (@Composable BoxScope.() -> Unit)?,
     icon: @Composable () -> Unit,
     text: @Composable () -> Unit,
+    shrink: Float = 0f,
+    onIconTap: (() -> Unit)? = null,
+    overlay: @Composable BoxScope.() -> Unit = {},
 ) {
     val listState = rememberTransformingLazyColumnState()
     val density = LocalDensity.current
     val screenH = LocalConfiguration.current.screenHeightDp.dp
     val trackH = screenH * 1.6f
-    val estMax = with(density) { (screenH * 0.6f).toPx() }
-
-    var base by remember { mutableFloatStateOf(0f) }
-    var maxScroll by remember { mutableFloatStateOf(estMax) }
-    var scrolled by remember { mutableFloatStateOf(0f) }
-    var atEnd by remember { mutableStateOf(false) }
-
-    LaunchedEffect(listState) {
-        var first = true
-        snapshotFlow {
-            Triple(listState.anchorItemScrollOffset, listState.canScrollBackward, listState.canScrollForward)
-        }.collect { (off, back, fwd) ->
-            if (first || !back) {
-                // en üstteyken ölçü sıfırlanır (kalibrasyon)
-                base = off.toFloat()
-                scrolled = 0f
-                first = false
-            } else {
-                scrolled = abs(off - base)
-            }
-            atEnd = back && !fwd
-            if (atEnd) maxScroll = scrolled.coerceAtLeast(1f) // listenin sonu = küçülmenin bittiği nokta
-        }
-    }
-    val target = if (atEnd) 1f else (scrolled / maxScroll).coerceIn(0f, 1f)
-    val progress by animateFloatAsState(
-        targetValue = target,
-        animationSpec = spring(dampingRatio = 1f, stiffness = 900f),
-        label = "heroShrink",
+    val iconBox = 150.dp
+    val startCenter = screenH * 0.38f
+    val iconBoxPx = with(density) { iconBox.toPx() }
+    val startBottomPx = with(density) { (startCenter + iconBox / 2).toPx() }
+    val boxTopPx = with(density) { (startCenter - iconBox / 2).toPx() }
+    val dockPx = with(density) { (screenH * 0.24f).toPx() }
+    val gapPx = with(density) { 2.dp.toPx() }
+    val calib = remember { HeroCalib(with(density) { (screenH * 0.6f).toPx() }) }
+    val shrinkAnim by animateFloatAsState(
+        targetValue = shrink,
+        animationSpec = spring(dampingRatio = 0.8f, stiffness = 200f),
+        label = "shrink",
     )
 
+    // Kaydırılan piksel; en üstteyken ölçü sıfırlanır (kalibrasyon)
+    fun scrolled(): Float {
+        if (!listState.canScrollBackward) {
+            calib.base = listState.anchorItemScrollOffset.toFloat()
+            return 0f
+        }
+        return abs(listState.anchorItemScrollOffset - calib.base)
+    }
+
+    fun scrollProgress(s: Float): Float {
+        val atEnd = listState.canScrollBackward && !listState.canScrollForward
+        if (atEnd) calib.maxScroll = max(s, 1f) // listenin sonu = küçülmenin bittiği nokta
+        return if (atEnd) 1f else (s / calib.maxScroll).coerceIn(0f, 1f)
+    }
+
+    fun move(s: Float): Float = max(min(s, dockPx), shrinkAnim * dockPx * 1.6f)
+
     val body: @Composable (PaddingValues) -> Unit = { padding ->
-        Box(Modifier.fillMaxSize()) {
-            // Görünmez kaydırma yolu: tek uzun öğe, böylece kaydırma piksel piksel ölçülür
+        Box(
+            Modifier
+                .fillMaxSize()
+                .pointerInput(onIconTap) {
+                    if (onIconTap != null) {
+                        detectTapGestures { off ->
+                            val s = scrolled()
+                            val p = max(scrollProgress(s), shrinkAnim)
+                            val boxPx = iconBoxPx * (1f - 0.58f * p)
+                            val bottom = startBottomPx - move(s)
+                            if (abs(off.x - size.width / 2f) <= boxPx / 2f && off.y in (bottom - boxPx)..bottom) {
+                                onIconTap()
+                            }
+                        }
+                    }
+                },
+        ) {
+            // Görünmez kaydırma yolu: tek uzun öğe, kaydırma birebir (piksel piksel) ölçülür
             TransformingLazyColumn(state = listState, contentPadding = padding) {
                 item { Spacer(Modifier.fillMaxWidth().height(trackH)) }
             }
-            val p = progress
-            val iconBox = 140.dp
-            val centerDp = (lerp(0.36f, 0.20f, p) * screenH.value).dp
-            val scale = 1f - 0.58f * p
             Box(
                 Modifier
                     .align(Alignment.TopCenter)
                     .size(iconBox)
                     .graphicsLayer {
-                        translationY = (centerDp - iconBox / 2).toPx()
-                        scaleX = scale
-                        scaleY = scale
+                        val s = scrolled()
+                        val p = max(scrollProgress(s), shrinkAnim)
+                        val sc = 1f - 0.58f * p
+                        translationY = boxTopPx - move(s)
+                        scaleX = sc
+                        scaleY = sc
+                        transformOrigin = TransformOrigin(0.5f, 1f)
                     },
                 contentAlignment = Alignment.Center,
             ) { icon() }
@@ -304,11 +364,13 @@ internal fun StickyHeroScreen(
                 Modifier
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
-                    .offset(y = centerDp + iconBox / 2 * scale + 2.dp),
+                    .offset { IntOffset(0, (startBottomPx - move(scrolled()) + gapPx).roundToInt()) },
                 contentAlignment = Alignment.TopCenter,
             ) { text() }
+            overlay()
         }
     }
+    // scrollIndicator = {} → sağdaki sayfa konumu çubuğu yok
     if (edgeButton != null) {
         ScreenScaffold(scrollState = listState, scrollIndicator = {}, edgeButton = edgeButton) { body(it) }
     } else {
@@ -338,7 +400,7 @@ fun WearPeerStage(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
-                PeerIcon(phase, progress, onTap)
+                PeerIcon(phase, progress, 0.78f)
                 PeerText(phase, peerName, progress, slow, error)
             }
             EdgeButton(
@@ -348,8 +410,9 @@ fun WearPeerStage(
         }
         else -> StickyHeroScreen(
             edgeButton = wifiEdge(ctx),
-            icon = { PeerIcon(phase, progress, onTap) },
+            icon = { PeerIcon(phase, progress, 1f) },
             text = { PeerText(phase, peerName, progress, slow, error) },
+            onIconTap = if (phase == WPhase.Found) onTap else null,
         )
     }
 }
@@ -377,8 +440,9 @@ private fun PeerText(phase: WPhase, peerName: String?, progress: Float, slow: Bo
     }
 }
 
+/** [k]: ölçek (1 = tam boy). Bulunan cihaz rozeti yükleme animasyonuyla aynı büyüklükte. */
 @Composable
-private fun PeerIcon(phase: WPhase, progress: Float, onTap: () -> Unit) {
+private fun PeerIcon(phase: WPhase, progress: Float, k: Float) {
     val spatial = spring<Float>(dampingRatio = 0.45f, stiffness = 280f)
 
     // Yükleme animasyonu küçülür, sonra cihaz ikonu zıplayarak gelir
@@ -404,29 +468,29 @@ private fun PeerIcon(phase: WPhase, progress: Float, onTap: () -> Unit) {
         }
     }
 
-    Box(Modifier.size(140.dp), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(150.dp * k), contentAlignment = Alignment.Center) {
         Pop(
             visible = phase == WPhase.Searching,
             enter = fadeIn() + scaleIn(animationSpec = spatial, initialScale = 0.4f),
             exit = fadeOut() + scaleOut(animationSpec = tween(350), targetScale = 0.1f),
-        ) { ExpressiveLoader(Modifier.size(120.dp)) }
+        ) { ExpressiveLoader(Modifier.size(120.dp * k)) }
 
         Pop(
             visible = showX,
             enter = fadeIn() + scaleIn(animationSpec = spatial, initialScale = 0.2f),
             exit = fadeOut() + scaleOut(animationSpec = tween(250), targetScale = 0.1f),
-        ) { WearErrorBadge() }
+        ) { WearErrorBadge(k) }
 
         Pop(
             visible = showBadge,
             enter = fadeIn() + scaleIn(animationSpec = spatial, initialScale = 0.15f),
             exit = fadeOut() + scaleOut(animationSpec = tween(250), targetScale = 0.6f),
-        ) { WearBadge(phase, progress, onTap) }
+        ) { WearBadge(phase, progress, k) }
     }
 }
 
 @Composable
-private fun WearBadge(phase: WPhase, progress: Float, onTap: () -> Unit) {
+private fun WearBadge(phase: WPhase, progress: Float, k: Float) {
     val scheme = MaterialTheme.colorScheme
     val done = phase == WPhase.Done
     val container by animateColorAsState(
@@ -455,7 +519,7 @@ private fun WearBadge(phase: WPhase, progress: Float, onTap: () -> Unit) {
     )
     val shape = remember { PolygonShape(badgePolygon) }
 
-    Box(Modifier.size(132.dp), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(148.dp * k), contentAlignment = Alignment.Center) {
         AnimatedVisibility(
             visible = phase == WPhase.Connecting || phase == WPhase.Sending,
             enter = fadeIn(),
@@ -470,14 +534,8 @@ private fun WearBadge(phase: WPhase, progress: Float, onTap: () -> Unit) {
         }
         Box(
             Modifier
-                .size(84.dp)
-                .graphicsLayer { scaleX = pop.value; scaleY = pop.value }
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    enabled = phase == WPhase.Found,
-                    onClick = onTap,
-                ),
+                .size(106.dp * k)
+                .graphicsLayer { scaleX = pop.value; scaleY = pop.value },
             contentAlignment = Alignment.Center,
         ) {
             Box(
@@ -495,9 +553,9 @@ private fun WearBadge(phase: WPhase, progress: Float, onTap: () -> Unit) {
                 label = "glyph",
             ) { d ->
                 if (d) {
-                    Icon(Icons.Filled.Check, contentDescription = null, tint = content, modifier = Modifier.size(40.dp))
+                    Icon(Icons.Filled.Check, contentDescription = null, tint = content, modifier = Modifier.size(50.dp * k))
                 } else {
-                    PhoneGlyph(46.dp, content)
+                    PhoneGlyph(72.dp * k, content, container)
                 }
             }
         }
@@ -505,16 +563,16 @@ private fun WearBadge(phase: WPhase, progress: Float, onTap: () -> Unit) {
 }
 
 @Composable
-private fun WearErrorBadge() {
+private fun WearErrorBadge(k: Float) {
     val scheme = MaterialTheme.colorScheme
     Box(
         Modifier
-            .size(90.dp)
+            .size(106.dp * k)
             .clip(PolygonShape(badgePolygon))
             .background(scheme.errorContainer),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(Icons.Filled.Close, contentDescription = null, tint = scheme.onErrorContainer, modifier = Modifier.size(42.dp))
+        Icon(Icons.Filled.Close, contentDescription = null, tint = scheme.onErrorContainer, modifier = Modifier.size(50.dp * k))
     }
 }
 
@@ -523,11 +581,12 @@ private fun WearErrorBadge() {
  * (Doğrudan çağrılınca derleyici "implicit receiver" hatası veriyordu.)
  */
 @Composable
-private fun Pop(
+internal fun Pop(
     visible: Boolean,
     enter: EnterTransition,
     exit: ExitTransition,
+    modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
-    AnimatedVisibility(visible = visible, enter = enter, exit = exit) { content() }
+    AnimatedVisibility(visible = visible, enter = enter, exit = exit, modifier = modifier) { content() }
 }
