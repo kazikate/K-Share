@@ -673,7 +673,23 @@ private fun ReceiveScreen(state: ShareState, name: String, onAccept: () -> Unit,
                 enter = fadeIn(),
                 exit = fadeOut(tween(250)) + scaleOut(animationSpec = tween(350), targetScale = 0.3f),
             ) {
-                StickyHeroScreen(edgeButton = wifiEdge(ctx)) { LoaderHero("Görünürsün\n$name") }
+                                StickyHeroScreen(
+                    edgeButton = wifiEdge(ctx),
+                    icon = {
+                        Box(Modifier.size(140.dp), contentAlignment = Alignment.Center) {
+                            ExpressiveLoader(Modifier.size(120.dp))
+                        }
+                    },
+                    text = {
+                        Text(
+                            "Görünürsün\n$name",
+                            textAlign = TextAlign.Center,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 28.dp),
+                        )
+                    },
+                )
             }
             // Dosya gelmeye başlayınca yerine dosya pill'leri gelir
             AnimatedVisibility(
