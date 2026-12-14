@@ -22,6 +22,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
@@ -30,6 +31,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
@@ -38,7 +40,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -58,12 +60,14 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.util.lerp
 import androidx.graphics.shapes.CornerRounding
 import androidx.graphics.shapes.Morph
 import androidx.graphics.shapes.RoundedPolygon
@@ -76,6 +80,7 @@ import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.Text
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlinx.coroutines.delay
@@ -228,52 +233,80 @@ internal fun wifiEdge(ctx: android.content.Context): @Composable BoxScope.() -> 
 }
 
 /**
- * Üstte duran "hero" (animasyon + yazı). Aşağı kaydırdıkça yaylı şekilde yarı boyuta küçülür ve
- * ekranda kalır. Liste sonuna gelince alttaki edge buton belirir.
+ * Üstte duran "hero": ikon + yazı.
+ * Kaydırma miktarıyla orantılı olarak İKON küçülür ve yukarı çıkar, geri kaydırınca büyür.
+ * Yazı küçülmez; ikonun hemen altında kalır, bu yüzden alttaki edge butonun üstüne binmez.
+ * Liste sonuna gelince (edge buton tam görününce) ikon en küçük boyutunda durur.
  */
 @Composable
 internal fun StickyHeroScreen(
     edgeButton: (@Composable BoxScope.() -> Unit)?,
-    hero: @Composable () -> Unit,
+    icon: @Composable () -> Unit,
+    text: @Composable () -> Unit,
 ) {
     val listState = rememberTransformingLazyColumnState()
-    val steps = 8
-    var base by remember { mutableIntStateOf(-1) }
-    var cur by remember { mutableIntStateOf(0) }
+    val density = LocalDensity.current
+    val screenH = LocalConfiguration.current.screenHeightDp.dp
+    val trackH = screenH * 1.6f
+    val estMax = with(density) { (screenH * 0.6f).toPx() }
+
+    var base by remember { mutableFloatStateOf(0f) }
+    var maxScroll by remember { mutableFloatStateOf(estMax) }
+    var scrolled by remember { mutableFloatStateOf(0f) }
+    var atEnd by remember { mutableStateOf(false) }
+
     LaunchedEffect(listState) {
-        snapshotFlow { listState.anchorItemIndex }.collect { a ->
-            val v = a.coerceAtLeast(0)
-            if (base < 0 || v < base) base = v
-            cur = v
+        var first = true
+        snapshotFlow {
+            Triple(listState.anchorItemScrollOffset, listState.canScrollBackward, listState.canScrollForward)
+        }.collect { (off, back, fwd) ->
+            if (first || !back) {
+                // en üstteyken ölçü sıfırlanır (kalibrasyon)
+                base = off.toFloat()
+                scrolled = 0f
+                first = false
+            } else {
+                scrolled = abs(off - base)
+            }
+            atEnd = back && !fwd
+            if (atEnd) maxScroll = scrolled.coerceAtLeast(1f) // listenin sonu = küçülmenin bittiği nokta
         }
     }
-    val b = base.coerceAtLeast(0)
-    val span = (steps - 1 - b).coerceAtLeast(1)
-    val target = ((cur - b) / span.toFloat()).coerceIn(0f, 1f)
+    val target = if (atEnd) 1f else (scrolled / maxScroll).coerceIn(0f, 1f)
     val progress by animateFloatAsState(
         targetValue = target,
-        animationSpec = spring(dampingRatio = 0.9f, stiffness = 220f),
+        animationSpec = spring(dampingRatio = 1f, stiffness = 900f),
         label = "heroShrink",
     )
-    val stepH = (LocalConfiguration.current.screenHeightDp * 0.22f).dp
 
     val body: @Composable (PaddingValues) -> Unit = { padding ->
         Box(Modifier.fillMaxSize()) {
-            // Görünmez kaydırma yolu
+            // Görünmez kaydırma yolu: tek uzun öğe, böylece kaydırma piksel piksel ölçülür
             TransformingLazyColumn(state = listState, contentPadding = padding) {
-                repeat(steps) { item { Spacer(Modifier.fillMaxWidth().height(stepH)) } }
+                item { Spacer(Modifier.fillMaxWidth().height(trackH)) }
             }
+            val p = progress
+            val iconBox = 140.dp
+            val centerDp = (lerp(0.36f, 0.20f, p) * screenH.value).dp
+            val scale = 1f - 0.58f * p
             Box(
                 Modifier
-                    .fillMaxSize()
+                    .align(Alignment.TopCenter)
+                    .size(iconBox)
                     .graphicsLayer {
-                        val s = 1f - 0.5f * progress
-                        scaleX = s
-                        scaleY = s
-                        translationY = -progress * size.height * 0.28f
+                        translationY = (centerDp - iconBox / 2).toPx()
+                        scaleX = scale
+                        scaleY = scale
                     },
                 contentAlignment = Alignment.Center,
-            ) { hero() }
+            ) { icon() }
+            Box(
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .offset(y = centerDp + iconBox / 2 * scale + 2.dp),
+                contentAlignment = Alignment.TopCenter,
+            ) { text() }
         }
     }
     if (edgeButton != null) {
@@ -298,32 +331,54 @@ fun WearPeerStage(
 ) {
     val ctx = LocalContext.current
     when (phase) {
-        // Bulunamadı / Bitti: içerik biraz yukarıda, alttaki edge butonla orantılı
+        // Bulunamadı / Bitti: içerik biraz yukarıda ve ortalı, alttaki edge butonla orantılı
         WPhase.NotFound, WPhase.Done -> Box(Modifier.fillMaxSize()) {
-            Box(
+            Column(
                 Modifier.fillMaxSize().padding(bottom = 54.dp),
-                contentAlignment = Alignment.Center,
-            ) { PeerHero(phase, peerName, progress, slow, error, onTap) }
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                PeerIcon(phase, progress, onTap)
+                PeerText(phase, peerName, progress, slow, error)
+            }
             EdgeButton(
                 onClick = if (phase == WPhase.NotFound) onRetry else onDone,
                 modifier = Modifier.align(Alignment.BottomCenter),
             ) { Text(if (phase == WPhase.NotFound) "Yeniden dene" else "Bitti") }
         }
-        else -> StickyHeroScreen(edgeButton = wifiEdge(ctx)) {
-            PeerHero(phase, peerName, progress, slow, error, onTap)
-        }
+        else -> StickyHeroScreen(
+            edgeButton = wifiEdge(ctx),
+            icon = { PeerIcon(phase, progress, onTap) },
+            text = { PeerText(phase, peerName, progress, slow, error) },
+        )
     }
 }
 
 @Composable
-private fun PeerHero(
-    phase: WPhase,
-    peerName: String?,
-    progress: Float,
-    slow: Boolean,
-    error: String?,
-    onTap: () -> Unit,
-) {
+private fun PeerText(phase: WPhase, peerName: String?, progress: Float, slow: Boolean, error: String?) {
+    val name = peerName ?: ""
+    val label = when (phase) {
+        WPhase.Searching -> "Cihaz aranıyor…"
+        WPhase.NotFound -> "Cihaz bulunamadı"
+        WPhase.Found -> name
+        WPhase.Connecting -> "$name\nBağlanıyor…"
+        WPhase.Sending -> "$name\n%${(progress * 100).toInt()}"
+        WPhase.Done -> "$name\nGönderildi"
+    }
+    Column(
+        Modifier.padding(horizontal = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(label, textAlign = TextAlign.Center, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        if (slow) {
+            Text("Bluetooth, yavaş", style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
+        }
+        error?.let { Text(it, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center, maxLines = 2) }
+    }
+}
+
+@Composable
+private fun PeerIcon(phase: WPhase, progress: Float, onTap: () -> Unit) {
     val spatial = spring<Float>(dampingRatio = 0.45f, stiffness = 280f)
 
     // Yükleme animasyonu küçülür, sonra cihaz ikonu zıplayarak gelir
@@ -349,45 +404,24 @@ private fun PeerHero(
         }
     }
 
-    val name = peerName ?: ""
-    val label = when (phase) {
-        WPhase.Searching -> "Cihaz aranıyor…"
-        WPhase.NotFound -> "Cihaz bulunamadı"
-        WPhase.Found -> name
-        WPhase.Connecting -> "$name\nBağlanıyor…"
-        WPhase.Sending -> "$name\n%${(progress * 100).toInt()}"
-        WPhase.Done -> "$name\nGönderildi"
-    }
+    Box(Modifier.size(140.dp), contentAlignment = Alignment.Center) {
+        Pop(
+            visible = phase == WPhase.Searching,
+            enter = fadeIn() + scaleIn(animationSpec = spatial, initialScale = 0.4f),
+            exit = fadeOut() + scaleOut(animationSpec = tween(350), targetScale = 0.1f),
+        ) { ExpressiveLoader(Modifier.size(120.dp)) }
 
-    Column(
-        Modifier.padding(horizontal = 24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Box(Modifier.size(140.dp), contentAlignment = Alignment.Center) {
-            Pop(
-                visible = phase == WPhase.Searching,
-                enter = fadeIn() + scaleIn(animationSpec = spatial, initialScale = 0.4f),
-                exit = fadeOut() + scaleOut(animationSpec = tween(350), targetScale = 0.1f),
-            ) { ExpressiveLoader(Modifier.size(120.dp)) }
+        Pop(
+            visible = showX,
+            enter = fadeIn() + scaleIn(animationSpec = spatial, initialScale = 0.2f),
+            exit = fadeOut() + scaleOut(animationSpec = tween(250), targetScale = 0.1f),
+        ) { WearErrorBadge() }
 
-            Pop(
-                visible = showX,
-                enter = fadeIn() + scaleIn(animationSpec = spatial, initialScale = 0.2f),
-                exit = fadeOut() + scaleOut(animationSpec = tween(250), targetScale = 0.1f),
-            ) { WearErrorBadge() }
-
-            Pop(
-                visible = showBadge,
-                enter = fadeIn() + scaleIn(animationSpec = spatial, initialScale = 0.15f),
-                exit = fadeOut() + scaleOut(animationSpec = tween(250), targetScale = 0.6f),
-            ) { WearBadge(phase, progress, onTap) }
-        }
-        Spacer(Modifier.height(2.dp))
-        Text(label, textAlign = TextAlign.Center, maxLines = 3, overflow = TextOverflow.Ellipsis)
-        if (slow) {
-            Text("Bluetooth, yavaş", style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
-        }
-        error?.let { Text(it, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center, maxLines = 2) }
+        Pop(
+            visible = showBadge,
+            enter = fadeIn() + scaleIn(animationSpec = spatial, initialScale = 0.15f),
+            exit = fadeOut() + scaleOut(animationSpec = tween(250), targetScale = 0.6f),
+        ) { WearBadge(phase, progress, onTap) }
     }
 }
 
