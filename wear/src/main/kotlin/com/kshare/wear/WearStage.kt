@@ -273,23 +273,26 @@ private class HeroCalib(var maxScroll: Float) {
     var base: Float = 0f
 }
 
-/** 0..1: listenin kaç kadarının kaydırıldığı. Listenin sonunda (edge buton görününce) tam 1. */
-private fun progressOf(state: TransformingLazyColumnState, calib: HeroCalib): Float {
+/** Kaydırılan piksel miktarı; en üstteyken ölçü sıfırlanır (kalibrasyon). */
+private fun scrolledPx(state: TransformingLazyColumnState, calib: HeroCalib): Float {
     if (!state.canScrollBackward) {
-        calib.base = state.anchorItemScrollOffset.toFloat() // en üstteyken ölçü sıfırlanır
+        calib.base = state.anchorItemScrollOffset.toFloat()
         return 0f
     }
     val s = abs(state.anchorItemScrollOffset - calib.base)
-    val atEnd = !state.canScrollForward
-    if (atEnd) calib.maxScroll = max(s, 1f)
-    return if (atEnd) 1f else (s / calib.maxScroll).coerceIn(0f, 1f)
+    if (!state.canScrollForward) calib.maxScroll = max(s, 1f)
+    return s
 }
 
 /**
  * GERÇEK bir liste: ikon + yazı listenin ilk öğesi, parmakla birebir kayar. Edge buton listenin
- * sonunda normal bir listedeki gibi belirir. İkon, kaydırdıkça orantılı olarak %62'ye kadar küçülür
- * (alt kenarından sabitlenerek, üstte boşluk kalmaz); yazı küçülmez.
- * [dock] true olursa liste kendiliğinden sona kayar (ikon yaylı şekilde küçülüp yukarı oturur).
+ * sonunda normal bir listedeki gibi belirir.
+ *
+ * Wi-Fi butonu görününce ekranın alacağı EN SON hâl: ikon %89'a küçülür, içerik 0,138 ekran yüksekliği
+ * yukarı çıkar. Bu noktadan sonra kaydırmaya devam edilse de ikon ve yazı sabit kalır (daha fazla
+ * küçülmez, yukarı kaymaz). Yazı hiç küçülmez.
+ *
+ * [dock] (gelen istek): liste kendiliğinden sona kayar, ikon %62'ye kadar küçülüp yukarı oturur.
  */
 @Composable
 internal fun HeroListScreen(
@@ -307,6 +310,7 @@ internal fun HeroListScreen(
     val totalH = screenH + extra
     val iconBox = 150.dp
     val calib = remember { HeroCalib(with(density) { extra.toPx() }) }
+    val restPx = with(density) { (screenH * 0.138f).toPx() }
 
     LaunchedEffect(dock) {
         val spec = spring<Float>(dampingRatio = 0.85f, stiffness = 260f)
@@ -317,31 +321,44 @@ internal fun HeroListScreen(
         Box(Modifier.fillMaxSize()) {
             TransformingLazyColumn(state = listState, contentPadding = padding) {
                 item {
-                    Column(
-                        Modifier.fillMaxWidth().height(totalH),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Spacer(Modifier.height(screenH * 0.07f))
-                        Box(
+                    Box(Modifier.fillMaxWidth().height(totalH)) {
+                        Column(
                             Modifier
-                                .size(iconBox)
+                                .fillMaxWidth()
                                 .graphicsLayer {
-                                    val sc = 1f - 0.38f * progressOf(listState, calib)
-                                    scaleX = sc
-                                    scaleY = sc
-                                    transformOrigin = TransformOrigin(0.5f, 1f)
-                                }
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null,
-                                    enabled = onIconTap != null,
-                                ) { onIconTap?.invoke() },
-                            contentAlignment = Alignment.Center,
-                        ) { icon() }
-                        Box(
-                            Modifier.fillMaxWidth().offset(y = (-12).dp),
-                            contentAlignment = Alignment.TopCenter,
-                        ) { text() }
+                                    // sınırı aşan kaydırmayı ters yönde telafi eder: içerik orada durur
+                                    val s = scrolledPx(listState, calib)
+                                    val limit = if (dock) calib.maxScroll else restPx
+                                    translationY = max(0f, s - limit)
+                                },
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Spacer(Modifier.height(screenH * 0.07f))
+                            Box(
+                                Modifier
+                                    .size(iconBox)
+                                    .graphicsLayer {
+                                        val s = scrolledPx(listState, calib)
+                                        val limit = if (dock) calib.maxScroll else restPx
+                                        val f = (s / limit).coerceIn(0f, 1f)
+                                        val minScale = if (dock) 0.62f else 0.89f
+                                        val sc = 1f - (1f - minScale) * f
+                                        scaleX = sc
+                                        scaleY = sc
+                                        transformOrigin = TransformOrigin(0.5f, 1f)
+                                    }
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                        enabled = onIconTap != null,
+                                    ) { onIconTap?.invoke() },
+                                contentAlignment = Alignment.Center,
+                            ) { icon() }
+                            Box(
+                                Modifier.fillMaxWidth().offset(y = (-12).dp),
+                                contentAlignment = Alignment.TopCenter,
+                            ) { text() }
+                        }
                     }
                 }
             }
