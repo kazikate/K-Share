@@ -1,4 +1,8 @@
-@file:OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalMaterial3Api::class)
+@file:OptIn(
+    ExperimentalMaterial3ExpressiveApi::class,
+    ExperimentalMaterial3Api::class,
+    ExperimentalFoundationApi::class,
+)
 
 package com.kshare.phone
 
@@ -9,23 +13,36 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -71,16 +88,19 @@ fun FileManager(
 ) {
     val ctx = LocalContext.current
     val root = remember { FileBrowser.root }
-    // Şekil bir kez üretilir; her satırda yeniden hesaplanmaz (toShape() zaten remember kullanır)
-    val cookie = MaterialShapes.Cookie9Sided.toShape()
+    // Şekil bir kez üretilir; her satırda yeniden hesaplanmaz (kaydırma akıcı kalır)
+    val cookie = remember { MaterialShapes.Cookie9Sided.toShape() }
     var access by remember { mutableStateOf(FileBrowser.hasAllFilesAccess()) }
     var dir by remember { mutableStateOf(root) }
     var tick by remember { mutableIntStateOf(0) }
-    var deleting by remember { mutableStateOf<FileEntry?>(null) }
+    var deleting by remember { mutableStateOf<List<FileEntry>?>(null) }
     var renaming by remember { mutableStateOf<FileEntry?>(null) }
+    var selection by remember { mutableStateOf(setOf<String>()) }
+    var menu by remember { mutableStateOf(false) }
 
     // Başka uygulamaya ait dosyalar için sistemin silme onayı
     val consent = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
+        selection = emptySet()
         tick++
     }
 
@@ -90,91 +110,152 @@ fun FileManager(
         onPauseOrDispose { }
     }
     BackHandler(enabled = dir != root) { dir = dir.parentFile ?: root }
+    // Seçim modundayken geri: önce seçimi bırakır
+    BackHandler(enabled = selection.isNotEmpty()) { selection = emptySet() }
 
     val entries by produceState<List<FileEntry>?>(initialValue = null, dir, tick, refreshKey) {
         value = withContext(Dispatchers.IO) { FileBrowser.list(dir) }
     }
+    val picked = entries.orEmpty().filter { it.file.path in selection }
+    val sendable = picked.filter { !it.isDir }
 
-    LazyColumn(contentPadding = contentPadding, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        item { header() }
+    fun toggle(path: String) {
+        selection = if (path in selection) selection - path else selection + path
+    }
 
-        if (!access) {
-            item {
-                Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge) {
-                    Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("Tüm dosyaları görmek için erişim izni gerekli", style = MaterialTheme.typography.titleMedium)
-                        Button(onClick = {
-                            try {
-                                ctx.startActivity(FileBrowser.accessIntent(ctx.packageName))
-                            } catch (_: Exception) {
-                                Toast.makeText(ctx, "Ayarlar açılamadı", Toast.LENGTH_SHORT).show()
-                            }
-                        }) { Text("Erişim ver") }
+    fun selectAllOrNone() {
+        val all = entries.orEmpty().map { it.file.path }.toSet()
+        selection = if (all.isNotEmpty() && selection.containsAll(all)) emptySet() else all
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        LazyColumn(contentPadding = contentPadding, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            item { header() }
+
+            if (!access) {
+                item {
+                    Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge) {
+                        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text("Tüm dosyaları görmek için erişim izni gerekli", style = MaterialTheme.typography.titleMedium)
+                            Button(onClick = {
+                                if (!FileBrowser.requestAccess(ctx)) {
+                                    Toast.makeText(ctx, "Ayarlar açılamadı", Toast.LENGTH_SHORT).show()
+                                }
+                            }) { Text("Erişim ver") }
+                        }
                     }
                 }
             }
-        }
 
-        item {
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(
-                    "Depolama" to root,
-                    "İndirilenler" to File(root, "Download"),
-                    "K-Share" to File(root, "Download/K-Share"),
-                    "Kamera" to File(root, "DCIM"),
-                    "Belgeler" to File(root, "Documents"),
-                ).forEach { (label, f) ->
-                    FilterChip(selected = dir == f, onClick = { dir = f }, label = { Text(label) })
+            item {
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(
+                        "Depolama" to root,
+                        "İndirilenler" to File(root, "Download"),
+                        "K-Share" to File(root, "Download/K-Share"),
+                        "Kamera" to File(root, "DCIM"),
+                        "Belgeler" to File(root, "Documents"),
+                    ).forEach { (label, f) ->
+                        FilterChip(selected = dir == f, onClick = { dir = f; selection = emptySet() }, label = { Text(label) })
+                    }
                 }
             }
-        }
-        item {
-            Text(
-                dir.absolutePath.removePrefix(root.absolutePath).ifEmpty { "/" },
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-
-        if (dir != root) {
             item {
-                Card(
-                    onClick = { dir = dir.parentFile ?: root },
-                    shape = MaterialTheme.shapes.large,
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                    modifier = Modifier.fillMaxWidth(),
-                ) { Text("↑  Üst klasör", Modifier.padding(16.dp)) }
+                Text(
+                    if (selection.isNotEmpty()) {
+                        "${selection.size} seçili"
+                    } else {
+                        dir.absolutePath.removePrefix(root.absolutePath).ifEmpty { "/" }
+                    },
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
+
+            if (dir != root) {
+                item {
+                    Card(
+                        onClick = { dir = dir.parentFile ?: root; selection = emptySet() },
+                        shape = MaterialTheme.shapes.large,
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("↑  Üst klasör", Modifier.padding(16.dp)) }
+                }
+            }
+
+            val list = entries
+            if (list == null) {
+                item { LoadingIndicator(Modifier.size(40.dp)) }
+            } else if (list.isEmpty()) {
+                item { Text("Bu klasör boş ya da erişim yok.", style = MaterialTheme.typography.bodyMedium) }
+            } else {
+                items(list, key = { it.file.path }) { e ->
+                    EntryRow(
+                        e,
+                        cookie,
+                        selected = e.file.path in selection,
+                        selecting = selection.isNotEmpty(),
+                        onToggle = { toggle(e.file.path) },
+                        onOpenDir = { dir = e.file },
+                        onSend = { vm.setSelected(listOf(Uri.fromFile(e.file))) },
+                        onDelete = { deleting = listOf(e) },
+                        onRename = { renaming = e },
+                    )
+                }
+            }
+            // Alttaki seçim butonlarının altında kalan satırlar da görünsün
+            item { Spacer(Modifier.height(88.dp)) }
         }
 
-        val list = entries
-        if (list == null) {
-            item { LoadingIndicator(Modifier.size(40.dp)) }
-        } else if (list.isEmpty()) {
-            item { Text("Bu klasör boş ya da erişim yok.", style = MaterialTheme.typography.bodyMedium) }
-        } else {
-            items(list, key = { it.file.path }) { e ->
-                EntryRow(
-                    e,
-                    cookie,
-                    onOpenDir = { dir = e.file },
-                    onSend = { vm.setSelected(listOf(Uri.fromFile(e.file))) },
-                    onDelete = { deleting = e },
-                    onRename = { renaming = e },
-                )
+        // Çoklu seçim: iki yuvarlak buton yan yana (⋮ ve tümünü seç)
+        SelectionBarPop(
+            visible = selection.isNotEmpty(),
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 20.dp),
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                Box {
+                    FilledIconButton(onClick = { menu = true }, modifier = Modifier.size(56.dp)) {
+                        Icon(Icons.Filled.MoreVert, contentDescription = "Seçenekler")
+                    }
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        DropdownMenuItem(
+                            text = { Text("K-Share ile gönder (${sendable.size})") },
+                            enabled = sendable.isNotEmpty(),
+                            onClick = {
+                                menu = false
+                                vm.setSelected(sendable.map { Uri.fromFile(it.file) })
+                                selection = emptySet()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Sil (${picked.size})") },
+                            onClick = { menu = false; deleting = picked },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Seçimi bırak") },
+                            onClick = { menu = false; selection = emptySet() },
+                        )
+                    }
+                }
+                FilledTonalIconButton(onClick = { selectAllOrNone() }, modifier = Modifier.size(56.dp)) {
+                    Icon(Icons.Filled.CheckCircle, contentDescription = "Tümünü seç")
+                }
             }
         }
     }
 
-    deleting?.let { e ->
+    deleting?.let { items ->
         AlertDialog(
             onDismissRequest = { deleting = null },
-            title = { Text("Silinsin mi?") },
-            text = { Text(e.name) },
+            title = { Text(if (items.size == 1) "Silinsin mi?" else "${items.size} öğe silinsin mi?") },
+            text = { Text(if (items.size == 1) items[0].name else "Seçili öğeler kalıcı olarak silinir.") },
             confirmButton = {
                 Button(onClick = {
-                    when (val r = FileBrowser.deleteOrRequest(ctx, e.file)) {
-                        DeleteResult.Done -> tick++
+                    when (val r = FileBrowser.deleteMany(ctx, items.map { it.file })) {
+                        DeleteResult.Done -> {
+                            selection = emptySet()
+                            tick++
+                        }
                         DeleteResult.Failed ->
                             Toast.makeText(ctx, "Silinemedi", Toast.LENGTH_SHORT).show()
                         is DeleteResult.NeedsConsent ->
@@ -211,12 +292,16 @@ fun FileManager(
 private fun EntryRow(
     e: FileEntry,
     shape: Shape,
+    selected: Boolean,
+    selecting: Boolean,
+    onToggle: () -> Unit,
     onOpenDir: () -> Unit,
     onSend: () -> Unit,
     onDelete: () -> Unit,
     onRename: () -> Unit,
 ) {
     val ctx = LocalContext.current
+    val scheme = MaterialTheme.colorScheme
     var menu by remember { mutableStateOf(false) }
     val isApk = e.name.endsWith(".apk", ignoreCase = true)
 
@@ -224,50 +309,62 @@ private fun EntryRow(
         FileActions.open(ctx, e.file)?.let { Toast.makeText(ctx, it, Toast.LENGTH_LONG).show() }
     }
 
-    // Gölgesiz düz kart: uzun listede çok daha akıcı
-    Card(
-        onClick = { if (e.isDir) onOpenDir() else open() },
-        shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-        modifier = Modifier.fillMaxWidth(),
+    val rowShape = MaterialTheme.shapes.large
+    // Gölgesiz düz satır: uzun listede çok daha akıcı. Dokun: aç / seç. Basılı tut: çoklu seçim.
+    Surface(
+        shape = rowShape,
+        color = if (selected) scheme.secondaryContainer else scheme.surfaceContainer,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(rowShape)
+            .combinedClickable(
+                onClick = {
+                    if (selecting) onToggle() else if (e.isDir) onOpenDir() else open()
+                },
+                onLongClick = onToggle,
+            ),
     ) {
         Row(
             Modifier.padding(start = 14.dp, top = 8.dp, bottom = 8.dp, end = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            FileAvatar(e, shape)
+            FileAvatar(e, shape, selected)
             Column(Modifier.weight(1f)) {
                 Text(e.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(if (e.isDir) "Klasör" else FileStore.sizeText(e.size), style = MaterialTheme.typography.bodySmall)
             }
-            Box {
-                IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "Menü") }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    if (!e.isDir) {
-                        DropdownMenuItem(
-                            text = { Text(if (isApk) "Yükle" else "Aç") },
-                            onClick = { menu = false; open() },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Paylaş") },
-                            onClick = {
-                                menu = false
-                                FileActions.share(ctx, e.file)?.let { Toast.makeText(ctx, it, Toast.LENGTH_SHORT).show() }
-                            },
-                        )
-                        DropdownMenuItem(text = { Text("K-Share ile gönder") }, onClick = { menu = false; onSend() })
+            if (!selecting) {
+                Box {
+                    IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "Menü") }
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        if (!e.isDir) {
+                            DropdownMenuItem(
+                                text = { Text(if (isApk) "Yükle" else "Aç") },
+                                onClick = { menu = false; open() },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Paylaş") },
+                                onClick = {
+                                    menu = false
+                                    FileActions.share(ctx, e.file)?.let { Toast.makeText(ctx, it, Toast.LENGTH_SHORT).show() }
+                                },
+                            )
+                            DropdownMenuItem(text = { Text("K-Share ile gönder") }, onClick = { menu = false; onSend() })
+                        }
+                        DropdownMenuItem(text = { Text("Yeniden adlandır") }, onClick = { menu = false; onRename() })
+                        DropdownMenuItem(text = { Text("Sil") }, onClick = { menu = false; onDelete() })
                     }
-                    DropdownMenuItem(text = { Text("Yeniden adlandır") }, onClick = { menu = false; onRename() })
-                    DropdownMenuItem(text = { Text("Sil") }, onClick = { menu = false; onDelete() })
                 }
+            } else {
+                Spacer(Modifier.size(12.dp))
             }
         }
     }
 }
 
 @Composable
-private fun FileAvatar(e: FileEntry, shape: Shape) {
+private fun FileAvatar(e: FileEntry, shape: Shape, selected: Boolean) {
     val ctx = LocalContext.current
     val scheme = MaterialTheme.colorScheme
     val uri = remember(e.file.path) { Uri.fromFile(e.file) }
@@ -281,7 +378,11 @@ private fun FileAvatar(e: FileEntry, shape: Shape) {
         }
     }
     // Klasörler M3 tonal paletinin üçüncül rengini kullanır, dosyalar birincil rengini
-    val container = if (e.isDir) scheme.tertiaryContainer else scheme.primaryContainer
+    val container = when {
+        selected -> scheme.primary
+        e.isDir -> scheme.tertiaryContainer
+        else -> scheme.primaryContainer
+    }
     val onContainer = if (e.isDir) scheme.onTertiaryContainer else scheme.onPrimaryContainer
     Box(
         Modifier
@@ -291,7 +392,9 @@ private fun FileAvatar(e: FileEntry, shape: Shape) {
         contentAlignment = Alignment.Center,
     ) {
         val bmp = thumb
-        if (bmp != null) {
+        if (selected) {
+            Icon(Icons.Filled.Check, contentDescription = null, tint = scheme.onPrimary)
+        } else if (bmp != null) {
             Image(bmp.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         } else if (e.isDir) {
             FolderGlyph(26.dp, onContainer)
@@ -315,4 +418,16 @@ private fun FolderGlyph(glyphSize: Dp, color: Color) {
         drawRoundRect(color, Offset(w * 0.06f, h * 0.18f), Size(w * 0.42f, h * 0.30f), r)
         drawRoundRect(color, Offset(w * 0.06f, h * 0.30f), Size(w * 0.88f, h * 0.54f), r)
     }
+}
+
+/** AnimatedVisibility'yi dış kapsamdan bağımsız çağırır ("implicit receiver" hatasını önler). */
+@Composable
+private fun SelectionBarPop(
+    visible: Boolean,
+    modifier: Modifier = Modifier,
+    enter: EnterTransition = fadeIn() + scaleIn(initialScale = 0.4f),
+    exit: ExitTransition = fadeOut() + scaleOut(targetScale = 0.4f),
+    content: @Composable () -> Unit,
+) {
+    AnimatedVisibility(visible = visible, modifier = modifier, enter = enter, exit = exit) { content() }
 }
