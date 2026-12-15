@@ -117,6 +117,53 @@ object FileBrowser {
         }
     }
 
+        /** Birden çok dosyayı siler; gerekirse tek bir sistem onayı ister. */
+    fun deleteMany(ctx: Context, files: List<File>): DeleteResult {
+        val remaining = files.filter { f ->
+            f.deleteRecursively()
+            f.exists()
+        }
+        if (remaining.isEmpty()) return DeleteResult.Done
+
+        val filesUri = MediaStore.Files.getContentUri("external")
+        val uris = remaining.mapNotNull { f ->
+            try {
+                ctx.contentResolver.query(
+                    filesUri,
+                    arrayOf(MediaStore.MediaColumns._ID),
+                    "${MediaStore.MediaColumns.DATA}=?",
+                    arrayOf(f.absolutePath),
+                    null,
+                )?.use { c -> if (c.moveToFirst()) ContentUris.withAppendedId(filesUri, c.getLong(0)) else null }
+            } catch (_: Exception) {
+                null
+            }
+        }
+        if (uris.isEmpty()) return DeleteResult.Failed
+
+        val needConsent = uris.filter { u ->
+            try {
+                ctx.contentResolver.delete(u, null, null) <= 0
+            } catch (_: SecurityException) {
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
+        if (needConsent.isEmpty()) return DeleteResult.Done
+        return if (Build.VERSION.SDK_INT >= 30) {
+            try {
+                DeleteResult.NeedsConsent(
+                    MediaStore.createDeleteRequest(ctx.contentResolver, needConsent).intentSender,
+                )
+            } catch (_: Exception) {
+                DeleteResult.Failed
+            }
+        } else {
+            DeleteResult.Failed
+        }
+    }
+
     /** Eski kullanım: sadece true/false (onay penceresi açmaz). */
     fun delete(ctx: Context, file: File): Boolean = deleteOrRequest(ctx, file) == DeleteResult.Done
 }
