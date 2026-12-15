@@ -64,6 +64,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -235,6 +236,24 @@ internal fun openWifi(ctx: android.content.Context) {
 
 // ---------- ortak parçalar ----------
 
+/**
+ * [value] çok sık değişiyorsa (aktarım ilerlemesi) arayüze en çok [periodMs]'de bir yansıtır;
+ * son değer her zaman en geç bir periyot sonra gösterilir. Kaydırma/animasyon sırasında gereksiz
+ * yeniden kompozisyonu azaltır.
+ */
+@Composable
+private fun <T> rememberThrottled(value: T, periodMs: Long): T {
+    var shown by remember { mutableStateOf(value) }
+    val latest by rememberUpdatedState(value)
+    LaunchedEffect(periodMs) {
+        snapshotFlow { latest }.collect { v ->
+            shown = v
+            delay(periodMs)
+        }
+    }
+    return shown
+}
+
 @Composable
 private fun ListScreen(
     edgeButton: (@Composable BoxScope.() -> Unit)? = null,
@@ -267,6 +286,12 @@ private fun TransformingLazyColumnItemScope.KHeader(spec: TransformationSpec, te
 }
 
 /**
+ * Ana ekran başlık kutusunun yüksekliği. Küçültürsen Gönder / Al butonları yukarı çıkar,
+ * büyütürsen aşağı iner (eski değer 64.dp). Başlık pill'i kutunun üstüne hizalıdır.
+ */
+private val TitleBoxHeight = 56.dp
+
+/**
  * Ana ekran başlığı: dönerek yaylanan şekilli rozet + renkli pill içinde "K-Share" ve sürüm.
  * Sabit yükseklikli: kaydırırken alttaki öğelerle üst üste binmez.
  */
@@ -288,11 +313,12 @@ private fun TransformingLazyColumnItemScope.KTitle(@Suppress("UNUSED_PARAMETER")
         pop.animateTo(1f, spring(dampingRatio = 0.45f, stiffness = 300f))
     }
     Box(
-        Modifier.fillMaxWidth().height(64.dp),
-        contentAlignment = Alignment.Center,
+        Modifier.fillMaxWidth().height(TitleBoxHeight),
+        contentAlignment = Alignment.TopCenter,
     ) {
         Row(
             Modifier
+                .padding(top = 7.dp)
                 .graphicsLayer { scaleX = pop.value; scaleY = pop.value }
                 .clip(RoundedCornerShape(50))
                 .background(scheme.primaryContainer)
@@ -447,8 +473,12 @@ private fun TransformingLazyColumnItemScope.FilePill(spec: TransformationSpec, t
  * Wi-Fi edge butonu sadece aktarım sürerken çıkar, bitince görünmez.
  */
 @Composable
-private fun TransferView(state: ShareState) {
+private fun TransferView(live: ShareState) {
     val ctx = LocalContext.current
+    // Aktarım sırasında durum çok sık gelir; listeyi 200 ms'de bir güncelle ki kaydırma/edge buton akıcı kalsın
+    val state = rememberThrottled(live, 200L)
+    // Her yeniden kompozisyonda yeni lambda üretmemek için hatırlanır (edge buton sürekli yeniden kurulmasın)
+    val wifi = remember(ctx) { wifiEdge(ctx) }
     val active = state.stage == Stage.Transferring && state.transfers.any { !it.finished }
     val allDone = state.transfers.isNotEmpty() && state.transfers.all { it.finished }
 
@@ -478,7 +508,7 @@ private fun TransferView(state: ShareState) {
 
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().padding(9.dp)) {
-            ListScreen(edgeButton = if (active) wifiEdge(ctx) else null) { spec ->
+            ListScreen(edgeButton = if (active) wifi else null) { spec ->
                 item { KHeader(spec, headerText) }
                 if (state.isSlow && active) {
                     item {
@@ -685,7 +715,6 @@ private fun PeersScreen(
  */
 @Composable
 private fun ReceiveScreen(state: ShareState, name: String, onAccept: () -> Unit, onDecline: () -> Unit) {
-    val ctx = LocalContext.current
     val inc = state.incoming
     val hasTransfers = state.transfers.isNotEmpty()
     Box(Modifier.fillMaxSize()) {
@@ -695,7 +724,7 @@ private fun ReceiveScreen(state: ShareState, name: String, onAccept: () -> Unit,
             exit = fadeOut(tween(250)) + scaleOut(animationSpec = tween(350), targetScale = 0.3f),
         ) {
             HeroListScreen(
-                edgeButton = if (inc == null) wifiEdge(ctx) else null,
+                showWifi = true,
                 icon = {
                     Box(Modifier.size(150.dp), contentAlignment = Alignment.Center) {
                         ExpressiveLoader(Modifier.size(120.dp))
@@ -712,7 +741,7 @@ private fun ReceiveScreen(state: ShareState, name: String, onAccept: () -> Unit,
             enter = fadeIn(tween(350, delayMillis = 150)) +
                 scaleIn(animationSpec = tween(350, delayMillis = 150), initialScale = 0.85f),
             exit = fadeOut(),
-        ) { TransferView(state) }
+        ) { TransferView(live = state) }
     }
 }
 
