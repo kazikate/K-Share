@@ -8,7 +8,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -46,9 +45,12 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.runtime.Composable
@@ -69,12 +71,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -211,7 +215,7 @@ fun WearApp(vm: KShareViewModel) {
                     onDecline = vm::decline,
                 )
                 Screen.Files -> FilesScreen(
-                    onSendUri = { uri -> vm.selectOnly(uri); screen = Screen.Peers },
+                    onSendUris = { uris -> vm.setSelected(uris); screen = Screen.Peers },
                 )
                 Screen.Name -> NameScreen(
                     current = name,
@@ -320,6 +324,7 @@ private fun TransformingLazyColumnItemScope.KTitle(@Suppress("UNUSED_PARAMETER")
 private fun TransformingLazyColumnItemScope.KButton(
     spec: TransformationSpec,
     onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
     tonal: Boolean = false,
     icon: (@Composable BoxScope.() -> Unit)? = null,
     secondary: (@Composable RowScope.() -> Unit)? = null,
@@ -328,12 +333,36 @@ private fun TransformingLazyColumnItemScope.KButton(
     Button(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+        onLongClick = onLongClick,
+        onLongClickLabel = if (onLongClick != null) "Seç" else null,
         colors = if (tonal) ButtonDefaults.filledTonalButtonColors() else ButtonDefaults.buttonColors(),
         transformation = SurfaceTransformation(spec),
         icon = icon,
         secondaryLabel = secondary,
         label = label,
     )
+}
+
+/** Yuvarlak, simgeli buton (kabul/reddet, seçim çubuğu). */
+@Composable
+private fun RoundIconButton(
+    icon: ImageVector,
+    desc: String,
+    container: Color,
+    content: Color,
+    onClick: () -> Unit,
+    size: Dp = 54.dp,
+) {
+    Box(
+        Modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(container)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, contentDescription = desc, tint = content, modifier = Modifier.size(size * 0.5f))
+    }
 }
 
 /**
@@ -368,7 +397,7 @@ private fun TransformingLazyColumnItemScope.FilePill(spec: TransformationSpec, t
         modifier = Modifier
             .fillMaxWidth()
             .transformedHeight(this, spec)
-            .padding(horizontal = 4.dp),
+            .padding(horizontal = 12.dp),
         colors = ButtonDefaults.filledTonalButtonColors(),
         transformation = SurfaceTransformation(spec),
         contentPadding = PaddingValues(start = 8.dp, top = 8.dp, bottom = 8.dp, end = 16.dp),
@@ -413,15 +442,18 @@ private fun TransformingLazyColumnItemScope.FilePill(spec: TransformationSpec, t
     )
 }
 
-/** Alma ekranı: dosya pill'leri + çerçevede canlı genel ilerleme çubuğu + liste sonunda Wi-Fi edge butonu. */
+/**
+ * Alma ekranı: dosya pill'leri + çerçevede canlı genel ilerleme çubuğu.
+ * Wi-Fi edge butonu sadece aktarım sürerken çıkar, bitince görünmez.
+ */
 @Composable
 private fun TransferView(state: ShareState) {
     val ctx = LocalContext.current
     val active = state.stage == Stage.Transferring && state.transfers.any { !it.finished }
     val allDone = state.transfers.isNotEmpty() && state.transfers.all { it.finished }
 
-    // Bitince çubuk önce %100'e dolar, sonra kaybolur
-    val progress by animateFloatAsState(
+    // Bitince çubuk önce %100'e dolar, sonra kaybolur. State olarak tutulur: sadece çubuk yeniden çizilir.
+    val progress = animateFloatAsState(
         targetValue = if (allDone) 1f else state.overall,
         animationSpec = tween(250),
         label = "overall",
@@ -445,9 +477,8 @@ private fun TransferView(state: ShareState) {
     }
 
     Box(Modifier.fillMaxSize()) {
-        // Liste, çerçevedeki çubuğun içine kırpılır; içerik çubuğa değmez
-        Box(Modifier.fillMaxSize().padding(9.dp).clip(CircleShape)) {
-            ListScreen(edgeButton = wifiEdge(ctx)) { spec ->
+        Box(Modifier.fillMaxSize().padding(9.dp)) {
+            ListScreen(edgeButton = if (active) wifiEdge(ctx) else null) { spec ->
                 item { KHeader(spec, headerText) }
                 if (state.isSlow && active) {
                     item {
@@ -464,8 +495,8 @@ private fun TransferView(state: ShareState) {
                 }
             }
         }
-        AnimatedVisibility(visible = showBar, enter = fadeIn(), exit = fadeOut()) {
-            BezelProgress(progress = progress, modifier = Modifier.fillMaxSize())
+        Pop(visible = showBar, enter = fadeIn(), exit = fadeOut()) {
+            BezelProgress(progress = { progress.value }, modifier = Modifier.fillMaxSize())
         }
     }
 }
@@ -587,7 +618,7 @@ private fun PickScreen(
             }
         }
         // Dosya seçilince altta otomatik belirir
-        AnimatedVisibility(
+        Pop(
             visible = selected.isNotEmpty(),
             modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp),
             enter = fadeIn() + scaleIn(animationSpec = spring(dampingRatio = 0.5f, stiffness = 400f), initialScale = 0.3f),
@@ -649,8 +680,8 @@ private fun PeersScreen(
 }
 
 /**
- * Alma ekranı. Bekleme ve "gelen istek" aynı sahnede: istek gelince yükleme animasyonu yaylı şekilde
- * küçülüp yukarı oturur, yazı kayarak değişir, "Reddet / Kabul et" yazılarıyla birlikte alttan gelir.
+ * Alma ekranı: bekleme ve "gelen istek" aynı sahnede. İstek gelince yükleme animasyonu yaylı şekilde
+ * küçülüp yukarı oturur, yazı kayarak değişir, yuvarlak ✕ / ✓ butonları alttan gelir.
  */
 @Composable
 private fun ReceiveScreen(state: ShareState, name: String, onAccept: () -> Unit, onDecline: () -> Unit) {
@@ -663,15 +694,15 @@ private fun ReceiveScreen(state: ShareState, name: String, onAccept: () -> Unit,
             enter = fadeIn(),
             exit = fadeOut(tween(250)) + scaleOut(animationSpec = tween(350), targetScale = 0.3f),
         ) {
-            StickyHeroScreen(
-                edgeButton = { if (inc == null) EdgeButton(onClick = { openWifi(ctx) }) { Text("Wi-Fi ayarları") } },
+            HeroListScreen(
+                edgeButton = if (inc == null) wifiEdge(ctx) else null,
                 icon = {
                     Box(Modifier.size(150.dp), contentAlignment = Alignment.Center) {
                         ExpressiveLoader(Modifier.size(120.dp))
                     }
                 },
                 text = { ReceiveText(name, inc) },
-                shrink = if (inc != null) 1f else 0f,
+                dock = inc != null,
                 overlay = { IncomingButtons(inc, onAccept, onDecline) },
             )
         }
@@ -723,6 +754,7 @@ private fun ReceiveText(name: String, inc: IncomingRequest?) {
 
 @Composable
 private fun BoxScope.IncomingButtons(inc: IncomingRequest?, onAccept: () -> Unit, onDecline: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
     Pop(
         visible = inc != null,
         enter = fadeIn(tween(260, delayMillis = 160)) + slideInVertically(tween(320, delayMillis = 160)) { it / 2 },
@@ -730,38 +762,30 @@ private fun BoxScope.IncomingButtons(inc: IncomingRequest?, onAccept: () -> Unit
         modifier = Modifier.align(Alignment.BottomCenter),
     ) {
         Row(
-            Modifier.padding(horizontal = 38.dp).padding(bottom = 32.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            Modifier.padding(bottom = 30.dp),
+            horizontalArrangement = Arrangement.spacedBy(22.dp),
         ) {
-            Button(
-                onClick = onDecline,
-                modifier = Modifier.weight(1f),
-                colors = ButtonDefaults.filledTonalButtonColors(),
-                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
-                label = { Text("Reddet", maxLines = 1, style = MaterialTheme.typography.labelMedium) },
-            )
-            Button(
-                onClick = onAccept,
-                modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
-                label = { Text("Kabul et", maxLines = 1, style = MaterialTheme.typography.labelMedium) },
-            )
+            RoundIconButton(Icons.Filled.Close, "Reddet", scheme.errorContainer, scheme.onErrorContainer, onDecline, 56.dp)
+            RoundIconButton(Icons.Filled.Check, "Kabul et", scheme.primary, scheme.onPrimary, onAccept, 56.dp)
         }
     }
 }
 
-private data class FNav(val dir: File, val detail: File?)
+private data class FNav(val dir: File, val detail: File?, val actions: Boolean = false)
 
 @Composable
-private fun FilesScreen(onSendUri: (Uri) -> Unit) {
+private fun FilesScreen(onSendUris: (List<Uri>) -> Unit) {
     val ctx = LocalContext.current
+    val scheme = MaterialTheme.colorScheme
     val root = remember { FileBrowser.root }
     var access by remember { mutableStateOf(FileBrowser.hasAllFilesAccess()) }
     var nav by remember { mutableStateOf(FNav(root, null)) }
     var tick by remember { mutableIntStateOf(0) }
+    var selection by remember { mutableStateOf(setOf<String>()) }
 
     // Başka uygulamaya ait dosyalar için sistemin silme onayı
     val consent = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
+        selection = emptySet()
         nav = FNav(nav.dir, null)
         tick++
     }
@@ -771,118 +795,217 @@ private fun FilesScreen(onSendUri: (Uri) -> Unit) {
         tick++
         onPauseOrDispose { }
     }
-    BackHandler(enabled = nav.detail != null || nav.dir != root) {
-        nav = if (nav.detail != null) nav.copy(detail = null) else FNav(nav.dir.parentFile ?: root, null)
+    BackHandler(enabled = nav.actions || nav.detail != null || nav.dir != root) {
+        nav = when {
+            nav.actions -> nav.copy(actions = false)
+            nav.detail != null -> nav.copy(detail = null)
+            else -> FNav(nav.dir.parentFile ?: root, null)
+        }
     }
+    // Seçim modundayken geri: önce seçimi bırakır
+    BackHandler(enabled = selection.isNotEmpty() && !nav.actions) { selection = emptySet() }
+
     val entries by produceState<List<FileEntry>?>(initialValue = null, nav.dir, tick) {
         value = withContext(Dispatchers.IO) { FileBrowser.list(nav.dir) }
     }
+    val picked = entries.orEmpty().filter { it.file.path in selection }
+    val sendable = picked.filter { !it.isDir }
 
-    SlideSwitch(
-        target = nav,
-        depth = { n ->
-            n.dir.absolutePath.removePrefix(root.absolutePath).count { it == '/' } * 2 +
-                if (n.detail != null) 1 else 0
-        },
-    ) { n ->
-        val d = n.detail
-        if (d != null) {
-            val isApk = d.name.endsWith(".apk", ignoreCase = true)
-            ListScreen { spec ->
-                item { KHeader(spec, "Dosya") }
-                item {
-                    Text(d.name, textAlign = TextAlign.Center, maxLines = 3, modifier = Modifier.fillMaxWidth())
-                }
-                item {
-                    KButton(
-                        spec,
-                        onClick = {
-                            FileActions.open(ctx, d)?.let { Toast.makeText(ctx, it, Toast.LENGTH_LONG).show() }
-                        },
-                        icon = { Icon(Icons.Filled.Check, contentDescription = null) },
-                        label = { Text(if (isApk) "Yükle" else "Aç") },
-                    )
-                }
-                item {
-                    KButton(
-                        spec, onClick = { onSendUri(Uri.fromFile(d)) }, tonal = true,
-                        icon = { Icon(Icons.Filled.Share, contentDescription = null) },
-                        label = { Text("Telefona gönder") },
-                    )
-                }
-                item {
-                    KButton(
-                        spec,
-                        onClick = {
-                            when (val r = FileBrowser.deleteOrRequest(ctx, d)) {
-                                DeleteResult.Done -> {
-                                    nav = FNav(n.dir, null)
-                                    tick++
-                                }
-                                DeleteResult.Failed ->
-                                    Toast.makeText(ctx, "Silinemedi", Toast.LENGTH_SHORT).show()
-                                is DeleteResult.NeedsConsent ->
-                                    consent.launch(IntentSenderRequest.Builder(r.sender).build())
-                            }
-                        },
-                        tonal = true,
-                        icon = { Icon(Icons.Filled.Delete, contentDescription = null) },
-                        label = { Text("Sil") },
-                    )
-                }
+    fun toggle(path: String) {
+        selection = if (path in selection) selection - path else selection + path
+    }
+
+    fun selectAllOrNone() {
+        val all = entries.orEmpty().map { it.file.path }.toSet()
+        selection = if (all.isNotEmpty() && selection.containsAll(all)) emptySet() else all
+    }
+
+    fun deleteSelected() {
+        when (val r = FileBrowser.deleteMany(ctx, picked.map { it.file })) {
+            DeleteResult.Done -> {
+                selection = emptySet()
+                nav = FNav(nav.dir, null)
+                tick++
             }
-        } else {
-            ListScreen { spec ->
-                item { KHeader(spec, if (n.dir == root) "Depolama" else n.dir.name) }
-                if (!access) {
+            DeleteResult.Failed -> Toast.makeText(ctx, "Silinemedi", Toast.LENGTH_SHORT).show()
+            is DeleteResult.NeedsConsent -> consent.launch(IntentSenderRequest.Builder(r.sender).build())
+        }
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        SlideSwitch(
+            target = nav,
+            depth = { n ->
+                n.dir.absolutePath.removePrefix(root.absolutePath).count { it == '/' } * 3 +
+                    (if (n.detail != null) 1 else 0) + (if (n.actions) 1 else 0)
+            },
+        ) { n ->
+            val d = n.detail
+            when {
+                n.actions -> ListScreen { spec ->
+                    item { KHeader(spec, "${picked.size} seçili") }
                     item {
                         KButton(
                             spec,
                             onClick = {
-                                if (!FileBrowser.requestAccess(ctx)) {
-                                    Toast.makeText(
-                                        ctx,
-                                        "Saatte bu izin ekranı yok, adb ile verilir. K-Share klasörü yine de çalışır.",
-                                        Toast.LENGTH_LONG,
-                                    ).show()
+                                if (sendable.isEmpty()) {
+                                    Toast.makeText(ctx, "Klasör gönderilemez", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    onSendUris(sendable.map { Uri.fromFile(it.file) })
                                 }
                             },
-                            tonal = true,
-                            icon = { Icon(Icons.Filled.Settings, contentDescription = null) },
-                            secondary = { Text("Tüm dosyaları gör") },
-                            label = { Text("Erişim ver") },
+                            icon = { Icon(Icons.Filled.Share, contentDescription = null) },
+                            secondary = { Text("${sendable.size} dosya") },
+                            label = { Text("Telefona gönder") },
                         )
                     }
-                }
-                if (n.dir == root) {
+                    item {
+                        KButton(
+                            spec, onClick = { deleteSelected() }, tonal = true,
+                            icon = { Icon(Icons.Filled.Delete, contentDescription = null) },
+                            label = { Text("Sil") },
+                        )
+                    }
                     item {
                         KButton(
                             spec,
-                            onClick = { nav = FNav(File(root, "Download/K-Share"), null) },
-                            icon = { Icon(Icons.Filled.Menu, contentDescription = null) },
-                            secondary = { Text("Alınan dosyalar") },
-                            label = { Text("K-Share klasörü") },
+                            onClick = { selection = emptySet(); nav = nav.copy(actions = false) },
+                            tonal = true,
+                            label = { Text("Seçimi bırak") },
                         )
                     }
                 }
-                val list = entries
-                if (list == null) {
-                    item { Text("Yükleniyor…", textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()) }
-                } else if (list.isEmpty()) {
-                    item { Text("Boş ya da erişim yok", textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()) }
-                } else {
-                    for (e in list) {
-                        item(key = e.file.path) {
+                d != null -> {
+                    val isApk = d.name.endsWith(".apk", ignoreCase = true)
+                    ListScreen { spec ->
+                        item { KHeader(spec, "Dosya") }
+                        item {
+                            Text(d.name, textAlign = TextAlign.Center, maxLines = 3, modifier = Modifier.fillMaxWidth())
+                        }
+                        item {
                             KButton(
                                 spec,
-                                onClick = { nav = if (e.isDir) FNav(e.file, null) else FNav(n.dir, e.file) },
+                                onClick = {
+                                    FileActions.open(ctx, d)?.let { Toast.makeText(ctx, it, Toast.LENGTH_LONG).show() }
+                                },
+                                icon = { Icon(Icons.Filled.Check, contentDescription = null) },
+                                label = { Text(if (isApk) "Yükle" else "Aç") },
+                            )
+                        }
+                        item {
+                            KButton(
+                                spec, onClick = { onSendUris(listOf(Uri.fromFile(d))) }, tonal = true,
+                                icon = { Icon(Icons.Filled.Share, contentDescription = null) },
+                                label = { Text("Telefona gönder") },
+                            )
+                        }
+                        item {
+                            KButton(
+                                spec,
+                                onClick = {
+                                    when (val r = FileBrowser.deleteOrRequest(ctx, d)) {
+                                        DeleteResult.Done -> {
+                                            nav = FNav(n.dir, null)
+                                            tick++
+                                        }
+                                        DeleteResult.Failed ->
+                                            Toast.makeText(ctx, "Silinemedi", Toast.LENGTH_SHORT).show()
+                                        is DeleteResult.NeedsConsent ->
+                                            consent.launch(IntentSenderRequest.Builder(r.sender).build())
+                                    }
+                                },
                                 tonal = true,
-                                secondary = { Text(if (e.isDir) "Klasör" else FileStore.sizeText(e.size), maxLines = 1) },
-                                label = { Text(e.name, maxLines = 1) },
+                                icon = { Icon(Icons.Filled.Delete, contentDescription = null) },
+                                label = { Text("Sil") },
                             )
                         }
                     }
                 }
+                else -> ListScreen { spec ->
+                    item { KHeader(spec, if (n.dir == root) "Depolama" else n.dir.name) }
+                    if (!access) {
+                        item {
+                            KButton(
+                                spec,
+                                onClick = {
+                                    if (!FileBrowser.requestAccess(ctx)) {
+                                        Toast.makeText(
+                                            ctx,
+                                            "Saatte bu izin ekranı yok, adb ile verilir. K-Share klasörü yine de çalışır.",
+                                            Toast.LENGTH_LONG,
+                                        ).show()
+                                    }
+                                },
+                                tonal = true,
+                                icon = { Icon(Icons.Filled.Settings, contentDescription = null) },
+                                secondary = { Text("Tüm dosyaları gör") },
+                                label = { Text("Erişim ver") },
+                            )
+                        }
+                    }
+                    if (n.dir == root) {
+                        item {
+                            KButton(
+                                spec,
+                                onClick = { nav = FNav(File(root, "Download/K-Share"), null) },
+                                icon = { Icon(Icons.Filled.Menu, contentDescription = null) },
+                                secondary = { Text("Alınan dosyalar") },
+                                label = { Text("K-Share klasörü") },
+                            )
+                        }
+                    }
+                    val list = entries
+                    if (list == null) {
+                        item { Text("Yükleniyor…", textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()) }
+                    } else if (list.isEmpty()) {
+                        item { Text("Boş ya da erişim yok", textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()) }
+                    } else {
+                        for (e in list) {
+                            item(key = e.file.path) {
+                                val sel = e.file.path in selection
+                                KButton(
+                                    spec,
+                                    onClick = {
+                                        if (selection.isNotEmpty()) {
+                                            toggle(e.file.path)
+                                        } else {
+                                            nav = if (e.isDir) FNav(e.file, null) else FNav(n.dir, e.file)
+                                        }
+                                    },
+                                    // basılı tut: çoklu seçim
+                                    onLongClick = { toggle(e.file.path) },
+                                    tonal = !sel,
+                                    icon = { if (sel) Icon(Icons.Filled.Check, contentDescription = null) },
+                                    secondary = { Text(if (e.isDir) "Klasör" else FileStore.sizeText(e.size), maxLines = 1) },
+                                    label = { Text(e.name, maxLines = 1) },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Çoklu seçim: ok düğmesi gibi iki yuvarlak buton yan yana (⋮ ve tümünü seç)
+        Pop(
+            visible = selection.isNotEmpty() && nav.detail == null && !nav.actions,
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp),
+            enter = fadeIn() + scaleIn(animationSpec = spring(dampingRatio = 0.5f, stiffness = 400f), initialScale = 0.3f),
+            exit = fadeOut() + scaleOut(targetScale = 0.3f),
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                RoundIconButton(
+                    Icons.Filled.MoreVert, "Seçenekler",
+                    scheme.primary, scheme.onPrimary,
+                    onClick = { nav = nav.copy(actions = true) },
+                    size = 52.dp,
+                )
+                RoundIconButton(
+                    Icons.Filled.CheckCircle, "Tümünü seç",
+                    scheme.secondaryContainer, scheme.onSecondaryContainer,
+                    onClick = { selectAllOrNone() },
+                    size = 52.dp,
+                )
             }
         }
     }
