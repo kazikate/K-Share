@@ -20,7 +20,9 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -58,7 +60,6 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -66,7 +67,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.graphics.shapes.CornerRounding
@@ -74,6 +74,7 @@ import androidx.graphics.shapes.Morph
 import androidx.graphics.shapes.RoundedPolygon
 import androidx.graphics.shapes.star
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
+import androidx.wear.compose.foundation.lazy.TransformingLazyColumnState
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
 import androidx.wear.compose.material3.EdgeButton
 import androidx.wear.compose.material3.Icon
@@ -84,8 +85,6 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.max
-import kotlin.math.min
-import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlinx.coroutines.delay
 
@@ -117,9 +116,12 @@ internal class PolygonShape(private val polygon: RoundedPolygon) : Shape {
     }
 }
 
-/** Ekran çerçevesi boyunca ilerleme çubuğu (her zaman çizilir, Wear'ın bileşenine bağlı değil). */
+/**
+ * Ekran çerçevesi boyunca ilerleme çubuğu. [progress] çizim aşamasında okunur:
+ * değer değişince sadece bu çubuk yeniden çizilir, üstündeki liste yeniden kurulmaz (kasmaz).
+ */
 @Composable
-fun BezelProgress(progress: Float, modifier: Modifier = Modifier) {
+fun BezelProgress(progress: () -> Float, modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
     val track = scheme.onSurface.copy(alpha = 0.16f)
     val color = scheme.primary
@@ -133,7 +135,7 @@ fun BezelProgress(progress: Float, modifier: Modifier = Modifier) {
             color = track, startAngle = 0f, sweepAngle = 360f, useCenter = false,
             topLeft = topLeft, size = arcSize, style = Stroke(width = stroke, cap = StrokeCap.Round),
         )
-        val p = progress.coerceIn(0f, 1f)
+        val p = progress().coerceIn(0f, 1f)
         if (p > 0.004f) {
             drawArc(
                 color = color, startAngle = -90f, sweepAngle = 360f * p, useCenter = false,
@@ -271,102 +273,78 @@ private class HeroCalib(var maxScroll: Float) {
     var base: Float = 0f
 }
 
+/** 0..1: listenin kaç kadarının kaydırıldığı. Listenin sonunda (edge buton görününce) tam 1. */
+private fun progressOf(state: TransformingLazyColumnState, calib: HeroCalib): Float {
+    if (!state.canScrollBackward) {
+        calib.base = state.anchorItemScrollOffset.toFloat() // en üstteyken ölçü sıfırlanır
+        return 0f
+    }
+    val s = abs(state.anchorItemScrollOffset - calib.base)
+    val atEnd = !state.canScrollForward
+    if (atEnd) calib.maxScroll = max(s, 1f)
+    return if (atEnd) 1f else (s / calib.maxScroll).coerceIn(0f, 1f)
+}
+
 /**
- * Normal bir sayfa gibi kayar: parmağın kadar (piksel piksel) hareket eder.
- * İkon ve yazı parmakla birlikte yukarı çıkar ve bir yerde durur; ikon kaydırdıkça orantılı küçülmeye
- * devam eder (geri kaydırınca büyür). Yazı küçülmez ve ikonun hemen altında kalır, bu yüzden alttaki
- * edge butonun üstüne binmez. Liste sonuna gelince (edge buton tam görününce) ikon en küçük boyutunda durur.
- *
- * [shrink] 0..1: kaydırmadan bağımsız, programla küçültme (ör. gelen istek). [overlay]: alta yerleşen içerik.
+ * GERÇEK bir liste: ikon + yazı listenin ilk öğesi, parmakla birebir kayar. Edge buton listenin
+ * sonunda normal bir listedeki gibi belirir. İkon, kaydırdıkça orantılı olarak %62'ye kadar küçülür
+ * (alt kenarından sabitlenerek, üstte boşluk kalmaz); yazı küçülmez.
+ * [dock] true olursa liste kendiliğinden sona kayar (ikon yaylı şekilde küçülüp yukarı oturur).
  */
 @Composable
-internal fun StickyHeroScreen(
+internal fun HeroListScreen(
     edgeButton: (@Composable BoxScope.() -> Unit)?,
     icon: @Composable () -> Unit,
     text: @Composable () -> Unit,
-    shrink: Float = 0f,
+    dock: Boolean = false,
     onIconTap: (() -> Unit)? = null,
     overlay: @Composable BoxScope.() -> Unit = {},
 ) {
     val listState = rememberTransformingLazyColumnState()
     val density = LocalDensity.current
     val screenH = LocalConfiguration.current.screenHeightDp.dp
-    val trackH = screenH * 1.6f
+    val extra = screenH * 0.26f
+    val totalH = screenH + extra
     val iconBox = 150.dp
-    val startCenter = screenH * 0.38f
-    val iconBoxPx = with(density) { iconBox.toPx() }
-    val startBottomPx = with(density) { (startCenter + iconBox / 2).toPx() }
-    val boxTopPx = with(density) { (startCenter - iconBox / 2).toPx() }
-    val dockPx = with(density) { (screenH * 0.24f).toPx() }
-    val gapPx = with(density) { 2.dp.toPx() }
-    val calib = remember { HeroCalib(with(density) { (screenH * 0.6f).toPx() }) }
-    val shrinkAnim by animateFloatAsState(
-        targetValue = shrink,
-        animationSpec = spring(dampingRatio = 0.8f, stiffness = 200f),
-        label = "shrink",
-    )
+    val calib = remember { HeroCalib(with(density) { extra.toPx() }) }
 
-    // Kaydırılan piksel; en üstteyken ölçü sıfırlanır (kalibrasyon)
-    fun scrolled(): Float {
-        if (!listState.canScrollBackward) {
-            calib.base = listState.anchorItemScrollOffset.toFloat()
-            return 0f
-        }
-        return abs(listState.anchorItemScrollOffset - calib.base)
+    LaunchedEffect(dock) {
+        val spec = spring<Float>(dampingRatio = 0.85f, stiffness = 260f)
+        if (dock) listState.animateScrollBy(calib.maxScroll, spec) else listState.animateScrollBy(-calib.maxScroll * 2f, spec)
     }
-
-    fun scrollProgress(s: Float): Float {
-        val atEnd = listState.canScrollBackward && !listState.canScrollForward
-        if (atEnd) calib.maxScroll = max(s, 1f) // listenin sonu = küçülmenin bittiği nokta
-        return if (atEnd) 1f else (s / calib.maxScroll).coerceIn(0f, 1f)
-    }
-
-    fun move(s: Float): Float = max(min(s, dockPx), shrinkAnim * dockPx * 1.6f)
 
     val body: @Composable (PaddingValues) -> Unit = { padding ->
-        Box(
-            Modifier
-                .fillMaxSize()
-                .pointerInput(onIconTap) {
-                    if (onIconTap != null) {
-                        detectTapGestures { off ->
-                            val s = scrolled()
-                            val p = max(scrollProgress(s), shrinkAnim)
-                            val boxPx = iconBoxPx * (1f - 0.58f * p)
-                            val bottom = startBottomPx - move(s)
-                            if (abs(off.x - size.width / 2f) <= boxPx / 2f && off.y in (bottom - boxPx)..bottom) {
-                                onIconTap()
-                            }
-                        }
-                    }
-                },
-        ) {
-            // Görünmez kaydırma yolu: tek uzun öğe, kaydırma birebir (piksel piksel) ölçülür
+        Box(Modifier.fillMaxSize()) {
             TransformingLazyColumn(state = listState, contentPadding = padding) {
-                item { Spacer(Modifier.fillMaxWidth().height(trackH)) }
+                item {
+                    Column(
+                        Modifier.fillMaxWidth().height(totalH),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Spacer(Modifier.height(screenH * 0.07f))
+                        Box(
+                            Modifier
+                                .size(iconBox)
+                                .graphicsLayer {
+                                    val sc = 1f - 0.38f * progressOf(listState, calib)
+                                    scaleX = sc
+                                    scaleY = sc
+                                    transformOrigin = TransformOrigin(0.5f, 1f)
+                                }
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    enabled = onIconTap != null,
+                                ) { onIconTap?.invoke() },
+                            contentAlignment = Alignment.Center,
+                        ) { icon() }
+                        Box(
+                            Modifier.fillMaxWidth().offset(y = (-12).dp),
+                            contentAlignment = Alignment.TopCenter,
+                        ) { text() }
+                    }
+                }
             }
-            Box(
-                Modifier
-                    .align(Alignment.TopCenter)
-                    .size(iconBox)
-                    .graphicsLayer {
-                        val s = scrolled()
-                        val p = max(scrollProgress(s), shrinkAnim)
-                        val sc = 1f - 0.58f * p
-                        translationY = boxTopPx - move(s)
-                        scaleX = sc
-                        scaleY = sc
-                        transformOrigin = TransformOrigin(0.5f, 1f)
-                    },
-                contentAlignment = Alignment.Center,
-            ) { icon() }
-            Box(
-                Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .offset { IntOffset(0, (startBottomPx - move(scrolled()) + gapPx).roundToInt()) },
-                contentAlignment = Alignment.TopCenter,
-            ) { text() }
             overlay()
         }
     }
@@ -408,7 +386,7 @@ fun WearPeerStage(
                 modifier = Modifier.align(Alignment.BottomCenter),
             ) { Text(if (phase == WPhase.NotFound) "Yeniden dene" else "Bitti") }
         }
-        else -> StickyHeroScreen(
+        else -> HeroListScreen(
             edgeButton = wifiEdge(ctx),
             icon = { PeerIcon(phase, progress, 1f) },
             text = { PeerText(phase, peerName, progress, slow, error) },
@@ -520,7 +498,7 @@ private fun WearBadge(phase: WPhase, progress: Float, k: Float) {
     val shape = remember { PolygonShape(badgePolygon) }
 
     Box(Modifier.size(148.dp * k), contentAlignment = Alignment.Center) {
-        AnimatedVisibility(
+        Pop(
             visible = phase == WPhase.Connecting || phase == WPhase.Sending,
             enter = fadeIn(),
             exit = fadeOut(),
