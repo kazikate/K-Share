@@ -21,18 +21,19 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.rememberScrollableState
+import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
@@ -41,6 +42,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -56,13 +58,10 @@ import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
@@ -73,18 +72,12 @@ import androidx.graphics.shapes.CornerRounding
 import androidx.graphics.shapes.Morph
 import androidx.graphics.shapes.RoundedPolygon
 import androidx.graphics.shapes.star
-import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
-import androidx.wear.compose.foundation.lazy.TransformingLazyColumnState
-import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
 import androidx.wear.compose.material3.EdgeButton
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.MaterialTheme
-import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.Text
 import kotlin.math.PI
-import kotlin.math.abs
 import kotlin.math.cos
-import kotlin.math.max
 import kotlin.math.sin
 import kotlinx.coroutines.delay
 
@@ -264,112 +257,144 @@ internal fun AppGlyph(glyphSize: Dp, color: Color) {
     }
 }
 
-/** Liste sonunda beliren "Wi-Fi ayarları" edge butonu. */
+/** Kaydırmalı listelerde (aktarım listesi) ScreenScaffold'un edge butonu olarak kullanılır. */
 internal fun wifiEdge(ctx: android.content.Context): @Composable BoxScope.() -> Unit = {
     EdgeButton(onClick = { openWifi(ctx) }) { Text("Wi-Fi ayarları") }
 }
 
-private class HeroCalib(var maxScroll: Float) {
-    var base: Float = 0f
+/** Hero ekranlarında kendi çizdiğimiz "Wi-Fi ayarları" edge butonu (konumu çağıran verir). */
+@Composable
+internal fun WifiEdgeButton(modifier: Modifier = Modifier) {
+    val ctx = LocalContext.current
+    EdgeButton(onClick = { openWifi(ctx) }, modifier = modifier) { Text("Wi-Fi ayarları") }
 }
 
-/** Kaydırılan piksel miktarı; en üstteyken ölçü sıfırlanır (kalibrasyon). */
-private fun scrolledPx(state: TransformingLazyColumnState, calib: HeroCalib): Float {
-    if (!state.canScrollBackward) {
-        calib.base = state.anchorItemScrollOffset.toFloat()
-        return 0f
-    }
-    val s = abs(state.anchorItemScrollOffset - calib.base)
-    if (!state.canScrollForward) calib.maxScroll = max(s, 1f)
-    return s
-}
+// ---------- Hero ekranı yerleşimi ----------
+// Tüm değerler ekran yüksekliğinin oranıdır (0 = en üst, 1 = en alt).
+// Rakamları değiştirerek konumları buradan ince ayarlayabilirsin.
+
+/** Ikon merkezi: bekleme hali (Wi-Fi butonu yok). */
+private const val ICON_Y_REST = 0.360f
+/** Ikon merkezi: Wi-Fi butonu tam çıkmışken. */
+private const val ICON_Y_END = 0.271f
+/** Ikon ölçeği: Wi-Fi butonu tam çıkmışken (bekleme halinde 1). */
+private const val ICON_SCALE_END = 0.85f
+/** Yazının ÜST kenarı: bekleme hali. */
+private const val TEXT_Y_REST = 0.677f
+/** Yazının ÜST kenarı: Wi-Fi butonu tam çıkmışken. */
+private const val TEXT_Y_END = 0.494f
+/** Butonun tam çıkması için gereken parmak kaydırması (ekran yüksekliği oranı). */
+private const val REVEAL_RANGE = 0.20f
+
+/** Gelen istek (dock) hali: ikon küçülüp yukarı oturur, yazı altına gelir, ✕/✓ butonları en altta. */
+private const val ICON_Y_DOCK = 0.175f
+private const val ICON_SCALE_DOCK = 0.58f
+private const val TEXT_Y_DOCK = 0.325f
+
+private fun mix(a: Float, b: Float, t: Float): Float = a + (b - a) * t
 
 /**
- * GERÇEK bir liste: ikon + yazı listenin ilk öğesi, parmakla birebir kayar. Edge buton listenin
- * sonunda normal bir listedeki gibi belirir.
+ * İkon + yazı + (kaydırınca çıkan) Wi-Fi edge butonu.
  *
- * Wi-Fi butonu görününce ekranın alacağı EN SON hâl: ikon %89'a küçülür, içerik 0,138 ekran yüksekliği
- * yukarı çıkar. Bu noktadan sonra kaydırmaya devam edilse de ikon ve yazı sabit kalır (daha fazla
- * küçülmez, yukarı kaymaz). Yazı hiç küçülmez.
+ * Liste kullanmaz; dikey sürükleme doğrudan [scrolled] değerini değiştirir ve her şey bu tek değere bağlıdır:
+ *  - 0'da: ikon ve yazı ekranda ortalı durur, buton görünmez.
+ *  - Parmakla yukarı kaydırdıkça: ikon küçülür, ikon ve yazı yukarı çıkar, buton alttan yükselir.
+ *  - Geri aşağı kaydırınca aynı oranda geri döner.
+ * Tüm hareket çizim aşamasında (graphicsLayer) hesaplanır; kaydırırken yeniden kompozisyon olmaz.
  *
- * [dock] (gelen istek): liste kendiliğinden sona kayar, ikon %62'ye kadar küçülüp yukarı oturur.
+ * [dock] (gelen istek): kaydırma kapanır, Wi-Fi butonu gizlenir, ikon %58'e küçülüp yukarı oturur.
  */
 @Composable
 internal fun HeroListScreen(
-    edgeButton: (@Composable BoxScope.() -> Unit)?,
+    showWifi: Boolean,
     icon: @Composable () -> Unit,
     text: @Composable () -> Unit,
     dock: Boolean = false,
     onIconTap: (() -> Unit)? = null,
     overlay: @Composable BoxScope.() -> Unit = {},
 ) {
-    val listState = rememberTransformingLazyColumnState()
-    val density = LocalDensity.current
-    val screenH = LocalConfiguration.current.screenHeightDp.dp
-    val extra = screenH * 0.26f
-    val totalH = screenH + extra
-    val iconBox = 150.dp
-    val calib = remember { HeroCalib(with(density) { extra.toPx() }) }
-    val restPx = with(density) { (screenH * 0.138f).toPx() }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val hPx = constraints.maxHeight.toFloat()
+        val rangePx = hPx * REVEAL_RANGE
 
-    LaunchedEffect(dock) {
-        val spec = spring<Float>(dampingRatio = 0.85f, stiffness = 260f)
-        if (dock) listState.animateScrollBy(calib.maxScroll, spec) else listState.animateScrollBy(-calib.maxScroll * 2f, spec)
-    }
+        // Kaydırılan miktar (px): 0 .. rangePx
+        val scrolled = remember { mutableFloatStateOf(0f) }
+        val scrollState = rememberScrollableState { delta ->
+            val old = scrolled.floatValue
+            val new = (old - delta).coerceIn(0f, rangePx)
+            scrolled.floatValue = new
+            old - new // tüketilen miktar (delta ile aynı işaretli)
+        }
+        fun reveal(): Float = if (rangePx > 0f) (scrolled.floatValue / rangePx).coerceIn(0f, 1f) else 0f
 
-    val body: @Composable (PaddingValues) -> Unit = { padding ->
-        Box(Modifier.fillMaxSize()) {
-            TransformingLazyColumn(state = listState, contentPadding = padding) {
-                item {
-                    Box(Modifier.fillMaxWidth().height(totalH)) {
-                        Column(
-                            Modifier
-                                .fillMaxWidth()
-                                .graphicsLayer {
-                                    // sınırı aşan kaydırmayı ters yönde telafi eder: içerik orada durur
-                                    val s = scrolledPx(listState, calib)
-                                    val limit = if (dock) calib.maxScroll else restPx
-                                    translationY = max(0f, s - limit)
-                                },
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            Spacer(Modifier.height(screenH * 0.07f))
-                            Box(
-                                Modifier
-                                    .size(iconBox)
-                                    .graphicsLayer {
-                                        val s = scrolledPx(listState, calib)
-                                        val limit = if (dock) calib.maxScroll else restPx
-                                        val f = (s / limit).coerceIn(0f, 1f)
-                                        val minScale = if (dock) 0.62f else 0.89f
-                                        val sc = 1f - (1f - minScale) * f
-                                        scaleX = sc
-                                        scaleY = sc
-                                        transformOrigin = TransformOrigin(0.5f, 1f)
-                                    }
-                                    .clickable(
-                                        interactionSource = remember { MutableInteractionSource() },
-                                        indication = null,
-                                        enabled = onIconTap != null,
-                                    ) { onIconTap?.invoke() },
-                                contentAlignment = Alignment.Center,
-                            ) { icon() }
-                            Box(
-                                Modifier.fillMaxWidth().offset(y = (-12).dp),
-                                contentAlignment = Alignment.TopCenter,
-                            ) { text() }
-                        }
-                    }
-                }
+        val dockAnim = animateFloatAsState(
+            targetValue = if (dock) 1f else 0f,
+            animationSpec = spring(dampingRatio = 0.85f, stiffness = 260f),
+            label = "heroDock",
+        )
+
+        // Gelen istek gelince kaydırma sıfırlanır (buton gizlenirken ikon doğru yere otursun)
+        LaunchedEffect(dock) {
+            if (dock && scrolled.floatValue > 0f) {
+                scrollState.animateScrollBy(scrolled.floatValue, spring(dampingRatio = 0.85f, stiffness = 260f))
             }
+        }
+
+        Box(
+            Modifier
+                .fillMaxSize()
+                .scrollable(state = scrollState, orientation = Orientation.Vertical, enabled = !dock),
+        ) {
+            // ikon
+            Box(
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .size(150.dp)
+                    .graphicsLayer {
+                        val f = reveal()
+                        val d = dockAnim.value
+                        val centerY = mix(mix(ICON_Y_REST, ICON_Y_END, f), ICON_Y_DOCK, d) * hPx
+                        val sc = mix(mix(1f, ICON_SCALE_END, f), ICON_SCALE_DOCK, d)
+                        translationY = centerY - size.height / 2f
+                        scaleX = sc
+                        scaleY = sc
+                    }
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        enabled = onIconTap != null,
+                    ) { onIconTap?.invoke() },
+                contentAlignment = Alignment.Center,
+            ) { icon() }
+
+            // yazı (üst kenarı hedef konuma oturur)
+            Box(
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .graphicsLayer {
+                        val f = reveal()
+                        val d = dockAnim.value
+                        translationY = mix(mix(TEXT_Y_REST, TEXT_Y_END, f), TEXT_Y_DOCK, d) * hPx
+                    },
+                contentAlignment = Alignment.TopCenter,
+            ) { text() }
+
+            // Wi-Fi edge butonu: kaydırdıkça alttan yükselir
+            if (showWifi) {
+                WifiEdgeButton(
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .graphicsLayer {
+                            val vis = reveal() * (1f - dockAnim.value)
+                            translationY = (1f - vis) * size.height
+                            alpha = (vis * 1.6f).coerceIn(0f, 1f)
+                        },
+                )
+            }
+
             overlay()
         }
-    }
-    // scrollIndicator = {} → sağdaki sayfa konumu çubuğu yok
-    if (edgeButton != null) {
-        ScreenScaffold(scrollState = listState, scrollIndicator = {}, edgeButton = edgeButton) { body(it) }
-    } else {
-        ScreenScaffold(scrollState = listState, scrollIndicator = {}) { body(it) }
     }
 }
 
@@ -386,7 +411,6 @@ fun WearPeerStage(
     onRetry: () -> Unit,
     onDone: () -> Unit,
 ) {
-    val ctx = LocalContext.current
     when (phase) {
         // Bulunamadı / Bitti: içerik biraz yukarıda ve ortalı, alttaki edge butonla orantılı
         WPhase.NotFound, WPhase.Done -> Box(Modifier.fillMaxSize()) {
@@ -404,7 +428,7 @@ fun WearPeerStage(
             ) { Text(if (phase == WPhase.NotFound) "Yeniden dene" else "Bitti") }
         }
         else -> HeroListScreen(
-            edgeButton = wifiEdge(ctx),
+            showWifi = true,
             icon = { PeerIcon(phase, progress, 1f) },
             text = { PeerText(phase, peerName, progress, slow, error) },
             onIconTap = if (phase == WPhase.Found) onTap else null,
