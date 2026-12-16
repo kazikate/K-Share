@@ -295,7 +295,7 @@ private fun TransformingLazyColumnItemScope.KHeader(spec: TransformationSpec, te
  * Ana ekran başlık kutusunun yüksekliği. Küçültürsen Gönder / Al butonları yukarı çıkar,
  * büyütürsen aşağı iner (ilk değer 64.dp, sonra 56.dp). Başlık pill'i kutunun üstüne hizalıdır.
  */
-private val TitleBoxHeight = 50.dp
+private val TitleBoxHeight = 45.dp
 
 /**
  * Ana ekran başlığı: dönerek yaylanan şekilli rozet + renkli pill içinde "K-Share" ve sürüm.
