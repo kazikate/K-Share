@@ -21,16 +21,19 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.gestures.Orientation
-import androidx.compose.foundation.gestures.animateScrollBy
-import androidx.compose.foundation.gestures.rememberScrollableState
 import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -41,11 +44,12 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -75,11 +79,13 @@ import androidx.graphics.shapes.star
 import androidx.wear.compose.material3.EdgeButton
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.MaterialTheme
+import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.Text
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 
 enum class WPhase { Searching, NotFound, Found, Connecting, Sending, Done }
 
@@ -257,16 +263,52 @@ internal fun AppGlyph(glyphSize: Dp, color: Color) {
     }
 }
 
-/** Kaydırmalı listelerde (aktarım listesi) ScreenScaffold'un edge butonu olarak kullanılır. */
-internal fun wifiEdge(ctx: android.content.Context): @Composable BoxScope.() -> Unit = {
-    EdgeButton(onClick = { openWifi(ctx) }) { Text("Wi-Fi ayarları") }
+/**
+ * ScreenScaffold'un edge butonu olarak kullanılır (M3 Expressive giriş animasyonu scaffold'dan gelir).
+ * [visible] false ise buton görünmez ve tıklanamaz; true olunca yumuşakça belirir.
+ */
+internal fun wifiEdge(ctx: android.content.Context, visible: Boolean = true): @Composable BoxScope.() -> Unit = {
+    val a by animateFloatAsState(if (visible) 1f else 0f, tween(250), label = "wifiEdgeAlpha")
+    EdgeButton(
+        onClick = { openWifi(ctx) },
+        enabled = visible,
+        modifier = Modifier.graphicsLayer { alpha = a },
+    ) { Text("Wi-Fi ayarları") }
 }
 
-/** Hero ekranlarında kendi çizdiğimiz "Wi-Fi ayarları" edge butonu (konumu çağıran verir). */
+/** Aktarım sırasında altta beliren yuvarlak "iptal" düğmesi (gönder okuyla aynı boyut ve yaylı giriş). */
 @Composable
-internal fun WifiEdgeButton(modifier: Modifier = Modifier) {
-    val ctx = LocalContext.current
-    EdgeButton(onClick = { openWifi(ctx) }, modifier = modifier) { Text("Wi-Fi ayarları") }
+internal fun CancelFab(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val scheme = MaterialTheme.colorScheme
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val press by animateFloatAsState(
+        targetValue = if (pressed) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.5f, stiffness = 500f),
+        label = "cancelPress",
+    )
+    Box(
+        modifier
+            .size(52.dp)
+            .graphicsLayer {
+                val sc = 1f - 0.12f * press
+                scaleX = sc
+                scaleY = sc
+            }
+            .clip(CircleShape)
+            .background(scheme.errorContainer)
+            .clickable(interactionSource = interaction, indication = null) { onClick() },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            Icons.Filled.Close,
+            contentDescription = "İptal",
+            tint = scheme.onErrorContainer,
+            modifier = Modifier
+                .size(24.dp)
+                .graphicsLayer { rotationZ = 90f * press },
+        )
+    }
 }
 
 // ---------- Hero ekranı yerleşimi ----------
@@ -275,13 +317,13 @@ internal fun WifiEdgeButton(modifier: Modifier = Modifier) {
 
 /** Ikon merkezi: bekleme hali (Wi-Fi butonu yok). */
 private const val ICON_Y_REST = 0.360f
-/** Ikon merkezi: Wi-Fi butonu tam çıkmışken. */
+/** Ikon merkezi: Wi-Fi butonu tam çıkmışken (ya da aktarım sırasında). */
 private const val ICON_Y_END = 0.271f
 /** Ikon ölçeği: Wi-Fi butonu tam çıkmışken (bekleme halinde 1). */
 private const val ICON_SCALE_END = 0.85f
 /** Yazının ÜST kenarı: bekleme hali. */
 private const val TEXT_Y_REST = 0.677f
-/** Yazının ÜST kenarı: Wi-Fi butonu tam çıkmışken. */
+/** Yazının ÜST kenarı: Wi-Fi butonu tam çıkmışken (ya da aktarım sırasında). */
 private const val TEXT_Y_END = 0.494f
 /** Butonun tam çıkması için gereken parmak kaydırması (ekran yüksekliği oranı). */
 private const val REVEAL_RANGE = 0.20f
@@ -296,104 +338,137 @@ private fun mix(a: Float, b: Float, t: Float): Float = a + (b - a) * t
 /**
  * İkon + yazı + (kaydırınca çıkan) Wi-Fi edge butonu.
  *
- * Liste kullanmaz; dikey sürükleme doğrudan [scrolled] değerini değiştirir ve her şey bu tek değere bağlıdır:
- *  - 0'da: ikon ve yazı ekranda ortalı durur, buton görünmez.
- *  - Parmakla yukarı kaydırdıkça: ikon küçülür, ikon ve yazı yukarı çıkar, buton alttan yükselir.
- *  - Geri aşağı kaydırınca aynı oranda geri döner.
- * Tüm hareket çizim aşamasında (graphicsLayer) hesaplanır; kaydırırken yeniden kompozisyon olmaz.
+ * Görünmez bir [ScrollState] kaydırma eksenidir; ikon ve yazı bu kaydırma miktarına göre çizim
+ * aşamasında (graphicsLayer) konumlanır, yani kaydırırken yeniden kompozisyon olmaz.
+ * Edge butonu ScreenScaffold çizer, böylece M3 Expressive giriş animasyonuna sahiptir.
  *
- * [dock] (gelen istek): kaydırma kapanır, Wi-Fi butonu gizlenir, ikon %58'e küçülüp yukarı oturur.
+ *  - [wifiEnabled]: parmakla kaydırıp Wi-Fi butonunu çıkarmaya izin verir.
+ *  - [compact]: ikon/yazı, buton çıkmış haldeki yukarı konuma yaylanarak oturur (aktarım sırasında,
+ *    altta [onCancel] düğmesi için yer açar).
+ *  - [autoReveal]: Wi-Fi butonu kendiliğinden çıkar (Bluetooth'a düşünce).
+ *  - [dock]: gelen istek hali; kaydırma kapanır, ikon %58'e küçülür.
+ *  - [onCancel]: verilirse altta yuvarlak iptal düğmesi gösterilir (Wi-Fi butonu çıkınca gizlenir).
  */
 @Composable
 internal fun HeroListScreen(
-    showWifi: Boolean,
     icon: @Composable () -> Unit,
     text: @Composable () -> Unit,
+    wifiEnabled: Boolean = true,
     dock: Boolean = false,
+    compact: Boolean = false,
+    autoReveal: Boolean = false,
+    onCancel: (() -> Unit)? = null,
     onIconTap: (() -> Unit)? = null,
     overlay: @Composable BoxScope.() -> Unit = {},
 ) {
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val hPx = constraints.maxHeight.toFloat()
-        val rangePx = hPx * REVEAL_RANGE
+    val ctx = LocalContext.current
+    val scrollState = rememberScrollState()
+    val settle = spring<Float>(dampingRatio = 0.85f, stiffness = 260f)
+    val dockAnim = animateFloatAsState(if (dock) 1f else 0f, settle, label = "heroDock")
+    val compactAnim = animateFloatAsState(if (compact) 1f else 0f, settle, label = "heroCompact")
+    val wifiAnim = animateFloatAsState(if (wifiEnabled && !dock) 1f else 0f, tween(220), label = "heroWifi")
 
-        // Kaydırılan miktar (px): 0 .. rangePx
-        val scrolled = remember { mutableFloatStateOf(0f) }
-        val scrollState = rememberScrollableState { delta ->
-            val old = scrolled.floatValue
-            val new = (old - delta).coerceIn(0f, rangePx)
-            scrolled.floatValue = new
-            old - new // tüketilen miktar (delta ile aynı işaretli)
+    /** 0 = hiç kaydırılmadı, 1 = sonuna kadar kaydırıldı. */
+    fun reveal(): Float {
+        val m = scrollState.maxValue
+        return if (m <= 0 || m == Int.MAX_VALUE) 0f else (scrollState.value.toFloat() / m).coerceIn(0f, 1f)
+    }
+    val edgeEnabled by remember { derivedStateOf { reveal() > 0.12f } }
+    val atEnd by remember { derivedStateOf { reveal() >= 0.5f } }
+
+    // Gelen istek gelince ya da Wi-Fi butonu devre dışı kalınca kaydırma başa döner
+    LaunchedEffect(dock, wifiEnabled) {
+        if ((dock || !wifiEnabled) && scrollState.value > 0) scrollState.animateScrollTo(0, settle)
+    }
+    // Bluetooth'a düşünce buton kendiliğinden çıkar
+    LaunchedEffect(autoReveal) {
+        if (autoReveal) {
+            snapshotFlow { scrollState.maxValue }.first { it in 1 until Int.MAX_VALUE }
+            delay(300)
+            scrollState.animateScrollTo(scrollState.maxValue, settle)
         }
-        fun reveal(): Float = if (rangePx > 0f) (scrolled.floatValue / rangePx).coerceIn(0f, 1f) else 0f
+    }
 
-        val dockAnim = animateFloatAsState(
-            targetValue = if (dock) 1f else 0f,
-            animationSpec = spring(dampingRatio = 0.85f, stiffness = 260f),
-            label = "heroDock",
-        )
+    ScreenScaffold(
+        scrollState = scrollState,
+        scrollIndicator = {},
+        edgeButton = {
+            EdgeButton(
+                onClick = { openWifi(ctx) },
+                enabled = edgeEnabled && wifiAnim.value > 0.5f,
+                modifier = Modifier.graphicsLayer {
+                    // Beklerken kesinlikle görünmesin; kaydırdıkça belirsin
+                    val gate = ((reveal() - 0.12f) / 0.4f).coerceIn(0f, 1f)
+                    alpha = gate * wifiAnim.value
+                },
+            ) { Text("Wi-Fi ayarları") }
+        },
+    ) { _ ->
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val hPx = constraints.maxHeight.toFloat()
+            /** Konum/ölçek ilerlemesi: kaydırmadan ya da compact modundan hangisi büyükse. */
+            fun progress(): Float = maxOf(reveal(), compactAnim.value)
 
-        // Gelen istek gelince kaydırma sıfırlanır (buton gizlenirken ikon doğru yere otursun)
-        LaunchedEffect(dock) {
-            if (dock && scrolled.floatValue > 0f) {
-                scrollState.animateScrollBy(scrolled.floatValue, spring(dampingRatio = 0.85f, stiffness = 260f))
+            // Görünmez kaydırma ekseni: içerik yüksekliği = ekran + REVEAL_RANGE
+            Column(Modifier.fillMaxSize().verticalScroll(scrollState, enabled = false)) {
+                Spacer(Modifier.fillMaxWidth().height(maxHeight * (1f + REVEAL_RANGE)))
             }
-        }
 
-        Box(
-            Modifier
-                .fillMaxSize()
-                .scrollable(state = scrollState, orientation = Orientation.Vertical, enabled = !dock),
-        ) {
-            // ikon
             Box(
                 Modifier
-                    .align(Alignment.TopCenter)
-                    .size(150.dp)
-                    .graphicsLayer {
-                        val f = reveal()
-                        val d = dockAnim.value
-                        val centerY = mix(mix(ICON_Y_REST, ICON_Y_END, f), ICON_Y_DOCK, d) * hPx
-                        val sc = mix(mix(1f, ICON_SCALE_END, f), ICON_SCALE_DOCK, d)
-                        translationY = centerY - size.height / 2f
-                        scaleX = sc
-                        scaleY = sc
-                    }
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        enabled = onIconTap != null,
-                    ) { onIconTap?.invoke() },
-                contentAlignment = Alignment.Center,
-            ) { icon() }
-
-            // yazı (üst kenarı hedef konuma oturur)
-            Box(
-                Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .graphicsLayer {
-                        val f = reveal()
-                        val d = dockAnim.value
-                        translationY = mix(mix(TEXT_Y_REST, TEXT_Y_END, f), TEXT_Y_DOCK, d) * hPx
-                    },
-                contentAlignment = Alignment.TopCenter,
-            ) { text() }
-
-            // Wi-Fi edge butonu: kaydırdıkça alttan yükselir
-            if (showWifi) {
-                WifiEdgeButton(
+                    .fillMaxSize()
+                    .scrollable(
+                        state = scrollState,
+                        orientation = Orientation.Vertical,
+                        enabled = wifiEnabled && !dock,
+                        reverseDirection = true,
+                    ),
+            ) {
+                // ikon
+                Box(
                     Modifier
-                        .align(Alignment.BottomCenter)
+                        .align(Alignment.TopCenter)
+                        .size(150.dp)
                         .graphicsLayer {
-                            val vis = reveal() * (1f - dockAnim.value)
-                            translationY = (1f - vis) * size.height
-                            alpha = (vis * 1.6f).coerceIn(0f, 1f)
-                        },
-                )
-            }
+                            val f = progress()
+                            val d = dockAnim.value
+                            val centerY = mix(mix(ICON_Y_REST, ICON_Y_END, f), ICON_Y_DOCK, d) * hPx
+                            val sc = mix(mix(1f, ICON_SCALE_END, f), ICON_SCALE_DOCK, d)
+                            translationY = centerY - size.height / 2f
+                            scaleX = sc
+                            scaleY = sc
+                        }
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            enabled = onIconTap != null,
+                        ) { onIconTap?.invoke() },
+                    contentAlignment = Alignment.Center,
+                ) { icon() }
 
-            overlay()
+                // yazı (üst kenarı hedef konuma oturur)
+                Box(
+                    Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .graphicsLayer {
+                            val f = progress()
+                            val d = dockAnim.value
+                            translationY = mix(mix(TEXT_Y_REST, TEXT_Y_END, f), TEXT_Y_DOCK, d) * hPx
+                        },
+                    contentAlignment = Alignment.TopCenter,
+                ) { text() }
+
+                // iptal düğmesi: Wi-Fi butonu çıkınca yerini ona bırakır
+                Pop(
+                    visible = onCancel != null && !atEnd && !dock,
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp),
+                    enter = fadeIn() + scaleIn(animationSpec = spring(dampingRatio = 0.5f, stiffness = 400f), initialScale = 0.3f),
+                    exit = fadeOut() + scaleOut(targetScale = 0.3f),
+                ) { CancelFab(onClick = { onCancel?.invoke() }) }
+
+                overlay()
+            }
         }
     }
 }
@@ -410,6 +485,7 @@ fun WearPeerStage(
     onTap: () -> Unit,
     onRetry: () -> Unit,
     onDone: () -> Unit,
+    onCancel: () -> Unit,
 ) {
     when (phase) {
         // Bulunamadı / Bitti: içerik biraz yukarıda ve ortalı, alttaki edge butonla orantılı
@@ -427,12 +503,19 @@ fun WearPeerStage(
                 modifier = Modifier.align(Alignment.BottomCenter),
             ) { Text(if (phase == WPhase.NotFound) "Yeniden dene" else "Bitti") }
         }
-        else -> HeroListScreen(
-            showWifi = true,
-            icon = { PeerIcon(phase, progress, 1f) },
-            text = { PeerText(phase, peerName, progress, slow, error) },
-            onIconTap = if (phase == WPhase.Found) onTap else null,
-        )
+        else -> {
+            val transferring = phase == WPhase.Connecting || phase == WPhase.Sending
+            HeroListScreen(
+                icon = { PeerIcon(phase, progress, 1f) },
+                text = { PeerText(phase, peerName, progress, slow, error) },
+                // Aktarım sırasında Wi-Fi butonu yalnızca Bluetooth'a düşünce (yavaşlayınca) çıkar
+                wifiEnabled = !transferring || slow,
+                compact = transferring,
+                autoReveal = slow,
+                onCancel = if (transferring) onCancel else null,
+                onIconTap = if (phase == WPhase.Found) onTap else null,
+            )
+        }
     }
 }
 
@@ -453,7 +536,12 @@ private fun PeerText(phase: WPhase, peerName: String?, progress: Float, slow: Bo
     ) {
         Text(label, textAlign = TextAlign.Center, maxLines = 3, overflow = TextOverflow.Ellipsis)
         if (slow) {
-            Text("Bluetooth, yavaş", style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
+            Text(
+                "Bluetooth, yavaş. Wi-Fi'ye geç",
+                style = MaterialTheme.typography.bodySmall,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+            )
         }
         error?.let { Text(it, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center, maxLines = 2) }
     }
