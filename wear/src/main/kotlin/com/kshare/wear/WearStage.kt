@@ -34,7 +34,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -72,6 +71,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
@@ -388,7 +388,7 @@ internal fun HeroListScreen(
 
     /** 0 = hiç kaydırılmadı, 1 = sonuna kadar kaydırıldı. */
     fun reveal(): Float = (scrolled.floatValue / range.floatValue).coerceIn(0f, 1f)
-    val edgeEnabled by remember { derivedStateOf { reveal() > 0.12f } }
+    val edgeEnabled by remember { derivedStateOf { reveal() > 0.3f } }
     val atEnd by remember { derivedStateOf { reveal() >= 0.5f } }
 
     // Gelen istek gelince ya da Wi-Fi butonu devre dışı kalınca kaydırma başa döner
@@ -415,26 +415,35 @@ internal fun HeroListScreen(
                 enabled = edgeEnabled && wifiAnim.value > 0.5f,
                 modifier = Modifier.graphicsLayer {
                     // Beklerken kesinlikle görünmesin; kaydırdıkça belirsin
-                    val gate = ((reveal() - 0.12f) / 0.4f).coerceIn(0f, 1f)
+                    val gate = ((reveal() - 0.3f) / 0.25f).coerceIn(0f, 1f)
                     alpha = gate * wifiAnim.value
                 },
             ) { Text("Wi-Fi ayarları") }
         },
-    ) { _ ->
+    ) { padding ->
         BoxWithConstraints(Modifier.fillMaxSize()) {
+            val density = LocalDensity.current
             val hPx = constraints.maxHeight.toFloat()
             val rangePx = hPx * REVEAL_RANGE
-            val itemH = maxHeight * (1f + REVEAL_RANGE)
             SideEffect { range.floatValue = rangePx }
+
+            // Scaffold, edge butonu için listenin altında boşluk ayırır ve butonu bu boşluk görününce
+            // açar. Bu yüzden sürücü liste scaffold'un padding'ini kullanmalı; liste toplam kaydırması
+            // (tlcRange) butonun açılma bölgesinin son %60'ına denk gelecek şekilde ayarlanır.
+            val padTopPx = with(density) { padding.calculateTopPadding().toPx() }
+            val padBottomPx = with(density) { padding.calculateBottomPadding().toPx() }
+            val tlcRange = maxOf(rangePx, padBottomPx / 0.6f)
+            val itemH = with(density) { maxOf(hPx + tlcRange - padTopPx - padBottomPx, 1f).toDp() }
 
             /** Konum/ölçek ilerlemesi: kaydırmadan ya da compact modundan hangisi büyükse. */
             fun progress(): Float = maxOf(reveal(), compactAnim.value)
 
             // Görünmez sürücü liste: kaydırma miktarını aynen yansıtır (edge butonu bu belirletir)
-            LaunchedEffect(rangePx) {
+            LaunchedEffect(rangePx, tlcRange) {
                 var applied = 0f
-                snapshotFlow { scrolled.floatValue }.collect { s ->
-                    val d = if (s >= rangePx - 0.5f) 100_000f else s - applied
+                snapshotFlow { scrolled.floatValue }.collect { sc ->
+                    val f = (sc / rangePx).coerceIn(0f, 1f)
+                    val d = if (f >= 0.999f) 100_000f else f * tlcRange - applied
                     if (d != 0f) applied += listState.scrollBy(d)
                 }
             }
@@ -451,7 +460,7 @@ internal fun HeroListScreen(
                         }
                     },
             ) {
-                TransformingLazyColumn(state = listState, contentPadding = PaddingValues(0.dp)) {
+                TransformingLazyColumn(state = listState, contentPadding = padding) {
                     item { Spacer(Modifier.fillMaxWidth().height(itemH)) }
                 }
             }
