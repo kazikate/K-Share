@@ -264,15 +264,17 @@ private fun <T> rememberThrottled(value: T, periodMs: Long): T {
 private fun ListScreen(
     edgeButton: (@Composable BoxScope.() -> Unit)? = null,
     listState: TransformingLazyColumnState = rememberTransformingLazyColumnState(),
+    trailingSpace: Dp? = null,
     content: TransformingLazyColumnScope.(TransformationSpec) -> Unit,
 ) {
     val spec = rememberTransformationSpec()
-    // Liste sonunda boşluk: en alttaki öğe ortaya kadar kayabilsin
-    val trailing = (LocalConfiguration.current.screenHeightDp * 0.38f).dp
+    // Liste sonunda boşluk: en alttaki öğe ortaya kadar kayabilsin. 0.dp verilirse boşluk olmaz ve
+    // içerik ekrana sığıyorsa liste hiç kaymaz.
+    val trailing = trailingSpace ?: (LocalConfiguration.current.screenHeightDp * 0.38f).dp
     val body: @Composable (PaddingValues) -> Unit = { padding ->
         TransformingLazyColumn(state = listState, contentPadding = padding) {
             content(this, spec)
-            item { Spacer(Modifier.height(trailing)) }
+            if (trailing > 0.dp) item { Spacer(Modifier.height(trailing)) }
         }
     }
     // scrollIndicator = {} → sağdaki kaydırma göstergesi kalkar
@@ -295,7 +297,7 @@ private fun TransformingLazyColumnItemScope.KHeader(spec: TransformationSpec, te
  * Ana ekran başlık kutusunun yüksekliği. Küçültürsen Gönder / Al butonları yukarı çıkar,
  * büyütürsen aşağı iner (ilk değer 64.dp, sonra 56.dp). Başlık pill'i kutunun üstüne hizalıdır.
  */
-private val TitleBoxHeight = 45.dp
+private val TitleBoxHeight = 50.dp
 
 /**
  * Ana ekran başlığı: dönerek yaylanan şekilli rozet + renkli pill içinde "K-Share" ve sürüm.
@@ -526,20 +528,22 @@ private fun TransferView(live: ShareState, onCancel: () -> Unit) {
 
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().padding(9.dp)) {
-            ListScreen(edgeButton = wifi, listState = listState) { spec ->
+            // trailingSpace = 0: içerik ekrana sığıyorsa liste kaymaz; çok dosya olup taşarsa kayar
+            ListScreen(edgeButton = wifi, listState = listState, trailingSpace = 0.dp) { spec ->
                 item { KHeader(spec, headerText) }
+                for (t in state.transfers) {
+                    item(key = t.id) { FilePill(spec, t) }
+                }
+                // Bluetooth uyarısı pill'lerin hemen altında, Wi-Fi butonunun üstünde durur
                 if (state.isSlow && active) {
                     item {
                         Text(
                             "Bluetooth ile gidiyor, yavaş. Wi-Fi'yi kapatıp aç ve telefonla aynı ağa bağla.",
                             textAlign = TextAlign.Center,
                             style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp),
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
                         )
                     }
-                }
-                for (t in state.transfers) {
-                    item(key = t.id) { FilePill(spec, t) }
                 }
             }
         }
@@ -549,7 +553,8 @@ private fun TransferView(live: ShareState, onCancel: () -> Unit) {
         // İptal: Wi-Fi butonu görünürken (liste sonunda, Bluetooth) yerini ona bırakır
         Pop(
             visible = active && !(slowActive && atEnd),
-            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp),
+            // Çerçevedeki ilerleme çubuğuna yapışmasın diye biraz yukarıda
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp),
             enter = fadeIn() + scaleIn(animationSpec = spring(dampingRatio = 0.5f, stiffness = 400f), initialScale = 0.3f),
             exit = fadeOut() + scaleOut(targetScale = 0.3f),
         ) { CancelFab(onClick = onCancel) }
