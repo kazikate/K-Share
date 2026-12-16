@@ -137,6 +137,17 @@ fun BezelProgress(progress: () -> Float, modifier: Modifier = Modifier) {
         val d = size.minDimension - inset * 2f
         val topLeft = Offset((size.width - d) / 2f, (size.height - d) / 2f)
         val arcSize = Size(d, d)
+        // Çubuğun arkası opak siyah: kaydırılan içerik çubuğun arkasından görünmesin
+        val r = d / 2f
+        val innerEdge = r - stroke / 2f - 3.dp.toPx()
+        val outerEdge = size.minDimension / 2f + 2.dp.toPx()
+        val ringR = (innerEdge + outerEdge) / 2f
+        drawArc(
+            color = Color.Black, startAngle = 0f, sweepAngle = 360f, useCenter = false,
+            topLeft = Offset(size.width / 2f - ringR, size.height / 2f - ringR),
+            size = Size(ringR * 2f, ringR * 2f),
+            style = Stroke(width = outerEdge - innerEdge),
+        )
         drawArc(
             color = track, startAngle = 0f, sweepAngle = 360f, useCenter = false,
             topLeft = topLeft, size = arcSize, style = Stroke(width = stroke, cap = StrokeCap.Round),
@@ -513,9 +524,9 @@ internal fun HeroListScreen(
                     contentAlignment = Alignment.TopCenter,
                 ) { text() }
 
-                // iptal düğmesi: Wi-Fi butonu çıkınca yerini ona bırakır
+                // iptal düğmesi: Bluetooth'a düşünce (Wi-Fi butonu çıkarken) geri çekilir
                 Pop(
-                    visible = onCancel != null && !atEnd && !dock,
+                    visible = onCancel != null && !autoReveal && !atEnd && !dock,
                     modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp),
                     enter = fadeIn() + scaleIn(animationSpec = spring(dampingRatio = 0.5f, stiffness = 400f), initialScale = 0.3f),
                     exit = fadeOut() + scaleOut(targetScale = 0.3f),
