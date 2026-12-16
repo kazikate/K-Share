@@ -85,6 +85,9 @@ class KShareViewModel(app: Application) : AndroidViewModel(app) {
     fun decline() = engine.decline()
     fun stop() = engine.stopAll()
 
+    /** Süren aktarımı iptal eder (iki tarafta da durur). */
+    fun cancel() = engine.cancelTransfer()
+
         fun remove(uri: Uri) = _selected.update { it - uri }
 
     fun clearSelected() {
