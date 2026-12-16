@@ -29,7 +29,6 @@ import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -367,6 +366,8 @@ private fun mix(a: Float, b: Float, t: Float): Float = a + (b - a) * t
  *  - [autoReveal]: Wi-Fi butonu kendiliğinden çıkar (Bluetooth'a düşünce).
  *  - [dock]: gelen istek hali; kaydırma kapanır, ikon %58'e küçülür.
  *  - [onCancel]: verilirse altta yuvarlak iptal düğmesi gösterilir (Wi-Fi butonu çıkınca gizlenir).
+ *  - [actionLabel]/[onAction]: verilirse edge butonu Wi-Fi yerine bu eylemi (ör. "Yeniden dene", "Bitti")
+ *    gösterir; ikon yukarı oturur ve buton M3 Expressive animasyonuyla kendiliğinden çıkar (kaydırma kapanır).
  *  - [endScale]/[endCenterY]: yukarı oturmuş (buton çıkmış / compact) halin ikon ölçeği ve merkezi.
  *    Halkalı ikon (bağlanma/gönderme) daha büyük göründüğü için yazıya binmesin diye daha küçük verilir.
  */
@@ -382,6 +383,8 @@ internal fun HeroListScreen(
     onIconTap: (() -> Unit)? = null,
     endScale: Float = ICON_SCALE_END,
     endCenterY: Float = ICON_Y_END,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
     overlay: @Composable BoxScope.() -> Unit = {},
 ) {
     val ctx = LocalContext.current
@@ -390,6 +393,8 @@ internal fun HeroListScreen(
     val dockAnim = animateFloatAsState(if (dock) 1f else 0f, settle, label = "heroDock")
     val compactAnim = animateFloatAsState(if (compact) 1f else 0f, settle, label = "heroCompact")
     val wifiAnim = animateFloatAsState(if (wifiEnabled && !dock) 1f else 0f, tween(220), label = "heroWifi")
+    val endScaleAnim = animateFloatAsState(endScale, settle, label = "heroEndScale")
+    val endYAnim = animateFloatAsState(endCenterY, settle, label = "heroEndY")
 
     // Kaydırma miktarı (px): 0 .. range. Tüm hareket bu değere bağlıdır.
     val scrolled = remember { mutableFloatStateOf(0f) }
@@ -418,6 +423,9 @@ internal fun HeroListScreen(
             delay(300)
             val remaining = range.floatValue - scrolled.floatValue
             if (remaining > 0f) scrollState.animateScrollBy(-remaining, settle)
+        } else if (scrolled.floatValue > 0f) {
+            // Otomatik çıkan buton işini bitirince (ör. "Yeniden dene" basıldı) yumuşakça geri çekilir
+            scrollState.animateScrollBy(scrolled.floatValue, settle)
         }
     }
 
@@ -426,14 +434,14 @@ internal fun HeroListScreen(
         scrollIndicator = {},
         edgeButton = {
             EdgeButton(
-                onClick = { openWifi(ctx) },
+                onClick = { if (onAction != null) onAction() else openWifi(ctx) },
                 enabled = edgeEnabled && wifiAnim.value > 0.5f,
                 modifier = Modifier.graphicsLayer {
                     // Beklerken kesinlikle görünmesin; kaydırdıkça belirsin
                     val gate = ((reveal() - 0.3f) / 0.25f).coerceIn(0f, 1f)
                     alpha = gate * wifiAnim.value
                 },
-            ) { Text("Wi-Fi ayarları") }
+            ) { Text(actionLabel ?: "Wi-Fi ayarları") }
         },
     ) { padding ->
         BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -486,7 +494,7 @@ internal fun HeroListScreen(
                     .scrollable(
                         state = scrollState,
                         orientation = Orientation.Vertical,
-                        enabled = wifiEnabled && !dock,
+                        enabled = wifiEnabled && !dock && actionLabel == null,
                     ),
             ) {
                 // ikon
@@ -497,8 +505,8 @@ internal fun HeroListScreen(
                         .graphicsLayer {
                             val f = progress()
                             val d = dockAnim.value
-                            val centerY = mix(mix(ICON_Y_REST, endCenterY, f), ICON_Y_DOCK, d) * hPx
-                            val sc = mix(mix(1f, endScale, f), ICON_SCALE_DOCK, d)
+                            val centerY = mix(mix(ICON_Y_REST, endYAnim.value, f), ICON_Y_DOCK, d) * hPx
+                            val sc = mix(mix(1f, endScaleAnim.value, f), ICON_SCALE_DOCK, d)
                             translationY = centerY - size.height / 2f
                             scaleX = sc
                             scaleY = sc
@@ -552,66 +560,91 @@ fun WearPeerStage(
     onDone: () -> Unit,
     onCancel: () -> Unit,
 ) {
-    when (phase) {
-        // Bulunamadı / Bitti: içerik biraz yukarıda ve ortalı, alttaki edge butonla orantılı
-        WPhase.NotFound, WPhase.Done -> Box(Modifier.fillMaxSize()) {
-            Column(
-                Modifier.fillMaxSize().padding(bottom = 54.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
-            ) {
-                PeerIcon(phase, progress, 0.78f)
-                PeerText(phase, peerName, progress, slow, error)
-            }
-            EdgeButton(
-                onClick = if (phase == WPhase.NotFound) onRetry else onDone,
-                modifier = Modifier.align(Alignment.BottomCenter),
-            ) { Text(if (phase == WPhase.NotFound) "Yeniden dene" else "Bitti") }
-        }
-        else -> {
-            val transferring = phase == WPhase.Connecting || phase == WPhase.Sending
-            HeroListScreen(
-                icon = { PeerIcon(phase, progress, 1f) },
-                text = { PeerText(phase, peerName, progress, slow, error) },
-                // Aktarım sırasında Wi-Fi butonu yalnızca Bluetooth'a düşünce (yavaşlayınca) çıkar
-                wifiEnabled = !transferring || slow,
-                compact = transferring,
-                autoReveal = slow,
-                onCancel = if (transferring) onCancel else null,
-                onIconTap = if (phase == WPhase.Found) onTap else null,
-                // Halka (ilerleme) ikonun dışına taştığı için aktarım sırasında ikon biraz küçük ve yukarıda durur
-                endScale = if (transferring) 0.70f else ICON_SCALE_END,
-                endCenterY = if (transferring) 0.24f else ICON_Y_END,
-            )
-        }
-    }
+    val transferring = phase == WPhase.Connecting || phase == WPhase.Sending
+    val finished = phase == WPhase.NotFound || phase == WPhase.Done
+    // Tüm fazlar aynı hero içinde kalır: ikon, yazı ve alt buton birbirine yumuşakça dönüşür (sert geçiş yok)
+    HeroListScreen(
+        icon = { PeerIcon(phase, progress, 1f) },
+        text = { PeerText(phase, peerName, progress, slow, error) },
+        // Aktarım sırasında Wi-Fi butonu yalnızca Bluetooth'a düşünce (yavaşlayınca) çıkar
+        wifiEnabled = !transferring || slow,
+        compact = transferring || finished,
+        autoReveal = slow || finished,
+        onCancel = if (transferring) onCancel else null,
+        onIconTap = if (phase == WPhase.Found) onTap else null,
+        // Halka (ilerleme) ikonun dışına taştığı için aktarım sırasında ikon biraz küçük ve yukarıda durur;
+        // bulunamadı/bitti hallerinde halka yok, ikon daha büyük durur
+        endScale = when {
+            transferring -> 0.70f
+            finished -> 0.92f
+            else -> ICON_SCALE_END
+        },
+        endCenterY = when {
+            transferring -> 0.24f
+            finished -> 0.255f
+            else -> ICON_Y_END
+        },
+        actionLabel = when (phase) {
+            WPhase.NotFound -> "Yeniden dene"
+            WPhase.Done -> "Bitti"
+            else -> null
+        },
+        onAction = when (phase) {
+            WPhase.NotFound -> onRetry
+            WPhase.Done -> onDone
+            else -> null
+        },
+    )
 }
 
 @Composable
 private fun PeerText(phase: WPhase, peerName: String?, progress: Float, slow: Boolean, error: String?) {
     val name = peerName ?: ""
-    val label = when (phase) {
-        WPhase.Searching -> "Cihaz aranıyor…"
-        WPhase.NotFound -> "Cihaz bulunamadı"
-        WPhase.Found -> name
-        WPhase.Connecting -> "$name\nBağlanıyor…"
-        WPhase.Sending -> "$name\n%${(progress * 100).toInt()}"
-        WPhase.Done -> "$name\nGönderildi"
-    }
     Column(
         Modifier.padding(horizontal = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(label, textAlign = TextAlign.Center, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        // Faz değişince yazı yumuşakça değişir (yüzde her güncellendiğinde değil, sadece faz değişince)
+        AnimatedContent(
+            targetState = phase,
+            transitionSpec = {
+                fadeIn(tween(240, delayMillis = 100)) togetherWith fadeOut(tween(100))
+            },
+            label = "peerLabel",
+        ) { ph ->
+            val label = when (ph) {
+                WPhase.Searching -> "Cihaz aranıyor…"
+                WPhase.NotFound -> "Cihaz bulunamadı"
+                WPhase.Found -> name
+                WPhase.Connecting -> "$name\nBağlanıyor…"
+                WPhase.Sending -> "$name\n%${(progress * 100).toInt()}"
+                WPhase.Done -> "$name\nGönderildi"
+            }
+            Text(label, textAlign = TextAlign.Center, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        }
         if (slow) {
             Text(
                 "Bluetooth, yavaş. Wi-Fi'ye geç",
                 style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
                 textAlign = TextAlign.Center,
                 maxLines = 1,
             )
         }
-        error?.let { Text(it, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center, maxLines = 2) }
+        // Uyarılar (bağlantı koptu, reddedildi, iptal edildi...) telefondaki gibi kırmızı tonunda
+        Pop(
+            visible = error != null,
+            enter = fadeIn(tween(300, delayMillis = 200)),
+            exit = fadeOut(tween(120)),
+        ) {
+            Text(
+                error.orEmpty(),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+            )
+        }
     }
 }
 
@@ -709,7 +742,7 @@ private fun WearBadge(phase: WPhase, progress: Float, k: Float) {
         }
         Box(
             Modifier
-                .size(106.dp * k)
+                .size(148.dp * k)
                 .graphicsLayer { scaleX = pop.value; scaleY = pop.value },
             contentAlignment = Alignment.Center,
         ) {
@@ -728,7 +761,7 @@ private fun WearBadge(phase: WPhase, progress: Float, k: Float) {
                 label = "glyph",
             ) { d ->
                 if (d) {
-                    Icon(Icons.Filled.Check, contentDescription = null, tint = content, modifier = Modifier.size(50.dp * k))
+                    Icon(Icons.Filled.Check, contentDescription = null, tint = content, modifier = Modifier.size(70.dp * k))
                 } else {
                     PhoneGlyph(72.dp * k, content, container)
                 }
@@ -742,12 +775,12 @@ private fun WearErrorBadge(k: Float) {
     val scheme = MaterialTheme.colorScheme
     Box(
         Modifier
-            .size(106.dp * k)
+            .size(148.dp * k) // kırmızı rozet (ilk değer 106)
             .clip(PolygonShape(badgePolygon))
             .background(scheme.errorContainer),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(Icons.Filled.Close, contentDescription = null, tint = scheme.onErrorContainer, modifier = Modifier.size(50.dp * k))
+        Icon(Icons.Filled.Close, contentDescription = null, tint = scheme.onErrorContainer, modifier = Modifier.size(70.dp * k)) // çarpı (ilk değer 50)
     }
 }
 
