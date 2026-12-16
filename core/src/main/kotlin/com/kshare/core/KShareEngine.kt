@@ -83,6 +83,9 @@ class KShareEngine(context: Context, var deviceName: String) {
     private var fastSocket: Socket? = null
     private var fastIdSeq = 0L
 
+    /** Son iptalin zamanı: iptalin yol açtığı (soket kapandı, payload iptal edildi) hatalar gösterilmez. */
+    @Volatile private var cancelAt = 0L
+
     /** Eşleşme adına cihaz tipi eklenir ("~k:W" saat, "~k:P" telefon). */
     private fun advName() = "$deviceName$TYPE_TAG$myType"
 
@@ -152,6 +155,46 @@ class KShareEngine(context: Context, var deviceName: String) {
         val req = _state.value.incoming ?: return
         _state.update { it.copy(incoming = null) }
         client.rejectConnection(req.endpointId)
+    }
+
+    /**
+     * Süren aktarımı bu taraftan iptal eder. Karşı tarafa haber verilir; gönderen taraf cihaz aramaya,
+     * alan taraf tekrar görünür moda döner. Seçili dosyalara dokunulmaz.
+     */
+    fun cancelTransfer() {
+        val ep = activeEndpoint
+        if (ep != null) {
+            runCatching { client.sendPayload(ep, Payload.fromBytes(CANCEL_MSG.toByteArray())) }
+        }
+        endTransfer(ep, remote = false)
+    }
+
+    /** Karşı taraf iptal etti. */
+    private fun onRemoteCancel() {
+        endTransfer(activeEndpoint, remote = true)
+    }
+
+    private fun endTransfer(endpoint: String?, remote: Boolean) {
+        cancelAt = System.currentTimeMillis()
+        val wasSending = sending
+        runCatching { outgoing.toList().forEach { client.cancelPayload(it) } }
+        runCatching { incomingFiles.keys.toList().forEach { client.cancelPayload(it) } }
+        closeFast()
+        fastAddr = null
+        names.clear()
+        incomingFiles.clear()
+        outgoing.clear()
+        outgoingTotal = 0
+        activeEndpoint = null
+        clearTransfers()
+        _state.update { it.copy(stage = Stage.Idle, incoming = null, linkQuality = 0, error = null) }
+        scope.launch {
+            // İptal mesajı karşıya ulaşsın diye bağlantı biraz geç kesilir
+            if (!remote) delay(350)
+            if (endpoint != null) runCatching { client.disconnectFromEndpoint(endpoint) }
+            if (wasSending) startDiscovery() else startReceiving()
+            if (remote) _state.update { it.copy(error = "Karşı taraf aktarımı iptal etti") }
+        }
     }
 
     /** Her şeyi durdurur ve Wi-Fi kilitlerini bırakır. */
@@ -263,7 +306,9 @@ class KShareEngine(context: Context, var deviceName: String) {
             when (payload.type) {
                 Payload.Type.BYTES -> payload.asBytes()?.let { bytes ->
                     val s = String(bytes)
-                    if (s.startsWith("FASTADDR|")) {
+                    if (s == CANCEL_MSG) {
+                        onRemoteCancel()
+                    } else if (s.startsWith("FASTADDR|")) {
                         val p = s.split("|")
                         val port = p.getOrNull(2)?.toIntOrNull()
                         if (p.size >= 4 && port != null) fastAddr?.complete(FastAddr(p[1], port, p[3]))
@@ -579,6 +624,8 @@ class KShareEngine(context: Context, var deviceName: String) {
             ?: "dosya"
 
     private fun fail(message: String?) {
+        // İptalin kendisinin yol açtığı hatalar (soket kapandı, payload iptal edildi) gösterilmez
+        if (System.currentTimeMillis() - cancelAt < 2500) return
         _state.update { it.copy(error = message ?: "Bilinmeyen hata") }
     }
 
@@ -586,6 +633,7 @@ class KShareEngine(context: Context, var deviceName: String) {
         const val SERVICE_ID = "com.kshare.v1"
         const val TOKEN_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789"
         const val TYPE_TAG = "~k:"
+        const val CANCEL_MSG = "KSHARE_CANCEL"
         val STRATEGY: Strategy = Strategy.P2P_POINT_TO_POINT
     }
 }
