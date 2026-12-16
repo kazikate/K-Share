@@ -310,14 +310,14 @@ private fun TransformingLazyColumnItemScope.KHeader(spec: TransformationSpec, te
  * Küçültürsen pill ve altındaki her şey yukarı çıkar. 0.dp = en yukarı; ama yuvarlak ekran
  * pill'in üst köşelerini kırpmaya başlar (6.dp civarının altında).
  */
-private val HomeTopGap = 13.dp
+private val HomeTopGap = 14.dp
 
 /**
  * Başlık pill'i ile altındaki "Gönder" butonu arasındaki boşluk.
  * Sadece pill yukarı çıksın, butonlar yerinde kalsın istersen HomeTopGap'i ne kadar küçülttüysen
  * bunu o kadar büyüt.
  */
-private val TitleBottomGap = 4.5.dp
+private val TitleBottomGap = 3.5.dp
 
 /**
  * Ana ekran başlığı: dönerek yaylanan şekilli rozet + renkli pill içinde "K-Share" ve sürüm.
