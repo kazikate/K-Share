@@ -742,7 +742,7 @@ private fun WearBadge(phase: WPhase, progress: Float, k: Float) {
         }
         Box(
             Modifier
-                .size(148.dp * k)
+                .size(112.dp * k)
                 .graphicsLayer { scaleX = pop.value; scaleY = pop.value },
             contentAlignment = Alignment.Center,
         ) {
@@ -761,7 +761,7 @@ private fun WearBadge(phase: WPhase, progress: Float, k: Float) {
                 label = "glyph",
             ) { d ->
                 if (d) {
-                    Icon(Icons.Filled.Check, contentDescription = null, tint = content, modifier = Modifier.size(70.dp * k))
+                    Icon(Icons.Filled.Check, contentDescription = null, tint = content, modifier = Modifier.size(64.dp * k))
                 } else {
                     PhoneGlyph(72.dp * k, content, container)
                 }
@@ -775,12 +775,12 @@ private fun WearErrorBadge(k: Float) {
     val scheme = MaterialTheme.colorScheme
     Box(
         Modifier
-            .size(148.dp * k) // kırmızı rozet (ilk değer 106)
+            .size(112.dp * k) // kırmızı rozet (ilk değer 106)
             .clip(PolygonShape(badgePolygon))
             .background(scheme.errorContainer),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(Icons.Filled.Close, contentDescription = null, tint = scheme.onErrorContainer, modifier = Modifier.size(70.dp * k)) // çarpı (ilk değer 50)
+        Icon(Icons.Filled.Close, contentDescription = null, tint = scheme.onErrorContainer, modifier = Modifier.size(64.dp * k)) // çarpı (ilk değer 50)
     }
 }
 
