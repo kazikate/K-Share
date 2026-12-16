@@ -21,10 +21,11 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.rememberScrollableState
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -33,6 +34,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -44,8 +46,10 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -65,6 +69,8 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -76,6 +82,8 @@ import androidx.graphics.shapes.CornerRounding
 import androidx.graphics.shapes.Morph
 import androidx.graphics.shapes.RoundedPolygon
 import androidx.graphics.shapes.star
+import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
+import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
 import androidx.wear.compose.material3.EdgeButton
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.MaterialTheme
@@ -85,7 +93,6 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.first
 
 enum class WPhase { Searching, NotFound, Found, Connecting, Sending, Done }
 
@@ -338,9 +345,10 @@ private fun mix(a: Float, b: Float, t: Float): Float = a + (b - a) * t
 /**
  * İkon + yazı + (kaydırınca çıkan) Wi-Fi edge butonu.
  *
- * Görünmez bir [ScrollState] kaydırma eksenidir; ikon ve yazı bu kaydırma miktarına göre çizim
- * aşamasında (graphicsLayer) konumlanır, yani kaydırırken yeniden kompozisyon olmaz.
- * Edge butonu ScreenScaffold çizer, böylece M3 Expressive giriş animasyonuna sahiptir.
+ * Parmak hareketi [scrolled] değerini (px) değiştirir; ikon ve yazı bu değere göre çizim aşamasında
+ * (graphicsLayer) konumlanır, yani kaydırırken yeniden kompozisyon olmaz. Arkadaki görünmez
+ * TransformingLazyColumn aynı miktarda kaydırılır; böylece ScreenScaffold'un edge butonu kendi
+ * M3 Expressive giriş animasyonuyla (liste sonuna gelince) belirir.
  *
  *  - [wifiEnabled]: parmakla kaydırıp Wi-Fi butonunu çıkarmaya izin verir.
  *  - [compact]: ikon/yazı, buton çıkmış haldeki yukarı konuma yaylanarak oturur (aktarım sırasında,
@@ -362,35 +370,44 @@ internal fun HeroListScreen(
     overlay: @Composable BoxScope.() -> Unit = {},
 ) {
     val ctx = LocalContext.current
-    val scrollState = rememberScrollState()
+    val listState = rememberTransformingLazyColumnState()
     val settle = spring<Float>(dampingRatio = 0.85f, stiffness = 260f)
     val dockAnim = animateFloatAsState(if (dock) 1f else 0f, settle, label = "heroDock")
     val compactAnim = animateFloatAsState(if (compact) 1f else 0f, settle, label = "heroCompact")
     val wifiAnim = animateFloatAsState(if (wifiEnabled && !dock) 1f else 0f, tween(220), label = "heroWifi")
 
-    /** 0 = hiç kaydırılmadı, 1 = sonuna kadar kaydırıldı. */
-    fun reveal(): Float {
-        val m = scrollState.maxValue
-        return if (m <= 0 || m == Int.MAX_VALUE) 0f else (scrollState.value.toFloat() / m).coerceIn(0f, 1f)
+    // Kaydırma miktarı (px): 0 .. range. Tüm hareket bu değere bağlıdır.
+    val scrolled = remember { mutableFloatStateOf(0f) }
+    val range = remember { mutableFloatStateOf(1f) }
+    val scrollState = rememberScrollableState { delta ->
+        val old = scrolled.floatValue
+        val new = (old - delta).coerceIn(0f, range.floatValue)
+        scrolled.floatValue = new
+        old - new // tüketilen miktar (delta ile aynı işaretli)
     }
+
+    /** 0 = hiç kaydırılmadı, 1 = sonuna kadar kaydırıldı. */
+    fun reveal(): Float = (scrolled.floatValue / range.floatValue).coerceIn(0f, 1f)
     val edgeEnabled by remember { derivedStateOf { reveal() > 0.12f } }
     val atEnd by remember { derivedStateOf { reveal() >= 0.5f } }
 
     // Gelen istek gelince ya da Wi-Fi butonu devre dışı kalınca kaydırma başa döner
     LaunchedEffect(dock, wifiEnabled) {
-        if ((dock || !wifiEnabled) && scrollState.value > 0) scrollState.animateScrollTo(0, settle)
+        if ((dock || !wifiEnabled) && scrolled.floatValue > 0f) {
+            scrollState.animateScrollBy(scrolled.floatValue, settle)
+        }
     }
     // Bluetooth'a düşünce buton kendiliğinden çıkar
     LaunchedEffect(autoReveal) {
         if (autoReveal) {
-            snapshotFlow { scrollState.maxValue }.first { it in 1 until Int.MAX_VALUE }
             delay(300)
-            scrollState.animateScrollTo(scrollState.maxValue, settle)
+            val remaining = range.floatValue - scrolled.floatValue
+            if (remaining > 0f) scrollState.animateScrollBy(-remaining, settle)
         }
     }
 
     ScreenScaffold(
-        scrollState = scrollState,
+        scrollState = listState,
         scrollIndicator = {},
         edgeButton = {
             EdgeButton(
@@ -406,12 +423,37 @@ internal fun HeroListScreen(
     ) { _ ->
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val hPx = constraints.maxHeight.toFloat()
+            val rangePx = hPx * REVEAL_RANGE
+            val itemH = maxHeight * (1f + REVEAL_RANGE)
+            SideEffect { range.floatValue = rangePx }
+
             /** Konum/ölçek ilerlemesi: kaydırmadan ya da compact modundan hangisi büyükse. */
             fun progress(): Float = maxOf(reveal(), compactAnim.value)
 
-            // Görünmez kaydırma ekseni: içerik yüksekliği = ekran + REVEAL_RANGE
-            Column(Modifier.fillMaxSize().verticalScroll(scrollState, enabled = false)) {
-                Spacer(Modifier.fillMaxWidth().height(maxHeight * (1f + REVEAL_RANGE)))
+            // Görünmez sürücü liste: kaydırma miktarını aynen yansıtır (edge butonu bu belirletir)
+            LaunchedEffect(rangePx) {
+                var applied = 0f
+                snapshotFlow { scrolled.floatValue }.collect { s ->
+                    val d = if (s >= rangePx - 0.5f) 100_000f else s - applied
+                    if (d != 0f) applied += listState.scrollBy(d)
+                }
+            }
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    // Dokunuşları listeye ulaştırma: kaydırmayı yalnızca aşağıdaki katman yönetir
+                    .pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                event.changes.forEach { it.consume() }
+                            }
+                        }
+                    },
+            ) {
+                TransformingLazyColumn(state = listState, contentPadding = PaddingValues(0.dp)) {
+                    item { Spacer(Modifier.fillMaxWidth().height(itemH)) }
+                }
             }
 
             Box(
@@ -421,7 +463,6 @@ internal fun HeroListScreen(
                         state = scrollState,
                         orientation = Orientation.Vertical,
                         enabled = wifiEnabled && !dock,
-                        reverseDirection = true,
                     ),
             ) {
                 // ikon
