@@ -2,6 +2,8 @@
 
 package com.kshare.phone
 
+import android.app.Activity
+import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -11,9 +13,12 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -28,6 +33,7 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -88,9 +94,36 @@ fun PhoneApp(vm: KShareViewModel) {
     val permLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { granted = KSharePermissions.granted(ctx) }
+    // Cihaza dosya seçmeden dokunulduysa: dosyalar seçilince bağlantı kendiliğinden başlar
+    var pendingPeer by remember { mutableStateOf<Peer?>(null) }
     val picker = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenMultipleDocuments(),
-    ) { uris -> if (uris.isNotEmpty()) vm.setSelected(uris) }
+        ActivityResultContracts.StartActivityForResult(),
+    ) { res ->
+        val data = res.data
+        val uris = if (res.resultCode == Activity.RESULT_OK && data != null) pickedUris(data) else emptyList()
+        val peer = pendingPeer
+        pendingPeer = null
+        if (uris.isNotEmpty()) {
+            vm.setSelected(uris)
+            if (peer != null) {
+                // Seçim sürerken cihaz kaybolduysa gönderim başlamaz; listeden tekrar seçilir
+                val live = vm.state.value.peers.firstOrNull { it.id == peer.id }
+                if (live != null) {
+                    chosen = live
+                    vm.sendTo(live)
+                }
+            }
+        }
+    }
+    /** Galeri, Dosyalar, Drive vb. dosya sağlayabilen tüm uygulamaları listeleyen seçici. */
+    fun launchPicker() {
+        val get = Intent(Intent.ACTION_GET_CONTENT).apply {
+            type = "*/*"
+            addCategory(Intent.CATEGORY_OPENABLE)
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        }
+        picker.launch(Intent.createChooser(get, "Dosya seç"))
+    }
 
     LaunchedEffect(Unit) { if (!granted) permLauncher.launch(KSharePermissions.required()) }
     LaunchedEffect(granted, tab) {
@@ -172,12 +205,39 @@ fun PhoneApp(vm: KShareViewModel) {
             }
         },
         floatingActionButton = {
-            if (tab == Tab.Send && (phase == Phase.Searching || phase == Phase.NotFound || phase == Phase.Found)) {
-                ExtendedFloatingActionButton(
-                    onClick = { picker.launch(arrayOf("*/*")) },
-                    icon = { Icon(Icons.Filled.Add, contentDescription = null) },
-                    text = { Text(if (selected.isEmpty()) "Dosya seç" else "Dosya ekle") },
-                )
+            val pickVisible = tab == Tab.Send &&
+                (phase == Phase.Searching || phase == Phase.NotFound || phase == Phase.Found)
+            val cancelVisible = (tab == Tab.Send && (phase == Phase.Connecting || phase == Phase.Sending)) ||
+                (tab == Tab.Receive && state.stage == Stage.Transferring &&
+                    (state.transfers.isEmpty() || state.transfers.any { !it.finished }))
+            Box {
+                AnimatedVisibility(
+                    visible = pickVisible,
+                    enter = scaleIn() + fadeIn(),
+                    exit = scaleOut() + fadeOut(),
+                ) {
+                    ExtendedFloatingActionButton(
+                        onClick = { launchPicker() },
+                        icon = { Icon(Icons.Filled.Add, contentDescription = null) },
+                        text = { Text(if (selected.isEmpty()) "Dosya seç" else "Dosya ekle") },
+                    )
+                }
+                AnimatedVisibility(
+                    visible = cancelVisible,
+                    enter = scaleIn() + fadeIn(),
+                    exit = scaleOut() + fadeOut(),
+                ) {
+                    ExtendedFloatingActionButton(
+                        onClick = {
+                            chosen = null
+                            vm.cancel()
+                        },
+                        icon = { Icon(Icons.Filled.Close, contentDescription = null) },
+                        text = { Text("İptal et") },
+                        containerColor = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    )
+                }
             }
         },
     ) { pad ->
@@ -227,7 +287,8 @@ fun PhoneApp(vm: KShareViewModel) {
                                 needsFiles = selected.isEmpty(),
                                 onPeer = { p ->
                                     if (selected.isEmpty()) {
-                                        picker.launch(arrayOf("*/*"))
+                                        pendingPeer = p
+                                        launchPicker()
                                     } else {
                                         chosen = p
                                         vm.sendTo(p)
@@ -279,6 +340,13 @@ fun PhoneApp(vm: KShareViewModel) {
             onDismiss = { showName = false },
         )
     }
+}
+
+/** Seçiciden dönen tek ya da çoklu dosya adreslerini listeler. */
+private fun pickedUris(data: Intent): List<Uri> {
+    val clip = data.clipData
+    if (clip != null) return (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).uri }
+    return listOfNotNull(data.data)
 }
 
 private fun LazyListScope.receiveItems(state: ShareState, deviceName: String) {
