@@ -356,6 +356,8 @@ private fun mix(a: Float, b: Float, t: Float): Float = a + (b - a) * t
  *  - [autoReveal]: Wi-Fi butonu kendiliğinden çıkar (Bluetooth'a düşünce).
  *  - [dock]: gelen istek hali; kaydırma kapanır, ikon %58'e küçülür.
  *  - [onCancel]: verilirse altta yuvarlak iptal düğmesi gösterilir (Wi-Fi butonu çıkınca gizlenir).
+ *  - [endScale]/[endCenterY]: yukarı oturmuş (buton çıkmış / compact) halin ikon ölçeği ve merkezi.
+ *    Halkalı ikon (bağlanma/gönderme) daha büyük göründüğü için yazıya binmesin diye daha küçük verilir.
  */
 @Composable
 internal fun HeroListScreen(
@@ -367,6 +369,8 @@ internal fun HeroListScreen(
     autoReveal: Boolean = false,
     onCancel: (() -> Unit)? = null,
     onIconTap: (() -> Unit)? = null,
+    endScale: Float = ICON_SCALE_END,
+    endCenterY: Float = ICON_Y_END,
     overlay: @Composable BoxScope.() -> Unit = {},
 ) {
     val ctx = LocalContext.current
@@ -482,8 +486,8 @@ internal fun HeroListScreen(
                         .graphicsLayer {
                             val f = progress()
                             val d = dockAnim.value
-                            val centerY = mix(mix(ICON_Y_REST, ICON_Y_END, f), ICON_Y_DOCK, d) * hPx
-                            val sc = mix(mix(1f, ICON_SCALE_END, f), ICON_SCALE_DOCK, d)
+                            val centerY = mix(mix(ICON_Y_REST, endCenterY, f), ICON_Y_DOCK, d) * hPx
+                            val sc = mix(mix(1f, endScale, f), ICON_SCALE_DOCK, d)
                             translationY = centerY - size.height / 2f
                             scaleX = sc
                             scaleY = sc
@@ -564,6 +568,9 @@ fun WearPeerStage(
                 autoReveal = slow,
                 onCancel = if (transferring) onCancel else null,
                 onIconTap = if (phase == WPhase.Found) onTap else null,
+                // Halka (ilerleme) ikonun dışına taştığı için aktarım sırasında ikon biraz küçük ve yukarıda durur
+                endScale = if (transferring) 0.70f else ICON_SCALE_END,
+                endCenterY = if (transferring) 0.24f else ICON_Y_END,
             )
         }
     }
