@@ -278,9 +278,9 @@ private fun ListScreen(
             scaffoldPadding
         } else {
             PaddingValues(
-                start = scaffoldPadding.calculateStartPadding(LayoutDirection.Ltr),
+                start = scaffoldPadding.calculateLeftPadding(LayoutDirection.Ltr),
                 top = topPadding,
-                end = scaffoldPadding.calculateEndPadding(LayoutDirection.Ltr),
+                end = scaffoldPadding.calculateRightPadding(LayoutDirection.Ltr),
                 bottom = scaffoldPadding.calculateBottomPadding(),
             )
         }
