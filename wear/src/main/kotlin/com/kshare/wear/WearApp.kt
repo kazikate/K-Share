@@ -11,6 +11,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -25,6 +26,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -62,6 +64,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -87,6 +90,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumnItemScope
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumnScope
+import androidx.wear.compose.foundation.lazy.TransformingLazyColumnState
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
 import androidx.wear.compose.material3.*
 import androidx.wear.compose.material3.lazy.TransformationSpec
@@ -208,12 +212,14 @@ fun WearApp(vm: KShareViewModel) {
                     onPick = vm::sendTo,
                     onRetry = { vm.startSending() },
                     onDone = { vm.stop(); vm.clearSelected(); screen = Screen.Home },
+                    onCancel = vm::cancel,
                 )
                 Screen.Receive -> ReceiveScreen(
                     state = state,
                     name = name,
                     onAccept = vm::accept,
                     onDecline = vm::decline,
+                    onCancel = vm::cancel,
                 )
                 Screen.Files -> FilesScreen(
                     onSendUris = { uris -> vm.setSelected(uris); screen = Screen.Peers },
@@ -257,9 +263,9 @@ private fun <T> rememberThrottled(value: T, periodMs: Long): T {
 @Composable
 private fun ListScreen(
     edgeButton: (@Composable BoxScope.() -> Unit)? = null,
+    listState: TransformingLazyColumnState = rememberTransformingLazyColumnState(),
     content: TransformingLazyColumnScope.(TransformationSpec) -> Unit,
 ) {
-    val listState = rememberTransformingLazyColumnState()
     val spec = rememberTransformationSpec()
     // Liste sonunda boşluk: en alttaki öğe ortaya kadar kayabilsin
     val trailing = (LocalConfiguration.current.screenHeightDp * 0.38f).dp
@@ -287,9 +293,9 @@ private fun TransformingLazyColumnItemScope.KHeader(spec: TransformationSpec, te
 
 /**
  * Ana ekran başlık kutusunun yüksekliği. Küçültürsen Gönder / Al butonları yukarı çıkar,
- * büyütürsen aşağı iner (eski değer 64.dp). Başlık pill'i kutunun üstüne hizalıdır.
+ * büyütürsen aşağı iner (ilk değer 64.dp, sonra 56.dp). Başlık pill'i kutunun üstüne hizalıdır.
  */
-private val TitleBoxHeight = 56.dp
+private val TitleBoxHeight = 50.dp
 
 /**
  * Ana ekran başlığı: dönerek yaylanan şekilli rozet + renkli pill içinde "K-Share" ve sürüm.
@@ -318,11 +324,11 @@ private fun TransformingLazyColumnItemScope.KTitle(@Suppress("UNUSED_PARAMETER")
     ) {
         Row(
             Modifier
-                .padding(top = 7.dp)
+                .padding(top = 6.dp)
                 .graphicsLayer { scaleX = pop.value; scaleY = pop.value }
                 .clip(RoundedCornerShape(50))
                 .background(scheme.primaryContainer)
-                .padding(start = 7.dp, end = 16.dp, top = 6.dp, bottom = 6.dp),
+                .padding(start = 7.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
@@ -473,14 +479,26 @@ private fun TransformingLazyColumnItemScope.FilePill(spec: TransformationSpec, t
  * Wi-Fi edge butonu sadece aktarım sürerken çıkar, bitince görünmez.
  */
 @Composable
-private fun TransferView(live: ShareState) {
+private fun TransferView(live: ShareState, onCancel: () -> Unit) {
     val ctx = LocalContext.current
     // Aktarım sırasında durum çok sık gelir; listeyi 200 ms'de bir güncelle ki kaydırma/edge buton akıcı kalsın
     val state = rememberThrottled(live, 200L)
-    // Her yeniden kompozisyonda yeni lambda üretmemek için hatırlanır (edge buton sürekli yeniden kurulmasın)
-    val wifi = remember(ctx) { wifiEdge(ctx) }
+    val listState = rememberTransformingLazyColumnState()
     val active = state.stage == Stage.Transferring && state.transfers.any { !it.finished }
     val allDone = state.transfers.isNotEmpty() && state.transfers.all { it.finished }
+
+    // Wi-Fi butonu yalnızca Bluetooth'a düşünce (yavaşlayınca) çıkar. Lambda yalnızca durum değişince yenilenir.
+    val slowActive = state.isSlow && active
+    val wifi = remember(ctx, slowActive) { wifiEdge(ctx, slowActive) }
+    val atEnd by remember { derivedStateOf { !listState.canScrollForward } }
+    val screenPx = ctx.resources.displayMetrics.heightPixels.toFloat()
+    // Bluetooth'a düşünce liste kendiliğinden sona kayar, Wi-Fi butonu belirir
+    LaunchedEffect(slowActive) {
+        if (slowActive) {
+            delay(500)
+            listState.animateScrollBy(screenPx * 0.8f, tween(durationMillis = 700, easing = LinearEasing))
+        }
+    }
 
     // Bitince çubuk önce %100'e dolar, sonra kaybolur. State olarak tutulur: sadece çubuk yeniden çizilir.
     val progress = animateFloatAsState(
@@ -508,7 +526,7 @@ private fun TransferView(live: ShareState) {
 
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().padding(9.dp)) {
-            ListScreen(edgeButton = if (active) wifi else null) { spec ->
+            ListScreen(edgeButton = wifi, listState = listState) { spec ->
                 item { KHeader(spec, headerText) }
                 if (state.isSlow && active) {
                     item {
@@ -528,6 +546,13 @@ private fun TransferView(live: ShareState) {
         Pop(visible = showBar, enter = fadeIn(), exit = fadeOut()) {
             BezelProgress(progress = { progress.value }, modifier = Modifier.fillMaxSize())
         }
+        // İptal: Wi-Fi butonu görünürken (liste sonunda, Bluetooth) yerini ona bırakır
+        Pop(
+            visible = active && !(slowActive && atEnd),
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp),
+            enter = fadeIn() + scaleIn(animationSpec = spring(dampingRatio = 0.5f, stiffness = 400f), initialScale = 0.3f),
+            exit = fadeOut() + scaleOut(targetScale = 0.3f),
+        ) { CancelFab(onClick = onCancel) }
     }
 }
 
@@ -663,6 +688,7 @@ private fun PeersScreen(
     onPick: (Peer) -> Unit,
     onRetry: () -> Unit,
     onDone: () -> Unit,
+    onCancel: () -> Unit,
 ) {
     var chosen by remember { mutableStateOf<Peer?>(null) }
     var timedOut by remember { mutableStateOf(false) }
@@ -705,6 +731,8 @@ private fun PeersScreen(
             onTap = { state.peers.firstOrNull()?.let { chosen = it; onPick(it) } },
             onRetry = { chosen = null; searchKey++; onRetry() },
             onDone = onDone,
+            // İptal: aktarım durur, cihaz aramaya geri dönülür (seçili dosyalar korunur)
+            onCancel = { chosen = null; searchKey++; onCancel() },
         )
     }
 }
@@ -714,9 +742,17 @@ private fun PeersScreen(
  * küçülüp yukarı oturur, yazı kayarak değişir, yuvarlak ✕ / ✓ butonları alttan gelir.
  */
 @Composable
-private fun ReceiveScreen(state: ShareState, name: String, onAccept: () -> Unit, onDecline: () -> Unit) {
+private fun ReceiveScreen(
+    state: ShareState,
+    name: String,
+    onAccept: () -> Unit,
+    onDecline: () -> Unit,
+    onCancel: () -> Unit,
+) {
     val inc = state.incoming
     val hasTransfers = state.transfers.isNotEmpty()
+    // Kabul edildi, dosyalar henüz başlamadı: yukarı oturmuş ikon + iptal düğmesi
+    val connecting = state.stage == Stage.Transferring && !hasTransfers && inc == null
     Box(Modifier.fillMaxSize()) {
         Pop(
             visible = !hasTransfers,
@@ -724,14 +760,16 @@ private fun ReceiveScreen(state: ShareState, name: String, onAccept: () -> Unit,
             exit = fadeOut(tween(250)) + scaleOut(animationSpec = tween(350), targetScale = 0.3f),
         ) {
             HeroListScreen(
-                showWifi = true,
                 icon = {
                     Box(Modifier.size(150.dp), contentAlignment = Alignment.Center) {
                         ExpressiveLoader(Modifier.size(120.dp))
                     }
                 },
-                text = { ReceiveText(name, inc) },
+                text = { ReceiveText(name, inc, connecting) },
+                wifiEnabled = !connecting,
                 dock = inc != null,
+                compact = connecting,
+                onCancel = if (connecting) onCancel else null,
                 overlay = { IncomingButtons(inc, onAccept, onDecline) },
             )
         }
@@ -741,12 +779,12 @@ private fun ReceiveScreen(state: ShareState, name: String, onAccept: () -> Unit,
             enter = fadeIn(tween(350, delayMillis = 150)) +
                 scaleIn(animationSpec = tween(350, delayMillis = 150), initialScale = 0.85f),
             exit = fadeOut(),
-        ) { TransferView(live = state) }
+        ) { TransferView(live = state, onCancel = onCancel) }
     }
 }
 
 @Composable
-private fun ReceiveText(name: String, inc: IncomingRequest?) {
+private fun ReceiveText(name: String, inc: IncomingRequest?, connecting: Boolean) {
     AnimatedContent(
         targetState = inc,
         transitionSpec = {
@@ -757,7 +795,7 @@ private fun ReceiveText(name: String, inc: IncomingRequest?) {
     ) { i ->
         if (i == null) {
             Text(
-                "Görünürsün\n$name",
+                if (connecting) "Bağlanıyor…" else "Görünürsün\n$name",
                 textAlign = TextAlign.Center,
                 maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
