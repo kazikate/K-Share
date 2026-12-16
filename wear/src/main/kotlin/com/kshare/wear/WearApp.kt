@@ -64,7 +64,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -84,6 +83,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -265,13 +265,25 @@ private fun ListScreen(
     edgeButton: (@Composable BoxScope.() -> Unit)? = null,
     listState: TransformingLazyColumnState = rememberTransformingLazyColumnState(),
     trailingSpace: Dp? = null,
+    topPadding: Dp? = null,
     content: TransformingLazyColumnScope.(TransformationSpec) -> Unit,
 ) {
     val spec = rememberTransformationSpec()
     // Liste sonunda boşluk: en alttaki öğe ortaya kadar kayabilsin. 0.dp verilirse boşluk olmaz ve
     // içerik ekrana sığıyorsa liste hiç kaymaz.
     val trailing = trailingSpace ?: (LocalConfiguration.current.screenHeightDp * 0.38f).dp
-    val body: @Composable (PaddingValues) -> Unit = { padding ->
+    val body: @Composable (PaddingValues) -> Unit = { scaffoldPadding ->
+        // topPadding verilirse scaffold'un üst boşluğunun yerine geçer
+        val padding = if (topPadding == null) {
+            scaffoldPadding
+        } else {
+            PaddingValues(
+                start = scaffoldPadding.calculateStartPadding(LayoutDirection.Ltr),
+                top = topPadding,
+                end = scaffoldPadding.calculateEndPadding(LayoutDirection.Ltr),
+                bottom = scaffoldPadding.calculateBottomPadding(),
+            )
+        }
         TransformingLazyColumn(state = listState, contentPadding = padding) {
             content(this, spec)
             if (trailing > 0.dp) item { Spacer(Modifier.height(trailing)) }
@@ -294,10 +306,18 @@ private fun TransformingLazyColumnItemScope.KHeader(spec: TransformationSpec, te
 }
 
 /**
- * Ana ekran başlık kutusunun yüksekliği. Küçültürsen Gönder / Al butonları yukarı çıkar,
- * büyütürsen aşağı iner (ilk değer 64.dp, sonra 56.dp). Başlık pill'i kutunun üstüne hizalıdır.
+ * Ana sayfada başlık pill'inin ÜSTÜNDEKİ siyah boşluk (ekran kenarı ile pill arası).
+ * Küçültürsen pill ve altındaki her şey yukarı çıkar. 0.dp = en yukarı; ama yuvarlak ekran
+ * pill'in üst köşelerini kırpmaya başlar (6.dp civarının altında).
  */
-private val TitleBoxHeight = 42.dp
+private val HomeTopGap = 3.dp
+
+/**
+ * Başlık pill'i ile altındaki "Gönder" butonu arasındaki boşluk.
+ * Sadece pill yukarı çıksın, butonlar yerinde kalsın istersen HomeTopGap'i ne kadar küçülttüysen
+ * bunu o kadar büyüt.
+ */
+private val TitleBottomGap = 6.dp
 
 /**
  * Ana ekran başlığı: dönerek yaylanan şekilli rozet + renkli pill içinde "K-Share" ve sürüm.
@@ -321,12 +341,11 @@ private fun TransformingLazyColumnItemScope.KTitle(@Suppress("UNUSED_PARAMETER")
         pop.animateTo(1f, spring(dampingRatio = 0.45f, stiffness = 300f))
     }
     Box(
-        Modifier.fillMaxWidth().height(TitleBoxHeight),
+        Modifier.fillMaxWidth().padding(bottom = TitleBottomGap),
         contentAlignment = Alignment.TopCenter,
     ) {
         Row(
             Modifier
-                .padding(top = 6.dp)
                 .graphicsLayer { scaleX = pop.value; scaleY = pop.value }
                 .clip(RoundedCornerShape(50))
                 .background(scheme.primaryContainer)
@@ -492,7 +511,6 @@ private fun TransferView(live: ShareState, onCancel: () -> Unit) {
     // Wi-Fi butonu yalnızca Bluetooth'a düşünce (yavaşlayınca) çıkar. Lambda yalnızca durum değişince yenilenir.
     val slowActive = state.isSlow && active
     val wifi = remember(ctx, slowActive) { wifiEdge(ctx, slowActive) }
-    val atEnd by remember { derivedStateOf { !listState.canScrollForward } }
     val screenPx = ctx.resources.displayMetrics.heightPixels.toFloat()
     // Bluetooth'a düşünce liste kendiliğinden sona kayar, Wi-Fi butonu belirir
     LaunchedEffect(slowActive) {
@@ -550,9 +568,9 @@ private fun TransferView(live: ShareState, onCancel: () -> Unit) {
         Pop(visible = showBar, enter = fadeIn(), exit = fadeOut()) {
             BezelProgress(progress = { progress.value }, modifier = Modifier.fillMaxSize())
         }
-        // İptal: Wi-Fi butonu görünürken (liste sonunda, Bluetooth) yerini ona bırakır
+        // İptal: Bluetooth'a düşünce (Wi-Fi butonu çıkarken) geri çekilir, üst üste binmez
         Pop(
-            visible = active && !(slowActive && atEnd),
+            visible = active && !slowActive,
             // Çerçevedeki ilerleme çubuğuna yapışmasın diye biraz yukarıda
             modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp),
             enter = fadeIn() + scaleIn(animationSpec = spring(dampingRatio = 0.5f, stiffness = 400f), initialScale = 0.3f),
@@ -606,7 +624,7 @@ private fun HomeScreen(
     onFiles: () -> Unit,
     onName: () -> Unit,
 ) {
-    ListScreen { spec ->
+    ListScreen(topPadding = HomeTopGap) { spec ->
         item { KTitle(spec) }
         item {
             KButton(
