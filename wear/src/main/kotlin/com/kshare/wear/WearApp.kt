@@ -788,10 +788,10 @@ private fun ReceiveScreen(
                         ExpressiveLoader(Modifier.size(120.dp))
                     }
                 },
-                text = { ReceiveText(name, inc, connecting) },
+                text = { ReceiveText(name, inc, connecting, state.error) },
                 wifiEnabled = !connecting,
                 dock = inc != null,
-                compact = connecting,
+                compact = connecting || (state.error != null && inc == null),
                 onCancel = if (connecting) onCancel else null,
                 overlay = { IncomingButtons(inc, onAccept, onDecline) },
             )
@@ -807,7 +807,7 @@ private fun ReceiveScreen(
 }
 
 @Composable
-private fun ReceiveText(name: String, inc: IncomingRequest?, connecting: Boolean) {
+private fun ReceiveText(name: String, inc: IncomingRequest?, connecting: Boolean, error: String?) {
     AnimatedContent(
         targetState = inc,
         transitionSpec = {
@@ -817,13 +817,27 @@ private fun ReceiveText(name: String, inc: IncomingRequest?, connecting: Boolean
         label = "recvText",
     ) { i ->
         if (i == null) {
-            Text(
-                if (connecting) "Bağlanıyor…" else "Görünürsün\n$name",
-                textAlign = TextAlign.Center,
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 28.dp),
-            )
+            Column(
+                Modifier.padding(horizontal = 28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    if (connecting) "Bağlanıyor…" else "Görünürsün\n$name",
+                    textAlign = TextAlign.Center,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                // Uyarılar (bağlantı koptu, iptal edildi...) telefondaki gibi kırmızı tonunda
+                if (error != null && !connecting) {
+                    Text(
+                        error,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                    )
+                }
+            }
         } else {
             Column(
                 Modifier.padding(horizontal = 26.dp),
