@@ -42,8 +42,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.wear.ambient.AmbientLifecycleObserver
+import androidx.wear.compose.material3.ColorScheme
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.Text
+import androidx.wear.compose.material3.dynamicColorScheme
 import com.kshare.core.KSharePermissions
 import com.kshare.core.KShareViewModel
 import com.kshare.core.ShareState
@@ -96,7 +98,8 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            MaterialTheme {
+            val scheme = dynamicColorScheme(this@MainActivity) ?: ColorScheme()
+            MaterialTheme(colorScheme = scheme) {
                 val state by vm.state.collectAsStateWithLifecycle()
                 val deviceName by vm.deviceNameFlow.collectAsStateWithLifecycle()
 
