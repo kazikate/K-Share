@@ -1,15 +1,14 @@
 package com.kshare.wear
 
 import android.os.Bundle
+import android.text.format.DateFormat
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -28,16 +27,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -82,9 +76,16 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme {
                 val state by vm.state.collectAsStateWithLifecycle()
+                val deviceName by vm.deviceNameFlow.collectAsStateWithLifecycle()
                 Box(Modifier.fillMaxSize()) {
                     WearApp(vm)
-                    if (ambient) AmbientScreen(state = state, tick = ambientTick)
+                    if (ambient) {
+                        AmbientScreen(
+                            state = state,
+                            deviceName = deviceName,
+                            tick = ambientTick,
+                        )
+                    }
                 }
             }
         }
@@ -92,38 +93,52 @@ class MainActivity : ComponentActivity() {
 }
 
 /**
- * AOD ekranı: AMOLED siyah zemin, sönük ikon + saat.
- * Aktarım varsa altında durum ve ince ilerleme çubuğu gösterilir; yoksa ikisi tek durur.
+ * AOD ekranı: AMOLED siyah zemin, büyük Material You rozetli ikon ve altında büyük saat.
+ * Boştayken sadece ikon + saat görünür; Al, Ara, Bağlanıyor ve Aktarım modlarında durum da eklenir.
  */
 @Composable
-private fun AmbientScreen(state: ShareState, tick: Int) {
+private fun AmbientScreen(state: ShareState, deviceName: String, tick: Int) {
     val ctx = LocalContext.current
+    val scheme = MaterialTheme.colorScheme
     val dx = ((tick % 5) - 2) * 3
     val dy = (((tick / 5) % 5) - 2) * 3
 
     val timeText = remember(tick) {
-        SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+        val pattern = if (DateFormat.is24HourFormat(ctx)) "HH:mm" else "h:mm"
+        SimpleDateFormat(pattern, Locale.getDefault()).format(Date())
     }
 
     val activeTransfers = state.transfers.filter { !it.finished }
     val hasActiveTransfer = state.stage == Stage.Transferring && activeTransfers.isNotEmpty()
     val hasDoneTransfer = state.stage == Stage.Done ||
         (state.transfers.isNotEmpty() && activeTransfers.isEmpty())
-    val showTransfer = hasActiveTransfer || hasDoneTransfer
 
     val isSending = state.transfers.firstOrNull()?.sending == true
     val pct = (state.overall * 100).toInt().coerceIn(0, 100)
-    val statusText = when {
+
+    val statusText: String? = when {
+        state.incoming != null ->
+            ctx.getString(R.string.incoming_title, state.incoming!!.name)
         hasActiveTransfer && isSending ->
-            ctx.getString(R.string.stage_sending, "", pct).trim().ifEmpty { "%$pct" }
+            "${ctx.getString(R.string.home_send)} · ${ctx.getString(R.string.percent_format, pct)}"
         hasActiveTransfer ->
             ctx.getString(R.string.receiving_progress, pct)
-        else ->
+        state.stage == Stage.Connecting ||
+            (state.stage == Stage.Transferring && state.transfers.isEmpty()) ->
+            ctx.getString(R.string.connecting)
+        state.stage == Stage.Advertising ->
+            ctx.getString(R.string.visible_as, deviceName).replace('\n', ' · ')
+        state.stage == Stage.Discovering ->
+            ctx.getString(R.string.stage_searching)
+        hasDoneTransfer ->
             ctx.getString(R.string.done)
+        else -> null
     }
 
-    val dimFg = Color.White.copy(alpha = 0.62f)
-    val dimSub = Color.White.copy(alpha = 0.45f)
+    val dimTime = Color.White.copy(alpha = 0.80f)
+    val dimSub = Color.White.copy(alpha = 0.56f)
+    val badgeBg = scheme.primaryContainer.copy(alpha = 0.34f)
+    val badgeFg = scheme.primary.copy(alpha = 0.88f)
 
     Box(
         Modifier.fillMaxSize().background(Color.Black),
@@ -136,74 +151,59 @@ private fun AmbientScreen(state: ShareState, tick: Int) {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            Box(
+                Modifier
+                    .size(56.dp)
+                    .clip(PolygonShape(badgePolygon))
+                    .background(badgeBg),
+                contentAlignment = Alignment.Center,
             ) {
-                Box(
-                    Modifier
-                        .size(26.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.12f)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    AodLogoGlyph(glyphSize = 16.dp, color = dimFg)
-                }
-                Text(
-                    text = timeText,
-                    style = MaterialTheme.typography.titleLarge.copy(
-                        fontSize = 24.sp,
-                        fontWeight = FontWeight.Normal,
-                    ),
-                    color = dimFg,
-                    maxLines = 1,
-                )
+                AppGlyph(36.dp, badgeFg)
             }
 
-            if (showTransfer) {
-                Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(8.dp))
+
+            Text(
+                text = timeText,
+                style = MaterialTheme.typography.titleLarge.copy(
+                    fontSize = 44.sp,
+                    lineHeight = 46.sp,
+                    fontWeight = FontWeight.Light,
+                ),
+                color = dimTime,
+                maxLines = 1,
+            )
+
+            if (statusText != null) {
+                Spacer(Modifier.height(6.dp))
                 Text(
                     text = statusText,
                     style = MaterialTheme.typography.labelMedium,
                     color = dimSub,
                     textAlign = TextAlign.Center,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (hasActiveTransfer) {
-                    Spacer(Modifier.height(6.dp))
+            }
+
+            if (hasActiveTransfer) {
+                Spacer(Modifier.height(8.dp))
+                Box(
+                    Modifier
+                        .fillMaxWidth(0.58f)
+                        .height(3.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.14f)),
+                ) {
                     Box(
                         Modifier
-                            .fillMaxWidth(0.55f)
-                            .height(3.dp)
+                            .fillMaxHeight()
+                            .fillMaxWidth(state.overall.coerceIn(0f, 1f))
                             .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.14f)),
-                    ) {
-                        Box(
-                            Modifier
-                                .fillMaxHeight()
-                                .fillMaxWidth(state.overall.coerceIn(0f, 1f))
-                                .clip(CircleShape)
-                                .background(dimFg),
-                        )
-                    }
+                            .background(badgeFg),
+                    )
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun AodLogoGlyph(glyphSize: Dp, color: Color) {
-    Canvas(Modifier.size(glyphSize)) {
-        val w = size.width
-        val stroke = w * 0.15f
-        val inset = stroke / 2f + w * 0.1f
-        val d = w - inset * 2f
-        val tl = Offset(inset, inset)
-        val sz = Size(d, d)
-        drawArc(color, 200f, 100f, false, tl, sz, style = Stroke(stroke, cap = StrokeCap.Round))
-        drawArc(color, 20f, 100f, false, tl, sz, style = Stroke(stroke, cap = StrokeCap.Round))
-        drawCircle(color, radius = w * 0.095f, center = Offset(w / 2f, size.height / 2f))
     }
 }
