@@ -49,10 +49,14 @@ jobs:
           KSHARE_KEY_PASSWORD: ${{ secrets.KSHARE_KEY_PASSWORD }}
         run: gradle :phone:assembleDebug :wear:assembleDebug --stacktrace
 
-      - name: Upload APKs
+      - name: Upload Phone APK
         uses: actions/upload-artifact@v4
         with:
-          name: kshare-debug-${{ env.KSHARE_VERSION_NAME }}
-          path: |
-            phone/build/outputs/apk/debug/*.apk
-            wear/build/outputs/apk/debug/*.apk
+          name: K-Share-phone-debug
+          path: phone/build/outputs/apk/debug/*.apk
+
+      - name: Upload Watch APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: K-Share-watch-debug
+          path: wear/build/outputs/apk/debug/*.apk
