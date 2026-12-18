@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -36,10 +37,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.wear.ambient.AmbientLifecycleObserver
-import androidx.wear.compose.material3.LinearProgressIndicator
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.Text
 import com.kshare.core.KShareViewModel
@@ -116,9 +118,6 @@ private fun AmbientScreen(state: ShareState, tick: Int) {
             ctx.getString(R.string.stage_sending, "", pct).trim().ifEmpty { "%$pct" }
         hasActiveTransfer ->
             ctx.getString(R.string.receiving_progress, pct)
-        state.stage == Stage.Done ->
-            if (state.sentCount == 1) ctx.getString(R.string.stage_done_one, "").trim()
-            else ctx.getString(R.string.stage_done_many, "", state.sentCount).trim()
         else ->
             ctx.getString(R.string.done)
     }
@@ -152,7 +151,10 @@ private fun AmbientScreen(state: ShareState, tick: Int) {
                 }
                 Text(
                     text = timeText,
-                    style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Normal),
+                    style = MaterialTheme.typography.titleLarge.copy(
+                        fontSize = 24.sp,
+                        fontWeight = FontWeight.Normal,
+                    ),
                     color = dimFg,
                     maxLines = 1,
                 )
@@ -170,12 +172,21 @@ private fun AmbientScreen(state: ShareState, tick: Int) {
                 )
                 if (hasActiveTransfer) {
                     Spacer(Modifier.height(6.dp))
-                    LinearProgressIndicator(
-                        progress = { state.overall.coerceIn(0f, 1f) },
-                        modifier = Modifier.fillMaxWidth(0.55f).height(3.dp),
-                        color = dimFg,
-                        trackColor = Color.White.copy(alpha = 0.14f),
-                    )
+                    Box(
+                        Modifier
+                            .fillMaxWidth(0.55f)
+                            .height(3.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.14f)),
+                    ) {
+                        Box(
+                            Modifier
+                                .fillMaxHeight()
+                                .fillMaxWidth(state.overall.coerceIn(0f, 1f))
+                                .clip(CircleShape)
+                                .background(dimFg),
+                        )
+                    }
                 }
             }
         }
@@ -183,7 +194,7 @@ private fun AmbientScreen(state: ShareState, tick: Int) {
 }
 
 @Composable
-private fun AodLogoGlyph(glyphSize: androidx.compose.ui.unit.Dp, color: Color) {
+private fun AodLogoGlyph(glyphSize: Dp, color: Color) {
     Canvas(Modifier.size(glyphSize)) {
         val w = size.width
         val stroke = w * 0.15f
