@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="splash_background">#FFFFFBFE</color>
-    <color name="splash_badge">#FFEADDFF</color>
-    <color name="splash_glyph">#FF21005D</color>
+    <color name="splash_badge">#FF6750A4</color>
+    <color name="splash_glyph">#FFFFFFFF</color>
 </resources>
