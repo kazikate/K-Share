@@ -26,7 +26,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -355,7 +354,9 @@ internal fun WearInstallerScreen(
             exit = fadeOut(tween(120)),
         ) {
             val pkgName = parsed?.packageName
-            val launchable = remember(pkgName) { pkgName != null && ApkInstaller.canLaunch(ctx, pkgName) }
+            val launchable = remember(pkgName, phase) {
+                pkgName != null && ApkInstaller.canLaunch(ctx, pkgName)
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(22.dp)) {
                 RoundIconButton(
                     icon = Icons.Filled.Check,
@@ -407,20 +408,12 @@ private fun AppIconBadge(
     val scheme = MaterialTheme.colorScheme
     val bmp = parsed?.icon
     if (bmp != null) {
-        Box(
-            modifier
-                .size(58.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(scheme.surfaceContainer),
-            contentAlignment = Alignment.Center,
-        ) {
-            Image(
-                bitmap = bmp.asImageBitmap(),
-                contentDescription = parsed.appName,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
-        }
+        Image(
+            bitmap = bmp.asImageBitmap(),
+            contentDescription = parsed.appName,
+            contentScale = ContentScale.Fit,
+            modifier = modifier.size(62.dp),
+        )
     } else {
         Box(
             modifier
