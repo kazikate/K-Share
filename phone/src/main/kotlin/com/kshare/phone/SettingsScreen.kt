@@ -55,7 +55,6 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
@@ -89,6 +88,7 @@ import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -252,9 +252,9 @@ fun SettingsScreen(
             item {
                 SwitchRow(
                     pos = SegmentPos.Bottom,
-                    icon = Icons.Filled.Phone,
                     iconContainer = scheme.tertiaryContainer,
                     iconContent = scheme.onTertiaryContainer,
+                    customGlyph = { color -> ContrastGlyph(20.dp, color) },
                     title = stringResource(R.string.settings_amoled_black),
                     summary = stringResource(R.string.settings_amoled_black_summary),
                     checked = settings.amoledBlack,
@@ -290,9 +290,9 @@ fun SettingsScreen(
             item {
                 SwitchRow(
                     pos = SegmentPos.Middle,
-                    icon = Icons.Filled.Star,
                     iconContainer = scheme.tertiaryContainer,
                     iconContent = scheme.onTertiaryContainer,
+                    customGlyph = { color -> LightbulbGlyph(20.dp, color) },
                     title = stringResource(R.string.settings_keep_screen_on),
                     summary = stringResource(R.string.settings_keep_screen_on_summary),
                     checked = settings.keepScreenOn,
@@ -664,7 +664,12 @@ private fun SegmentCard(
 }
 
 @Composable
-private fun IconBadge(icon: ImageVector, container: Color, content: Color) {
+private fun IconBadge(
+    container: Color,
+    content: Color,
+    icon: ImageVector? = null,
+    customGlyph: (@Composable (Color) -> Unit)? = null,
+) {
     Box(
         modifier = Modifier
             .size(40.dp)
@@ -672,22 +677,27 @@ private fun IconBadge(icon: ImageVector, container: Color, content: Color) {
             .background(container),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = content,
-            modifier = Modifier.size(20.dp),
-        )
+        if (customGlyph != null) {
+            customGlyph(content)
+        } else if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = content,
+                modifier = Modifier.size(20.dp),
+            )
+        }
     }
 }
 
 @Composable
 private fun SettingRow(
     pos: SegmentPos,
-    icon: ImageVector,
     iconContainer: Color,
     iconContent: Color,
     title: String,
+    icon: ImageVector? = null,
+    customGlyph: (@Composable (Color) -> Unit)? = null,
     summary: String? = null,
     onClick: (() -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
@@ -700,7 +710,12 @@ private fun SettingRow(
                 .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconBadge(icon = icon, container = iconContainer, content = iconContent)
+            IconBadge(
+                container = iconContainer,
+                content = iconContent,
+                icon = icon,
+                customGlyph = customGlyph,
+            )
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
                 Text(
@@ -736,17 +751,19 @@ private fun SettingRow(
 @Composable
 private fun SwitchRow(
     pos: SegmentPos,
-    icon: ImageVector,
     iconContainer: Color,
     iconContent: Color,
     title: String,
     summary: String?,
     checked: Boolean,
     onChange: (Boolean) -> Unit,
+    icon: ImageVector? = null,
+    customGlyph: (@Composable (Color) -> Unit)? = null,
 ) {
     SettingRow(
         pos = pos,
         icon = icon,
+        customGlyph = customGlyph,
         iconContainer = iconContainer,
         iconContent = iconContent,
         title = title,
@@ -777,6 +794,65 @@ private fun InfoAlert(title: String, text: String, onDismiss: () -> Unit) {
         text = { Column(Modifier.verticalScroll(rememberScrollState())) { Text(text) } },
         confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_ok)) } },
     )
+}
+
+/** AMOLED Siyah için Material kontrast (yarısı dolu daire) ikonu. */
+@Composable
+private fun ContrastGlyph(glyphSize: Dp, color: Color) {
+    Canvas(Modifier.size(glyphSize)) {
+        val s = size.minDimension
+        val stroke = s * 0.105f
+        val r = (s - stroke) / 2f - s * 0.04f
+        val tl = Offset(size.width / 2f - r, size.height / 2f - r)
+        val sz = Size(r * 2f, r * 2f)
+        drawCircle(
+            color = color,
+            radius = r,
+            center = Offset(size.width / 2f, size.height / 2f),
+            style = Stroke(width = stroke),
+        )
+        drawArc(
+            color = color,
+            startAngle = -90f,
+            sweepAngle = 180f,
+            useCenter = true,
+            topLeft = tl,
+            size = sz,
+        )
+    }
+}
+
+/** Ekranı Açık Tut için ampul ikonu. */
+@Composable
+private fun LightbulbGlyph(glyphSize: Dp, color: Color) {
+    Canvas(Modifier.size(glyphSize)) {
+        val w = size.width
+        val h = size.height
+        val stroke = w * 0.095f
+        val st = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val r = w * 0.29f
+        val cx = w * 0.5f
+        val cy = h * 0.37f
+        val bulb = Path().apply {
+            arcTo(
+                rect = androidx.compose.ui.geometry.Rect(
+                    left = cx - r,
+                    top = cy - r,
+                    right = cx + r,
+                    bottom = cy + r,
+                ),
+                startAngleDegrees = 135f,
+                sweepAngleDegrees = 270f,
+                forceMoveTo = false,
+            )
+            lineTo(w * 0.62f, h * 0.69f)
+            lineTo(w * 0.38f, h * 0.69f)
+            close()
+        }
+        drawPath(bulb, color, style = st)
+        drawLine(color, Offset(w * 0.39f, h * 0.80f), Offset(w * 0.61f, h * 0.80f), strokeWidth = stroke, cap = StrokeCap.Round)
+        drawLine(color, Offset(w * 0.43f, h * 0.90f), Offset(w * 0.57f, h * 0.90f), strokeWidth = stroke, cap = StrokeCap.Round)
+    }
 }
 
 /** Uygulama simgesi (saattekiyle aynı): iki yay ve ortada nokta. */
