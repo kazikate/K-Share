@@ -215,6 +215,8 @@ class KShareEngine(context: Context, var deviceName: String) {
     private fun reset() {
         closeFast()
         fastAddr = null
+        client.stopAdvertising()
+        client.stopDiscovery()
         client.stopAllEndpoints()
         sending = false
         receiving = false
