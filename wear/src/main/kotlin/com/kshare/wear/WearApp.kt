@@ -62,8 +62,6 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
@@ -95,6 +93,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -481,6 +480,7 @@ private fun TransformingLazyColumnItemScope.FilePill(
             .fillMaxWidth()
             .transformedHeight(this, spec)
             .padding(horizontal = 12.dp),
+        shape = CircleShape,
         colors = ButtonDefaults.filledTonalButtonColors(),
         transformation = SurfaceTransformation(spec),
         contentPadding = PaddingValues(start = 8.dp, top = 8.dp, bottom = 8.dp, end = 16.dp),
@@ -654,7 +654,7 @@ private fun HomeScreen(
         item {
             KButton(
                 spec, onClick = onSend,
-                icon = { Icon(Icons.Filled.Share, contentDescription = null) },
+                icon = { SendGlyph() },
                 secondary = { Text(stringResource(R.string.home_send_sub)) },
                 label = { Text(stringResource(R.string.home_send)) },
             )
@@ -662,7 +662,7 @@ private fun HomeScreen(
         item {
             KButton(
                 spec, onClick = onReceive, tonal = true,
-                icon = { Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null) },
+                icon = { ReceiveGlyph() },
                 secondary = { Text(stringResource(R.string.home_receive_sub)) },
                 label = { Text(stringResource(R.string.home_receive)) },
             )
@@ -670,7 +670,7 @@ private fun HomeScreen(
         item {
             KButton(
                 spec, onClick = onFiles, tonal = true,
-                icon = { Icon(Icons.Filled.Menu, contentDescription = null) },
+                icon = { FolderGlyph() },
                 secondary = { Text(stringResource(R.string.home_files_sub)) },
                 label = { Text(stringResource(R.string.home_files)) },
             )
@@ -1490,7 +1490,7 @@ private fun FilesScreen(
                             KButton(
                                 spec,
                                 onClick = { nav = FNav(File(root, "Download/K-Share"), null) },
-                                icon = { Icon(Icons.Filled.Menu, contentDescription = null) },
+                                icon = { FolderGlyph() },
                                 secondary = { Text(stringResource(R.string.kshare_folder_sub)) },
                                 label = { Text(stringResource(R.string.kshare_folder)) },
                             )
@@ -1599,5 +1599,82 @@ private fun NameScreen(current: String, onSave: (String) -> Unit, onReset: () ->
         item {
             KButton(spec, onClick = onReset, tonal = true, label = { Text(stringResource(R.string.action_reset)) })
         }
+    }
+}
+
+// ---------- özel M3 vektör ikonları ----------
+
+@Composable
+private fun SendGlyph(size: Dp = 22.dp, color: Color = LocalContentColor.current) {
+    Canvas(Modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val stroke = w * 0.105f
+        val st = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        drawLine(color, Offset(w * 0.5f, h * 0.64f), Offset(w * 0.5f, h * 0.16f), strokeWidth = stroke, cap = StrokeCap.Round)
+        val head = Path().apply {
+            moveTo(w * 0.27f, h * 0.39f)
+            lineTo(w * 0.50f, h * 0.16f)
+            lineTo(w * 0.73f, h * 0.39f)
+        }
+        drawPath(head, color, style = st)
+        val tray = Path().apply {
+            moveTo(w * 0.18f, h * 0.64f)
+            lineTo(w * 0.18f, h * 0.78f)
+            quadraticTo(w * 0.18f, h * 0.84f, w * 0.25f, h * 0.84f)
+            lineTo(w * 0.75f, h * 0.84f)
+            quadraticTo(w * 0.82f, h * 0.84f, w * 0.82f, h * 0.78f)
+            lineTo(w * 0.82f, h * 0.64f)
+        }
+        drawPath(tray, color, style = st)
+    }
+}
+
+@Composable
+private fun ReceiveGlyph(size: Dp = 22.dp, color: Color = LocalContentColor.current) {
+    Canvas(Modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val stroke = w * 0.105f
+        val st = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        drawLine(color, Offset(w * 0.5f, h * 0.16f), Offset(w * 0.5f, h * 0.62f), strokeWidth = stroke, cap = StrokeCap.Round)
+        val head = Path().apply {
+            moveTo(w * 0.27f, h * 0.40f)
+            lineTo(w * 0.50f, h * 0.63f)
+            lineTo(w * 0.73f, h * 0.40f)
+        }
+        drawPath(head, color, style = st)
+        val tray = Path().apply {
+            moveTo(w * 0.18f, h * 0.64f)
+            lineTo(w * 0.18f, h * 0.78f)
+            quadraticTo(w * 0.18f, h * 0.84f, w * 0.25f, h * 0.84f)
+            lineTo(w * 0.75f, h * 0.84f)
+            quadraticTo(w * 0.82f, h * 0.84f, w * 0.82f, h * 0.78f)
+            lineTo(w * 0.82f, h * 0.64f)
+        }
+        drawPath(tray, color, style = st)
+    }
+}
+
+@Composable
+private fun FolderGlyph(size: Dp = 22.dp, color: Color = LocalContentColor.current) {
+    Canvas(Modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val path = Path().apply {
+            moveTo(w * 0.12f, h * 0.26f)
+            quadraticTo(w * 0.12f, h * 0.18f, w * 0.20f, h * 0.18f)
+            lineTo(w * 0.40f, h * 0.18f)
+            quadraticTo(w * 0.44f, h * 0.18f, w * 0.47f, h * 0.22f)
+            lineTo(w * 0.52f, h * 0.28f)
+            lineTo(w * 0.80f, h * 0.28f)
+            quadraticTo(w * 0.88f, h * 0.28f, w * 0.88f, h * 0.36f)
+            lineTo(w * 0.88f, h * 0.74f)
+            quadraticTo(w * 0.88f, h * 0.82f, w * 0.80f, h * 0.82f)
+            lineTo(w * 0.20f, h * 0.82f)
+            quadraticTo(w * 0.12f, h * 0.82f, w * 0.12f, h * 0.74f)
+            close()
+        }
+        drawPath(path, color)
     }
 }
