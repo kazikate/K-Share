@@ -2,6 +2,9 @@ name: Build K-Share
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "LICENSE"
   workflow_dispatch:
 jobs:
   build:
@@ -15,10 +18,20 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "9.3.1"
-      - name: İmza anahtarını hazırla (dosya varsa)
+      - name: İmza anahtarını hazırla (varsa)
+        env:
+          KEYSTORE_SECRET: ${{ secrets.KSHARE_KEYSTORE_B64 }}
         run: |
-          if [ -f kshare.jks.b64 ]; then base64 -d kshare.jks.b64 > kshare.jks; fi
+          if [ -n "$KEYSTORE_SECRET" ]; then
+            echo "$KEYSTORE_SECRET" | base64 -d > kshare.jks
+          elif [ -f kshare.jks.b64 ]; then
+            base64 -d kshare.jks.b64 > kshare.jks
+          fi
       - name: Derle
+        env:
+          KSHARE_KEYSTORE_PASSWORD: ${{ secrets.KSHARE_KEYSTORE_PASSWORD }}
+          KSHARE_KEY_ALIAS: ${{ secrets.KSHARE_KEY_ALIAS }}
+          KSHARE_KEY_PASSWORD: ${{ secrets.KSHARE_KEY_PASSWORD }}
         run: gradle :phone:assembleDebug :wear:assembleDebug --stacktrace
       - uses: actions/upload-artifact@v4
         with:
