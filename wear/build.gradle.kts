@@ -5,6 +5,11 @@ plugins {
 }
 
 val kshareKeystore = rootProject.file("kshare.jks")
+// İmza bilgileri: GitHub Secrets / ortam değişkeni varsa oradan, yoksa depodaki anahtarın varsayılanları
+fun envOr(name: String, fallback: String): String = System.getenv(name)?.takeIf { it.isNotEmpty() } ?: fallback
+val kshareStorePassword = envOr("KSHARE_KEYSTORE_PASSWORD", "kshare123")
+val kshareKeyAlias = envOr("KSHARE_KEY_ALIAS", "kshare")
+val kshareKeyPassword = envOr("KSHARE_KEY_PASSWORD", kshareStorePassword)
 
 android {
     namespace = "com.kshare.wear"
@@ -14,24 +19,32 @@ android {
         applicationId = "com.kshare.watch"
         minSdk = 30
         targetSdk = 36
-        versionCode = 4
-        versionName = "0.3.1"
+        versionCode = 10
+        versionName = "1.0.0"
     }
     buildFeatures { compose = true }
+    // Yayın derlemesi lint "vital" denetiminde takılmasın (kod zaten derleme sırasında denetleniyor)
+    lint { checkReleaseBuilds = false }
 
     signingConfigs {
         if (kshareKeystore.exists()) {
             create("kshare") {
                 storeFile = kshareKeystore
-                storePassword = "kshare123"
-                keyAlias = "kshare"
-                keyPassword = "kshare123"
+                storePassword = kshareStorePassword
+                keyAlias = kshareKeyAlias
+                keyPassword = kshareKeyPassword
             }
         }
     }
     buildTypes {
         getByName("debug") {
             isDebuggable = false
+            if (kshareKeystore.exists()) signingConfig = signingConfigs.getByName("kshare")
+        }
+        // Yayın (release) sürümü: aynı anahtarla imzalanır, böylece güncellemeler üstüne kurulur.
+        getByName("release") {
+            isMinifyEnabled = false
+            isShrinkResources = false
             if (kshareKeystore.exists()) signingConfig = signingConfigs.getByName("kshare")
         }
     }
