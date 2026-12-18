@@ -1,15 +1,20 @@
-## ✨ What's New
+## ✨ What's New in v1.1
 
-### ⌚ Enhanced Wear OS Always-On Display (AOD)
-* **Minimalist Idle View:** When your wrist drops and no transfer is active, the watch now displays a dimmed **K-Share icon** alongside the **current time** on a pure AMOLED black background.
-* **Live Transfer Status in AOD:** While sending or receiving files, the ambient screen stays active and shows the **transfer status**, **percentage**, and a **minimal progress bar** right below the clock.
-* **Burn-In Protection:** The entire ambient layout subtly shifts position on each minute update to protect OLED watch screens.
+### ⌚ Upgraded Wear OS Always-On Display (AOD)
+* **Material You Badge & Larger Clock:** The ambient screen now features a larger, dynamic-color **K-Share** badge above a bigger **clock** that automatically respects your watch's 12/24-hour format.
+* **Works in Every Active Mode:** Removed forced screen-on locks so the watch smoothly enters AOD while **Receiving (Visible)**, **Searching**, **Connecting**, **Incoming**, and **Transferring**, instead of staying bright.
+* **Live Status & Progress:** When idle, only the icon and time are shown. During active modes, status text appears beneath the clock—with live percentage and a minimal progress bar during file transfers.
+* **Burn-In Protection:** Content subtly shifts position on each minute update to protect OLED watch displays.
+
+### 📱 Improved Device Discovery & M3 Expressive Grid
+* **No More Duplicate Devices:** Fixed an issue where exiting and re-entering Receive mode could list the same device twice by assigning each installation a persistent short identifier.
+* **Centered 2-Column Grid with Expressive Motion:** Replaced the horizontal peer row with a centered 2-column grid that smoothly rearranges using Material 3 Expressive spring animations as devices appear—keeping the middle row centered up to 6 devices and expanding downward beyond 6.
 
 ---
 
 ## 📦 Downloads
-* **Phone:** `K-Share-phone-<version>.apk` *(Android 10+)*
-* **Watch:** `K-Share-watch-<version>.apk` *(Wear OS 3+)*
+* **Phone:** `K-Share-phone-1.1.apk` *(Android 10+)*
+* **Watch:** `K-Share-watch-1.1.apk` *(Wear OS 3+)*
 * **Checksums:** `SHA256SUMS.txt`
 
 > [!NOTE]
