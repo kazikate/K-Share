@@ -2,6 +2,7 @@ package com.kshare.wear
 
 import android.graphics.Bitmap
 import android.net.Uri
+import android.view.HapticFeedbackConstants
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -11,7 +12,10 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -23,10 +27,14 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -41,6 +49,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -58,7 +68,9 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -69,14 +81,30 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.rotary.onRotaryScrollEvent
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -110,6 +138,10 @@ import com.kshare.core.Thumbs
 import com.kshare.core.TransferItem
 import com.kshare.core.WifiHelper
 import java.io.File
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -163,8 +195,6 @@ fun WearApp(vm: KShareViewModel) {
     LaunchedEffect(Unit) {
         if (!granted) permLauncher.launch(KSharePermissions.required() + mediaPermissions())
     }
-
-    
 
     // Wi-Fi ayarlarından dönünce bağlantıyı yeniden başlat
     LifecycleResumeEffect(Unit) {
@@ -695,27 +725,387 @@ private fun PeersScreen(
         else -> WPhase.Searching
     }
 
-    if (phase == WPhase.Found && state.peers.size > 1) {
-        ListScreen { spec ->
-            item { KHeader(spec, stringResource(R.string.pick_device)) }
-            for (p in state.peers) {
-                item {
-                    KButton(spec, onClick = { chosen = p; onPick(p) }, label = { Text(p.name, maxLines = 1) })
+    val isMultiFound = phase == WPhase.Found && state.peers.size > 1
+    var lastMultiPeers by remember { mutableStateOf(state.peers) }
+    if (state.peers.size > 1) lastMultiPeers = state.peers
+
+    AnimatedContent(
+        targetState = isMultiFound,
+        transitionSpec = {
+            (fadeIn(tween(240, delayMillis = 80)) +
+                scaleIn(
+                    animationSpec = spring(dampingRatio = 0.58f, stiffness = 360f),
+                    initialScale = 0.72f,
+                )) togetherWith
+                (fadeOut(tween(150)) +
+                    scaleOut(
+                        animationSpec = spring(dampingRatio = 0.8f, stiffness = 420f),
+                        targetScale = 0.65f,
+                    ))
+        },
+        label = "peersSwitch",
+    ) { multi ->
+        if (multi) {
+            MultiPeerPager(
+                peers = if (state.peers.size > 1) state.peers else lastMultiPeers,
+                onPick = { p -> chosen = p; onPick(p) },
+            )
+        } else {
+            WearPeerStage(
+                phase = phase,
+                peerName = (chosen ?: state.peers.firstOrNull())?.name,
+                progress = state.overall,
+                slow = state.isSlow && phase == WPhase.Sending,
+                error = state.error,
+                onTap = { state.peers.firstOrNull()?.let { chosen = it; onPick(it) } },
+                onRetry = { chosen = null; searchKey++; onRetry() },
+                onDone = onDone,
+                onCancel = { chosen = null; searchKey++; onCancel() },
+            )
+        }
+    }
+}
+
+/**
+ * Birden fazla cihaz bulunduğunda ikonlu yatay sayfa görünümü.
+ * Sağ kenardaki kavisli gösterge cihaz sayısını ve aktif konumu gösterir;
+ * parmakla kaydırmaya ek olarak Samsung saatlerde kenar/bezel çevirmeyi destekler.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun MultiPeerPager(
+    peers: List<Peer>,
+    onPick: (Peer) -> Unit,
+) {
+    val view = LocalView.current
+    val scope = rememberCoroutineScope()
+    val focusRequester = remember { FocusRequester() }
+    val pagerState = rememberPagerState(pageCount = { peers.size })
+    // Dokunmatik bezel hassasiyeti: daha hassas/yavaş için bu değeri düşürüp artırabilirsin
+    val stepPx = with(LocalDensity.current) { 32.dp.toPx() }
+    var rotaryAccum by remember { mutableFloatStateOf(0f) }
+    var lastRotaryMs by remember { mutableLongStateOf(0L) }
+
+    LaunchedEffect(Unit) {
+        runCatching { focusRequester.requestFocus() }
+    }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .onRotaryScrollEvent { ev ->
+                val now = System.currentTimeMillis()
+                if (now - lastRotaryMs > 280L ||
+                    (rotaryAccum != 0f && ev.verticalScrollPixels * rotaryAccum < 0f)
+                ) {
+                    rotaryAccum = 0f
+                }
+                lastRotaryMs = now
+                rotaryAccum += ev.verticalScrollPixels
+                if (abs(rotaryAccum) >= stepPx) {
+                    val dir = if (rotaryAccum > 0f) 1 else -1
+                    rotaryAccum = 0f
+                    val target = (pagerState.targetPage + dir)
+                        .coerceIn(0, (peers.size - 1).coerceAtLeast(0))
+                    if (target != pagerState.targetPage) {
+                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        scope.launch {
+                            pagerState.animateScrollToPage(
+                                page = target,
+                                animationSpec = spring(dampingRatio = 0.75f, stiffness = 380f),
+                            )
+                        }
+                    }
+                }
+                true
+            }
+            .focusRequester(focusRequester)
+            .focusable(),
+    ) {
+        HorizontalPager(
+            state = pagerState,
+            modifier = Modifier.fillMaxSize(),
+            key = { idx -> peers.getOrNull(idx)?.id ?: idx },
+        ) { page ->
+            val peer = peers.getOrNull(page) ?: return@HorizontalPager
+            val pageOffset = (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
+            val dist = abs(pageOffset).coerceIn(0f, 1f)
+            val scale = 1f - dist * 0.24f
+            val alpha = 1f - dist * 0.55f
+
+            PeerPagerTile(
+                peer = peer,
+                modifier = Modifier.graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                    this.alpha = alpha
+                },
+                onClick = { onPick(peer) },
+            )
+        }
+
+        CurvedPageIndicator(
+            count = peers.size,
+            currentPosition = { pagerState.currentPage + pagerState.currentPageOffsetFraction },
+        )
+    }
+}
+
+@Composable
+private fun PeerPagerTile(
+    peer: Peer,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val spinTransition = rememberInfiniteTransition(label = "peerBadgeSpin")
+    val spin by spinTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(durationMillis = 20_000, easing = LinearEasing)),
+        label = "spin",
+    )
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 24.dp, vertical = 18.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Text(
+                text = stringResource(R.string.pick_device),
+                style = MaterialTheme.typography.labelMedium,
+                color = scheme.primary,
+                maxLines = 1,
+            )
+            Spacer(Modifier.height(8.dp))
+            Box(Modifier.size(96.dp), contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { rotationZ = spin }
+                        .clip(PolygonShape(badgePolygon))
+                        .background(scheme.primaryContainer),
+                )
+                if (peer.isWatch) {
+                    PeerWatchGlyph(74.dp, scheme.onPrimaryContainer, scheme.primaryContainer)
+                } else {
+                    PeerPhoneGlyph(60.dp, scheme.onPrimaryContainer, scheme.primaryContainer)
                 }
             }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = peer.name,
+                style = MaterialTheme.typography.bodyMedium,
+                color = scheme.onSurface,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
-    } else {
-        WearPeerStage(
-            phase = phase,
-            peerName = (chosen ?: state.peers.firstOrNull())?.name,
-            progress = state.overall,
-            slow = state.isSlow && phase == WPhase.Sending,
-            error = state.error,
-            onTap = { state.peers.firstOrNull()?.let { chosen = it; onPick(it) } },
-            onRetry = { chosen = null; searchKey++; onRetry() },
-            onDone = onDone,
-            onCancel = { chosen = null; searchKey++; onCancel() },
+    }
+}
+
+/** Sağ kenarda kavisli sayfa göstergesi: 6 cihaza kadar noktalar, sonrasında kaydırma çubuğu. */
+@Composable
+private fun CurvedPageIndicator(
+    count: Int,
+    currentPosition: () -> Float,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val activeColor = scheme.primary
+    val inactiveColor = scheme.onSurface.copy(alpha = 0.28f)
+
+    Canvas(modifier.fillMaxSize()) {
+        if (count <= 1) return@Canvas
+        val cx = size.width / 2f
+        val cy = size.height / 2f
+        val r = size.minDimension / 2f - 7.dp.toPx()
+        val pos = currentPosition().coerceIn(0f, (count - 1).toFloat())
+
+        if (count <= 6) {
+            val stepDeg = 10f
+            val startDeg = -((count - 1) * stepDeg) / 2f
+            val dotRadius = 2.4.dp.toPx()
+            val activeRadius = 3.2.dp.toPx()
+
+            for (i in 0 until count) {
+                val rad = (startDeg + i * stepDeg) * (PI / 180.0)
+                val x = cx + (r * cos(rad)).toFloat()
+                val y = cy + (r * sin(rad)).toFloat()
+                drawCircle(color = inactiveColor, radius = dotRadius, center = Offset(x, y))
+            }
+
+            val activeRad = (startDeg + pos * stepDeg) * (PI / 180.0)
+            val ax = cx + (r * cos(activeRad)).toFloat()
+            val ay = cy + (r * sin(activeRad)).toFloat()
+            drawCircle(color = activeColor, radius = activeRadius, center = Offset(ax, ay))
+        } else {
+            val trackSpan = 56f
+            val startDeg = -trackSpan / 2f
+            val strokeW = 4.dp.toPx()
+            val tl = Offset(cx - r, cy - r)
+            val sz = Size(r * 2f, r * 2f)
+            drawArc(
+                color = inactiveColor,
+                startAngle = startDeg,
+                sweepAngle = trackSpan,
+                useCenter = false,
+                topLeft = tl,
+                size = sz,
+                style = Stroke(width = strokeW, cap = StrokeCap.Round),
+            )
+            val thumbSpan = (trackSpan / count).coerceAtLeast(10f)
+            val thumbStart = startDeg + (pos / (count - 1)) * (trackSpan - thumbSpan)
+            drawArc(
+                color = activeColor,
+                startAngle = thumbStart,
+                sweepAngle = thumbSpan,
+                useCenter = false,
+                topLeft = tl,
+                size = sz,
+                style = Stroke(width = strokeW, cap = StrokeCap.Round),
+            )
+        }
+    }
+}
+
+@Composable
+private fun PeerWatchGlyph(glyphSize: Dp, color: Color, bg: Color) {
+    Canvas(Modifier.size(glyphSize)) {
+        val s = size.minDimension
+        fun x(v: Float) = v / 512f * s
+        fun o(a: Float, b: Float) = Offset(x(a), x(b))
+
+        drawRoundRect(
+            color.copy(alpha = 0.85f),
+            topLeft = o(378f, 226f),
+            size = Size(x(28f), x(60f)),
+            cornerRadius = CornerRadius(x(10f)),
         )
+
+        val strap = Brush.verticalGradient(
+            0f to color,
+            0.6f to color,
+            1f to color.copy(alpha = 0.55f),
+            startY = x(63f),
+            endY = x(449f),
+        )
+        val top = Path().apply {
+            moveTo(x(166f), x(196f))
+            cubicTo(x(172f), x(150f), x(186f), x(124f), x(190f), x(100f))
+            cubicTo(x(192f), x(78f), x(206f), x(63f), x(232f), x(63f))
+            lineTo(x(280f), x(63f))
+            cubicTo(x(306f), x(63f), x(320f), x(78f), x(322f), x(100f))
+            cubicTo(x(326f), x(124f), x(340f), x(150f), x(346f), x(196f))
+            close()
+        }
+        val bottom = Path().apply {
+            moveTo(x(166f), x(316f))
+            cubicTo(x(172f), x(362f), x(186f), x(388f), x(190f), x(412f))
+            cubicTo(x(192f), x(434f), x(206f), x(449f), x(232f), x(449f))
+            lineTo(x(280f), x(449f))
+            cubicTo(x(306f), x(449f), x(320f), x(434f), x(322f), x(412f))
+            cubicTo(x(326f), x(388f), x(340f), x(362f), x(346f), x(316f))
+            close()
+        }
+        drawPath(top, strap)
+        drawPath(bottom, strap)
+
+        val c = o(256f, 256f)
+        val r = x(131f)
+        val edge = color.copy(alpha = 0.30f).compositeOver(bg)
+        drawCircle(
+            Brush.radialGradient(0f to bg, 0.6f to bg, 1f to edge, center = c, radius = r),
+            radius = r,
+            center = c,
+        )
+        clipPath(Path().apply { addOval(Rect(center = c, radius = r)) }) {
+            val g = o(256f, 372f)
+            drawCircle(
+                Brush.radialGradient(
+                    listOf(color.copy(alpha = 0.5f), color.copy(alpha = 0f)),
+                    center = g,
+                    radius = x(95f),
+                ),
+                radius = x(95f),
+                center = g,
+            )
+        }
+
+        drawLine(color.copy(alpha = 0.8f), o(262f, 254f), o(324f, 219f), strokeWidth = x(17f), cap = StrokeCap.Round)
+        drawLine(color, o(198f, 220f), o(258f, 256f), strokeWidth = x(44f), cap = StrokeCap.Round)
+        val m = o(260f, 254f)
+        drawCircle(
+            Brush.radialGradient(
+                listOf(color.copy(alpha = 0.9f), color.copy(alpha = 0f)),
+                center = m,
+                radius = x(20f),
+            ),
+            radius = x(20f),
+            center = m,
+        )
+    }
+}
+
+@Composable
+private fun PeerPhoneGlyph(glyphSize: Dp, color: Color, bg: Color) {
+    Canvas(Modifier.size(glyphSize)) {
+        val w = size.width
+        val h = size.height
+        val bodyH = h * 0.94f
+        val bodyW = bodyH * 0.465f
+        val left = (w - bodyW) / 2f
+        val top = (h - bodyH) / 2f
+        val r = bodyW * 0.13f
+
+        val bw = bodyW * 0.05f
+        val bx = left + bodyW - bw * 0.45f
+        val br = CornerRadius(bw / 2f)
+        drawRoundRect(color.copy(alpha = 0.85f), Offset(bx, top + bodyH * 0.19f), Size(bw, bodyH * 0.13f), br)
+        drawRoundRect(color.copy(alpha = 0.85f), Offset(bx, top + bodyH * 0.37f), Size(bw, bodyH * 0.07f), br)
+
+        drawRoundRect(color, Offset(left, top), Size(bodyW, bodyH), CornerRadius(r))
+
+        val inset = bodyW * 0.05f
+        val sl = left + inset
+        val st = top + inset
+        val sw = bodyW - inset * 2f
+        val sh = bodyH - inset * 2f
+        val sr = CornerRadius(r - inset * 0.7f)
+        drawRoundRect(bg, Offset(sl, st), Size(sw, sh), sr)
+        clipPath(Path().apply { addRoundRect(RoundRect(sl, st, sl + sw, st + sh, sr)) }) {
+            val wave = Path().apply {
+                moveTo(sl, st + sh * 0.40f)
+                cubicTo(sl + sw * 0.30f, st + sh * 0.20f, sl + sw * 0.62f, st + sh * 0.58f, sl + sw, st + sh * 0.34f)
+                lineTo(sl + sw, st + sh)
+                lineTo(sl, st + sh)
+                close()
+            }
+            drawPath(wave, color.copy(alpha = 0.22f))
+            val cell = sw * 0.17f
+            val gap = (sw - cell * 4f) / 5f
+            for (i in 0 until 4) {
+                val cx = sl + gap + i * (cell + gap)
+                drawRoundRect(
+                    color.copy(alpha = 0.55f), Offset(cx, st + sh * 0.72f), Size(cell, cell), CornerRadius(cell * 0.3f),
+                )
+                drawRoundRect(
+                    color.copy(alpha = 0.40f), Offset(cx, st + sh * 0.86f), Size(cell, cell), CornerRadius(cell * 0.3f),
+                )
+            }
+        }
+        drawCircle(color, radius = bodyW * 0.032f, center = Offset(left + bodyW / 2f, st + bodyW * 0.07f))
     }
 }
 
