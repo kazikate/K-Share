@@ -167,8 +167,8 @@ private class TransitionFlag(var skip: Boolean = false)
 private val Emphasized = CubicBezierEasing(0.2f, 0f, 0f, 1f)
 
 /**
- * İleri giderken sağdan, geri tuşuyla çıkarken soldan kayan geçiş.
- * SwipeToDismiss ile çıkıldığında bayrağı aynı karede okuyup ikinci animasyonu tamamen atlar.
+ * İleri giderken ve geri tuşuyla çıkarken kayma animasyonu oynatır.
+ * Sadece yandan kaydırarak (SwipeToDismiss) çıkıldığında ikinci animasyonu atlar.
  */
 @Composable
 private fun <T> SlideSwitch(
@@ -207,6 +207,7 @@ fun WearApp(vm: KShareViewModel, onReady: () -> Unit = {}) {
     val name by vm.deviceNameFlow.collectAsStateWithLifecycle()
     var screen by remember { mutableStateOf(Screen.Home) }
     val transitionFlag = remember { TransitionFlag() }
+    var homeTitleAnimated by remember { mutableStateOf(false) }
     var granted by remember { mutableStateOf(KSharePermissions.granted(ctx)) }
     var resumeTick by remember { mutableIntStateOf(0) }
     var installSource by remember { mutableStateOf<InstallSource?>(null) }
@@ -252,6 +253,8 @@ fun WearApp(vm: KShareViewModel, onReady: () -> Unit = {}) {
                 if (s == Screen.Home) {
                     HomeScreen(
                         name = name,
+                        animateTitle = !homeTitleAnimated,
+                        onTitleAnimated = { homeTitleAnimated = true },
                         onSend = {
                             vm.clearSelected()
                             transitionFlag.skip = false
@@ -282,6 +285,8 @@ fun WearApp(vm: KShareViewModel, onReady: () -> Unit = {}) {
                         if (isBackground) {
                             HomeScreen(
                                 name = name,
+                                animateTitle = false,
+                                onTitleAnimated = {},
                                 onSend = {},
                                 onReceive = {},
                                 onFiles = {},
@@ -442,7 +447,11 @@ private val HomeTopGap = 17.dp
 private val TitleBottomGap = 3.dp
 
 @Composable
-private fun TransformingLazyColumnItemScope.KTitle(@Suppress("UNUSED_PARAMETER") spec: TransformationSpec) {
+private fun TransformingLazyColumnItemScope.KTitle(
+    @Suppress("UNUSED_PARAMETER") spec: TransformationSpec,
+    animate: Boolean = true,
+    onAnimated: () -> Unit = {},
+) {
     val scheme = MaterialTheme.colorScheme
     val ctx = LocalContext.current
     val ver = remember {
@@ -452,11 +461,14 @@ private fun TransformingLazyColumnItemScope.KTitle(@Suppress("UNUSED_PARAMETER")
             ""
         }
     }
-    val spin = remember { Animatable(-120f) }
-    val pop = remember { Animatable(0.6f) }
-    LaunchedEffect(Unit) {
-        launch { spin.animateTo(0f, spring(dampingRatio = 0.5f, stiffness = 120f)) }
-        pop.animateTo(1f, spring(dampingRatio = 0.45f, stiffness = 300f))
+    val spin = remember { Animatable(if (animate) -120f else 0f) }
+    val pop = remember { Animatable(if (animate) 0.6f else 1f) }
+    LaunchedEffect(animate) {
+        if (animate) {
+            launch { spin.animateTo(0f, spring(dampingRatio = 0.5f, stiffness = 120f)) }
+            pop.animateTo(1f, spring(dampingRatio = 0.45f, stiffness = 300f))
+            onAnimated()
+        }
     }
     Box(
         Modifier.fillMaxWidth().padding(bottom = TitleBottomGap),
@@ -737,13 +749,15 @@ private fun SendFab(onClick: () -> Unit, modifier: Modifier = Modifier) {
 @Composable
 private fun HomeScreen(
     name: String,
+    animateTitle: Boolean = true,
+    onTitleAnimated: () -> Unit = {},
     onSend: () -> Unit,
     onReceive: () -> Unit,
     onFiles: () -> Unit,
     onName: () -> Unit,
 ) {
     ListScreen(topPadding = HomeTopGap) { spec ->
-        item { KTitle(spec) }
+        item { KTitle(spec, animate = animateTitle, onAnimated = onTitleAnimated) }
         item {
             KButton(
                 spec, onClick = onSend,
