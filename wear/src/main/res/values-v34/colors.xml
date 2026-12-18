@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="splash_background">#FF000000</color>
+    <color name="splash_badge">@android:color/system_primary_dark</color>
+    <color name="splash_glyph">@android:color/system_on_primary_dark</color>
+</resources>
