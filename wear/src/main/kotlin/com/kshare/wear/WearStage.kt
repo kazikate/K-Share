@@ -21,7 +21,6 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.rememberScrollableState
@@ -39,6 +38,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -71,6 +71,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
@@ -95,13 +96,10 @@ import kotlinx.coroutines.delay
 
 enum class WPhase { Searching, NotFound, Found, Connecting, Sending, Done }
 
-// ---------- M3'te olmayan parçalar: kendi çizimimiz ----------
-
 internal val badgePolygon: RoundedPolygon by lazy {
     RoundedPolygon.star(numVerticesPerRadius = 9, innerRadius = 0.86f, rounding = CornerRounding(0.5f))
 }
 
-/** Material "cookie" benzeri çokgen şekil. */
 internal class PolygonShape(private val polygon: RoundedPolygon) : Shape {
     override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
         val path = Path()
@@ -121,10 +119,6 @@ internal class PolygonShape(private val polygon: RoundedPolygon) : Shape {
     }
 }
 
-/**
- * Ekran çerçevesi boyunca ilerleme çubuğu. [progress] çizim aşamasında okunur:
- * değer değişince sadece bu çubuk yeniden çizilir, üstündeki liste yeniden kurulmaz (kasmaz).
- */
 @Composable
 fun BezelProgress(progress: () -> Float, modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
@@ -136,7 +130,6 @@ fun BezelProgress(progress: () -> Float, modifier: Modifier = Modifier) {
         val d = size.minDimension - inset * 2f
         val topLeft = Offset((size.width - d) / 2f, (size.height - d) / 2f)
         val arcSize = Size(d, d)
-        // Çubuğun arkası opak siyah: kaydırılan içerik çubuğun arkasından görünmesin
         val r = d / 2f
         val innerEdge = r - stroke / 2f - 3.dp.toPx()
         val outerEdge = size.minDimension / 2f + 2.dp.toPx()
@@ -161,7 +154,6 @@ fun BezelProgress(progress: () -> Float, modifier: Modifier = Modifier) {
     }
 }
 
-/** Dalgalı yuvarlak ilerleme göstergesi. progress == null ise dönen belirsiz ilerleme. */
 @Composable
 fun WavyRing(progress: Float?, color: Color, trackColor: Color, modifier: Modifier = Modifier) {
     val infinite = rememberInfiniteTransition(label = "ring")
@@ -205,10 +197,6 @@ fun WavyRing(progress: Float?, color: Color, trackColor: Color, modifier: Modifi
     }
 }
 
-/**
- * Galaxy Ultra esinli telefon, tek renkli (monochrome): dar çerçeve, delik kamera, sağda ses ve güç
- * tuşu, ekranda dalga ve uygulama kareleri. Ekran, zemin rengiyle oyuk gibi görünür.
- */
 @Composable
 internal fun PhoneGlyph(glyphSize: Dp, color: Color, bg: Color) {
     Canvas(Modifier.size(glyphSize)) {
@@ -220,17 +208,14 @@ internal fun PhoneGlyph(glyphSize: Dp, color: Color, bg: Color) {
         val top = (h - bodyH) / 2f
         val r = bodyW * 0.13f
 
-        // yan tuşlar
         val bw = bodyW * 0.05f
         val bx = left + bodyW - bw * 0.45f
         val br = CornerRadius(bw / 2f)
         drawRoundRect(color.copy(alpha = 0.85f), Offset(bx, top + bodyH * 0.19f), Size(bw, bodyH * 0.13f), br)
         drawRoundRect(color.copy(alpha = 0.85f), Offset(bx, top + bodyH * 0.37f), Size(bw, bodyH * 0.07f), br)
 
-        // çerçeve
         drawRoundRect(color, Offset(left, top), Size(bodyW, bodyH), CornerRadius(r))
 
-        // ekran
         val inset = bodyW * 0.05f
         val sl = left + inset
         val st = top + inset
@@ -259,12 +244,10 @@ internal fun PhoneGlyph(glyphSize: Dp, color: Color, bg: Color) {
                 )
             }
         }
-        // delik kamera
         drawCircle(color, radius = bodyW * 0.032f, center = Offset(left + bodyW / 2f, st + bodyW * 0.07f))
     }
 }
 
-/** Uygulama simgesindeki iki yay + orta nokta (ok ucu yok). */
 @Composable
 internal fun AppGlyph(glyphSize: Dp, color: Color) {
     Canvas(Modifier.size(glyphSize)) {
@@ -280,20 +263,15 @@ internal fun AppGlyph(glyphSize: Dp, color: Color) {
     }
 }
 
-/**
- * ScreenScaffold'un edge butonu olarak kullanılır (M3 Expressive giriş animasyonu scaffold'dan gelir).
- * [visible] false ise buton görünmez ve tıklanamaz; true olunca yumuşakça belirir.
- */
 internal fun wifiEdge(ctx: android.content.Context, visible: Boolean = true): @Composable BoxScope.() -> Unit = {
     val a by animateFloatAsState(if (visible) 1f else 0f, tween(250), label = "wifiEdgeAlpha")
     EdgeButton(
         onClick = { openWifi(ctx) },
         enabled = visible,
         modifier = Modifier.graphicsLayer { alpha = a },
-    ) { Text("Wi-Fi ayarları") }
+    ) { Text(stringResource(R.string.wifi_settings)) }
 }
 
-/** Aktarım sırasında altta beliren yuvarlak "iptal" düğmesi (gönder okuyla aynı boyut ve yaylı giriş). */
 @Composable
 internal fun CancelFab(onClick: () -> Unit, modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
@@ -319,7 +297,7 @@ internal fun CancelFab(onClick: () -> Unit, modifier: Modifier = Modifier) {
     ) {
         Icon(
             Icons.Filled.Close,
-            contentDescription = "İptal",
+            contentDescription = stringResource(R.string.action_cancel),
             tint = scheme.onErrorContainer,
             modifier = Modifier
                 .size(24.dp)
@@ -328,49 +306,19 @@ internal fun CancelFab(onClick: () -> Unit, modifier: Modifier = Modifier) {
     }
 }
 
-// ---------- Hero ekranı yerleşimi ----------
-// Tüm değerler ekran yüksekliğinin oranıdır (0 = en üst, 1 = en alt).
-// Rakamları değiştirerek konumları buradan ince ayarlayabilirsin.
-
-/** Ikon merkezi: bekleme hali (Wi-Fi butonu yok). */
 private const val ICON_Y_REST = 0.360f
-/** Ikon merkezi: Wi-Fi butonu tam çıkmışken (ya da aktarım sırasında). */
 private const val ICON_Y_END = 0.271f
-/** Ikon ölçeği: Wi-Fi butonu tam çıkmışken (bekleme halinde 1). */
 private const val ICON_SCALE_END = 0.85f
-/** Yazının ÜST kenarı: bekleme hali. */
 private const val TEXT_Y_REST = 0.677f
-/** Yazının ÜST kenarı: Wi-Fi butonu tam çıkmışken (ya da aktarım sırasında). */
 private const val TEXT_Y_END = 0.494f
-/** Butonun tam çıkması için gereken parmak kaydırması (ekran yüksekliği oranı). */
 private const val REVEAL_RANGE = 0.20f
 
-/** Gelen istek (dock) hali: ikon küçülüp yukarı oturur, yazı altına gelir, ✕/✓ butonları en altta. */
 private const val ICON_Y_DOCK = 0.175f
 private const val ICON_SCALE_DOCK = 0.58f
 private const val TEXT_Y_DOCK = 0.325f
 
 private fun mix(a: Float, b: Float, t: Float): Float = a + (b - a) * t
 
-/**
- * İkon + yazı + (kaydırınca çıkan) Wi-Fi edge butonu.
- *
- * Parmak hareketi [scrolled] değerini (px) değiştirir; ikon ve yazı bu değere göre çizim aşamasında
- * (graphicsLayer) konumlanır, yani kaydırırken yeniden kompozisyon olmaz. Arkadaki görünmez
- * TransformingLazyColumn aynı miktarda kaydırılır; böylece ScreenScaffold'un edge butonu kendi
- * M3 Expressive giriş animasyonuyla (liste sonuna gelince) belirir.
- *
- *  - [wifiEnabled]: parmakla kaydırıp Wi-Fi butonunu çıkarmaya izin verir.
- *  - [compact]: ikon/yazı, buton çıkmış haldeki yukarı konuma yaylanarak oturur (aktarım sırasında,
- *    altta [onCancel] düğmesi için yer açar).
- *  - [autoReveal]: Wi-Fi butonu kendiliğinden çıkar (Bluetooth'a düşünce).
- *  - [dock]: gelen istek hali; kaydırma kapanır, ikon %58'e küçülür.
- *  - [onCancel]: verilirse altta yuvarlak iptal düğmesi gösterilir (Wi-Fi butonu çıkınca gizlenir).
- *  - [actionLabel]/[onAction]: verilirse edge butonu Wi-Fi yerine bu eylemi (ör. "Yeniden dene", "Bitti")
- *    gösterir; ikon yukarı oturur ve buton M3 Expressive animasyonuyla kendiliğinden çıkar (kaydırma kapanır).
- *  - [endScale]/[endCenterY]: yukarı oturmuş (buton çıkmış / compact) halin ikon ölçeği ve merkezi.
- *    Halkalı ikon (bağlanma/gönderme) daha büyük göründüğü için yazıya binmesin diye daha küçük verilir.
- */
 @Composable
 internal fun HeroListScreen(
     icon: @Composable () -> Unit,
@@ -396,35 +344,30 @@ internal fun HeroListScreen(
     val endScaleAnim = animateFloatAsState(endScale, settle, label = "heroEndScale")
     val endYAnim = animateFloatAsState(endCenterY, settle, label = "heroEndY")
 
-    // Kaydırma miktarı (px): 0 .. range. Tüm hareket bu değere bağlıdır.
     val scrolled = remember { mutableFloatStateOf(0f) }
     val range = remember { mutableFloatStateOf(1f) }
     val scrollState = rememberScrollableState { delta ->
         val old = scrolled.floatValue
         val new = (old - delta).coerceIn(0f, range.floatValue)
         scrolled.floatValue = new
-        old - new // tüketilen miktar (delta ile aynı işaretli)
+        old - new
     }
 
-    /** 0 = hiç kaydırılmadı, 1 = sonuna kadar kaydırıldı. */
     fun reveal(): Float = (scrolled.floatValue / range.floatValue).coerceIn(0f, 1f)
     val edgeEnabled by remember { derivedStateOf { reveal() > 0.3f } }
     val atEnd by remember { derivedStateOf { reveal() >= 0.5f } }
 
-    // Gelen istek gelince ya da Wi-Fi butonu devre dışı kalınca kaydırma başa döner
     LaunchedEffect(dock, wifiEnabled) {
         if ((dock || !wifiEnabled) && scrolled.floatValue > 0f) {
             scrollState.animateScrollBy(scrolled.floatValue, settle)
         }
     }
-    // Bluetooth'a düşünce buton kendiliğinden çıkar
     LaunchedEffect(autoReveal) {
         if (autoReveal) {
             delay(300)
             val remaining = range.floatValue - scrolled.floatValue
             if (remaining > 0f) scrollState.animateScrollBy(-remaining, settle)
         } else if (scrolled.floatValue > 0f) {
-            // Otomatik çıkan buton işini bitirince (ör. "Yeniden dene" basıldı) yumuşakça geri çekilir
             scrollState.animateScrollBy(scrolled.floatValue, settle)
         }
     }
@@ -437,11 +380,10 @@ internal fun HeroListScreen(
                 onClick = { if (onAction != null) onAction() else openWifi(ctx) },
                 enabled = edgeEnabled && wifiAnim.value > 0.5f,
                 modifier = Modifier.graphicsLayer {
-                    // Beklerken kesinlikle görünmesin; kaydırdıkça belirsin
                     val gate = ((reveal() - 0.3f) / 0.25f).coerceIn(0f, 1f)
                     alpha = gate * wifiAnim.value
                 },
-            ) { Text(actionLabel ?: "Wi-Fi ayarları") }
+            ) { Text(actionLabel ?: stringResource(R.string.wifi_settings)) }
         },
     ) { padding ->
         BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -450,18 +392,13 @@ internal fun HeroListScreen(
             val rangePx = hPx * REVEAL_RANGE
             SideEffect { range.floatValue = rangePx }
 
-            // Scaffold, edge butonu için listenin altında boşluk ayırır ve butonu bu boşluk görününce
-            // açar. Bu yüzden sürücü liste scaffold'un padding'ini kullanmalı; liste toplam kaydırması
-            // (tlcRange) butonun açılma bölgesinin son %60'ına denk gelecek şekilde ayarlanır.
             val padTopPx = with(density) { padding.calculateTopPadding().toPx() }
             val padBottomPx = with(density) { padding.calculateBottomPadding().toPx() }
             val tlcRange = maxOf(rangePx, padBottomPx / 0.6f)
             val itemH = with(density) { maxOf(hPx + tlcRange - padTopPx - padBottomPx, 1f).toDp() }
 
-            /** Konum/ölçek ilerlemesi: kaydırmadan ya da compact modundan hangisi büyükse. */
             fun progress(): Float = maxOf(reveal(), compactAnim.value)
 
-            // Görünmez sürücü liste: kaydırma miktarını aynen yansıtır (edge butonu bu belirletir)
             LaunchedEffect(rangePx, tlcRange) {
                 var applied = 0f
                 snapshotFlow { scrolled.floatValue }.collect { sc ->
@@ -473,7 +410,6 @@ internal fun HeroListScreen(
             Box(
                 Modifier
                     .fillMaxSize()
-                    // Dokunuşları listeye ulaştırma: kaydırmayı yalnızca aşağıdaki katman yönetir
                     .pointerInput(Unit) {
                         awaitPointerEventScope {
                             while (true) {
@@ -497,7 +433,6 @@ internal fun HeroListScreen(
                         enabled = wifiEnabled && !dock && actionLabel == null,
                     ),
             ) {
-                // ikon
                 Box(
                     Modifier
                         .align(Alignment.TopCenter)
@@ -519,7 +454,6 @@ internal fun HeroListScreen(
                     contentAlignment = Alignment.Center,
                 ) { icon() }
 
-                // yazı (üst kenarı hedef konuma oturur)
                 Box(
                     Modifier
                         .align(Alignment.TopCenter)
@@ -532,7 +466,6 @@ internal fun HeroListScreen(
                     contentAlignment = Alignment.TopCenter,
                 ) { text() }
 
-                // iptal düğmesi: Bluetooth'a düşünce (Wi-Fi butonu çıkarken) geri çekilir
                 Pop(
                     visible = onCancel != null && !autoReveal && !atEnd && !dock,
                     modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp),
@@ -545,8 +478,6 @@ internal fun HeroListScreen(
         }
     }
 }
-
-// ---------- cihaz tarama / gönderim sahnesi ----------
 
 @Composable
 fun WearPeerStage(
@@ -562,18 +493,14 @@ fun WearPeerStage(
 ) {
     val transferring = phase == WPhase.Connecting || phase == WPhase.Sending
     val finished = phase == WPhase.NotFound || phase == WPhase.Done
-    // Tüm fazlar aynı hero içinde kalır: ikon, yazı ve alt buton birbirine yumuşakça dönüşür (sert geçiş yok)
     HeroListScreen(
         icon = { PeerIcon(phase, progress, 1f) },
         text = { PeerText(phase, peerName, progress, slow, error) },
-        // Aktarım sırasında Wi-Fi butonu yalnızca Bluetooth'a düşünce (yavaşlayınca) çıkar
         wifiEnabled = !transferring || slow,
         compact = transferring || finished,
         autoReveal = slow || finished,
         onCancel = if (transferring) onCancel else null,
         onIconTap = if (phase == WPhase.Found) onTap else null,
-        // Halka (ilerleme) ikonun dışına taştığı için aktarım sırasında ikon biraz küçük ve yukarıda durur;
-        // bulunamadı/bitti hallerinde halka yok, ikon daha büyük durur
         endScale = when {
             transferring -> 0.70f
             finished -> 0.92f
@@ -585,8 +512,8 @@ fun WearPeerStage(
             else -> ICON_Y_END
         },
         actionLabel = when (phase) {
-            WPhase.NotFound -> "Yeniden dene"
-            WPhase.Done -> "Bitti"
+            WPhase.NotFound -> stringResource(R.string.action_retry)
+            WPhase.Done -> stringResource(R.string.action_done)
             else -> null
         },
         onAction = when (phase) {
@@ -604,7 +531,6 @@ private fun PeerText(phase: WPhase, peerName: String?, progress: Float, slow: Bo
         Modifier.padding(horizontal = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        // Faz değişince yazı yumuşakça değişir (yüzde her güncellendiğinde değil, sadece faz değişince)
         AnimatedContent(
             targetState = phase,
             transitionSpec = {
@@ -613,25 +539,24 @@ private fun PeerText(phase: WPhase, peerName: String?, progress: Float, slow: Bo
             label = "peerLabel",
         ) { ph ->
             val label = when (ph) {
-                WPhase.Searching -> "Cihaz aranıyor…"
-                WPhase.NotFound -> "Cihaz bulunamadı"
+                WPhase.Searching -> stringResource(R.string.stage_searching)
+                WPhase.NotFound -> stringResource(R.string.stage_not_found)
                 WPhase.Found -> name
-                WPhase.Connecting -> "$name\nBağlanıyor…"
-                WPhase.Sending -> "$name\n%${(progress * 100).toInt()}"
-                WPhase.Done -> "$name\nGönderildi"
+                WPhase.Connecting -> stringResource(R.string.stage_connecting, name)
+                WPhase.Sending -> stringResource(R.string.stage_sending, name, (progress * 100).toInt())
+                WPhase.Done -> stringResource(R.string.stage_done, name)
             }
             Text(label, textAlign = TextAlign.Center, maxLines = 3, overflow = TextOverflow.Ellipsis)
         }
         if (slow) {
             Text(
-                "Bluetooth, yavaş. Wi-Fi'ye geç",
+                stringResource(R.string.slow_short),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error,
                 textAlign = TextAlign.Center,
                 maxLines = 1,
             )
         }
-        // Uyarılar (bağlantı koptu, reddedildi, iptal edildi...) telefondaki gibi kırmızı tonunda
         Pop(
             visible = error != null,
             enter = fadeIn(tween(300, delayMillis = 200)),
@@ -648,12 +573,10 @@ private fun PeerText(phase: WPhase, peerName: String?, progress: Float, slow: Bo
     }
 }
 
-/** [k]: ölçek (1 = tam boy). Bulunan cihaz rozeti yükleme animasyonuyla aynı büyüklükte. */
 @Composable
 private fun PeerIcon(phase: WPhase, progress: Float, k: Float) {
     val spatial = spring<Float>(dampingRatio = 0.45f, stiffness = 280f)
 
-    // Yükleme animasyonu küçülür, sonra cihaz ikonu zıplayarak gelir
     val badgesNeeded = phase == WPhase.Found || phase == WPhase.Connecting ||
         phase == WPhase.Sending || phase == WPhase.Done
     var showBadge by remember { mutableStateOf(false) }
@@ -717,7 +640,6 @@ private fun WearBadge(phase: WPhase, progress: Float, k: Float) {
         }
     }
 
-    // Şekil yavaşça döner; ikon dik kalır
     val spinTransition = rememberInfiniteTransition(label = "badgeSpin")
     val spin by spinTransition.animateFloat(
         initialValue = 0f,
@@ -775,19 +697,15 @@ private fun WearErrorBadge(k: Float) {
     val scheme = MaterialTheme.colorScheme
     Box(
         Modifier
-            .size(112.dp * k) // kırmızı rozet (ilk değer 106)
+            .size(112.dp * k)
             .clip(PolygonShape(badgePolygon))
             .background(scheme.errorContainer),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(Icons.Filled.Close, contentDescription = null, tint = scheme.onErrorContainer, modifier = Modifier.size(64.dp * k)) // çarpı (ilk değer 50)
+        Icon(Icons.Filled.Close, contentDescription = null, tint = scheme.onErrorContainer, modifier = Modifier.size(64.dp * k))
     }
 }
 
-/**
- * AnimatedVisibility'yi, dıştaki Column/Box kapsamından bağımsız bir yerde çağırır.
- * (Doğrudan çağrılınca derleyici "implicit receiver" hatası veriyordu.)
- */
 @Composable
 internal fun Pop(
     visible: Boolean,
