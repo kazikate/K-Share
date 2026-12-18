@@ -41,7 +41,6 @@ object FileBrowser {
         return intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
 
-    /** İzin ekranını açmayı dener; hiçbiri açılmazsa false döner. */
     fun requestAccess(ctx: Context): Boolean {
         val candidates = listOf(
             accessIntent(ctx.packageName),
@@ -58,7 +57,6 @@ object FileBrowser {
         return false
     }
 
-    /** Erişim yoksa null döner. Klasörler önce, sonra ada göre. */
     fun list(dir: File): List<FileEntry>? {
         val files = dir.listFiles() ?: return null
         return files
@@ -71,10 +69,6 @@ object FileBrowser {
 
     fun delete(file: File): Boolean = file.deleteRecursively()
 
-    /**
-     * Önce doğrudan siler. Olmazsa dosyanın Android medya kaydını bulup sildirir.
-     * Dosya başka bir uygulamaya aitse (eski kurulum, başka uygulama) sistem onay penceresi gerekir.
-     */
     fun deleteOrRequest(ctx: Context, file: File): DeleteResult {
         file.deleteRecursively()
         if (!file.exists()) return DeleteResult.Done
@@ -117,7 +111,6 @@ object FileBrowser {
         }
     }
 
-        /** Birden çok dosyayı siler; gerekirse tek bir sistem onayı ister. */
     fun deleteMany(ctx: Context, files: List<File>): DeleteResult {
         val remaining = files.filter { f ->
             f.deleteRecursively()
@@ -164,7 +157,6 @@ object FileBrowser {
         }
     }
 
-    /** Eski kullanım: sadece true/false (onay penceresi açmaz). */
     fun delete(ctx: Context, file: File): Boolean = deleteOrRequest(ctx, file) == DeleteResult.Done
 }
 
@@ -180,7 +172,6 @@ object FileActions {
 
     fun open(ctx: Context, file: File): String? = openUri(ctx, uriFor(ctx, file), file.name)
 
-    /** Başarılıysa null, değilse kullanıcıya gösterilecek mesaj döner. APK ise kurulum ekranını açar. */
     fun openUri(ctx: Context, uri: Uri, name: String): String? {
         val isApk = name.endsWith(".apk", ignoreCase = true)
         if (isApk && !ctx.packageManager.canRequestPackageInstalls()) {
@@ -189,9 +180,9 @@ object FileActions {
                     Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${ctx.packageName}"))
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                 )
-                "“Bilinmeyen uygulamaları yükle” iznini ver, sonra tekrar dokun"
+                ctx.getString(R.string.core_err_apk_install_permission)
             } catch (_: Exception) {
-                "Bu cihazda APK kurulum izni açılamadı"
+                ctx.getString(R.string.core_err_apk_install_open_failed)
             }
         }
         val mime = if (isApk) "application/vnd.android.package-archive" else mimeOf(name)
@@ -202,7 +193,7 @@ object FileActions {
             ctx.startActivity(intent)
             null
         } catch (_: Exception) {
-            "Bu dosyayı açacak uygulama yok"
+            ctx.getString(R.string.core_err_no_app_to_open)
         }
     }
 
@@ -216,7 +207,7 @@ object FileActions {
             ctx.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             null
         } catch (_: Exception) {
-            "Paylaşılamadı"
+            ctx.getString(R.string.core_err_share_failed)
         }
     }
 }
