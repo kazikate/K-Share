@@ -58,6 +58,7 @@ dependencies {
     implementation(libs.compose.ui)
     implementation(libs.compose.material.icons.core)
     implementation(libs.androidx.wear) // ambient (AOD) desteği: AmbientLifecycleObserver
+    implementation(libs.androidx.wear.ongoing) // Ongoing Activity desteği
     implementation(libs.wear.compose.material3)
     implementation(libs.wear.compose.foundation)
     implementation(libs.androidx.activity.compose)
