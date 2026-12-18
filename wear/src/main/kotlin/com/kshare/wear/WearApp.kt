@@ -11,6 +11,8 @@ import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
@@ -162,20 +164,39 @@ private fun depthOf(s: Screen): Int = when (s) {
 /** M3'ün vurgulu (emphasized) yavaşlama eğrisi. */
 private val Emphasized = CubicBezierEasing(0.2f, 0f, 0f, 1f)
 
-/** İleri giderken sağdan, geri dönerken soldan kayan geçiş (M3 shared-axis X benzeri). */
+/** İleri giderken sağdan, geri dönerken soldan kayan geçiş; swipe-dismiss sonrası çift animasyonu önler. */
 @Composable
-private fun <T> SlideSwitch(target: T, depth: (T) -> Int, content: @Composable (T) -> Unit) {
+private fun <T> SlideSwitch(
+    target: T,
+    depth: (T) -> Int,
+    skipNextTransition: Boolean = false,
+    onTransitionConsumed: () -> Unit = {},
+    content: @Composable (T) -> Unit,
+) {
+    var skipActive by remember { mutableStateOf(false) }
+    LaunchedEffect(target, skipNextTransition) {
+        if (skipNextTransition) {
+            skipActive = true
+            onTransitionConsumed()
+        } else {
+            skipActive = false
+        }
+    }
     AnimatedContent(
         targetState = target,
         transitionSpec = {
-            val forward = depth(targetState) >= depth(initialState)
-            val slide = tween<IntOffset>(durationMillis = 380, easing = Emphasized)
-            if (forward) {
-                (slideInHorizontally(slide) { it / 3 } + fadeIn(tween(240))) togetherWith
-                    (slideOutHorizontally(slide) { -it / 3 } + fadeOut(tween(160)))
+            if (skipActive) {
+                EnterTransition.None togetherWith ExitTransition.None
             } else {
-                (slideInHorizontally(slide) { -it / 3 } + fadeIn(tween(240))) togetherWith
-                    (slideOutHorizontally(slide) { it / 3 } + fadeOut(tween(160)))
+                val forward = depth(targetState) >= depth(initialState)
+                val slide = tween<IntOffset>(durationMillis = 380, easing = Emphasized)
+                if (forward) {
+                    (slideInHorizontally(slide) { it / 3 } + fadeIn(tween(240))) togetherWith
+                        (slideOutHorizontally(slide) { -it / 3 } + fadeOut(tween(160)))
+                } else {
+                    (slideInHorizontally(slide) { -it / 3 } + fadeIn(tween(240))) togetherWith
+                        (slideOutHorizontally(slide) { it / 3 } + fadeOut(tween(160)))
+                }
             }
         },
         label = "slideSwitch",
@@ -189,6 +210,8 @@ fun WearApp(vm: KShareViewModel) {
     val selected by vm.selected.collectAsStateWithLifecycle()
     val name by vm.deviceNameFlow.collectAsStateWithLifecycle()
     var screen by remember { mutableStateOf(Screen.Home) }
+    var skipSwitchAnim by remember { mutableStateOf(false) }
+    var showSplash by remember { mutableStateOf(true) }
     var granted by remember { mutableStateOf(KSharePermissions.granted(ctx)) }
     var resumeTick by remember { mutableIntStateOf(0) }
     var installSource by remember { mutableStateOf<InstallSource?>(null) }
@@ -196,6 +219,11 @@ fun WearApp(vm: KShareViewModel) {
     val permLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { granted = KSharePermissions.granted(ctx) }
+
+    LaunchedEffect(Unit) {
+        delay(950)
+        showSplash = false
+    }
 
     LaunchedEffect(Unit) {
         if (!granted) permLauncher.launch(KSharePermissions.required() + mediaPermissions())
@@ -216,25 +244,32 @@ fun WearApp(vm: KShareViewModel) {
 
     BackHandler(enabled = screen != Screen.Home && installSource == null) {
         vm.stop()
+        skipSwitchAnim = false
         screen = Screen.Home
     }
 
     // timeText = {} → üstteki saat/durum çubuğu kalkar
     AppScaffold(timeText = {}) {
         Box(Modifier.fillMaxSize()) {
-            SlideSwitch(target = screen, depth = { depthOf(it) }) { s ->
+            SlideSwitch(
+                target = screen,
+                depth = { depthOf(it) },
+                skipNextTransition = skipSwitchAnim,
+                onTransitionConsumed = { skipSwitchAnim = false },
+            ) { s ->
                 if (s == Screen.Home) {
                     HomeScreen(
                         name = name,
-                        onSend = { vm.clearSelected(); screen = Screen.Pick },
-                        onReceive = { screen = Screen.Receive },
-                        onFiles = { screen = Screen.Files },
-                        onName = { screen = Screen.Name },
+                        onSend = { vm.clearSelected(); skipSwitchAnim = false; screen = Screen.Pick },
+                        onReceive = { skipSwitchAnim = false; screen = Screen.Receive },
+                        onFiles = { skipSwitchAnim = false; screen = Screen.Files },
+                        onName = { skipSwitchAnim = false; screen = Screen.Name },
                     )
                 } else {
                     BasicSwipeToDismissBox(
                         onDismissed = {
                             vm.stop()
+                            skipSwitchAnim = true
                             screen = Screen.Home
                         },
                         userSwipeEnabled = installSource == null,
@@ -252,15 +287,15 @@ fun WearApp(vm: KShareViewModel) {
                                 Screen.Pick -> PickScreen(
                                     selected = selected,
                                     onToggle = vm::toggle,
-                                    onNext = { screen = Screen.Peers },
+                                    onNext = { skipSwitchAnim = false; screen = Screen.Peers },
                                 )
                                 Screen.Peers -> PeersScreen(
                                     state = state,
                                     onPick = vm::sendTo,
                                     onRetry = { vm.startSending() },
-                                    onDone = { vm.stop(); vm.clearSelected(); screen = Screen.Home },
+                                    onDone = { vm.stop(); vm.clearSelected(); skipSwitchAnim = false; screen = Screen.Home },
                                     onCancel = vm::cancel,
-                                    onBack = { vm.stop(); screen = Screen.Home },
+                                    onBack = { vm.stop(); skipSwitchAnim = false; screen = Screen.Home },
                                 )
                                 Screen.Receive -> ReceiveScreen(
                                     state = state,
@@ -271,13 +306,13 @@ fun WearApp(vm: KShareViewModel) {
                                     onInstall = { installSource = it },
                                 )
                                 Screen.Files -> FilesScreen(
-                                    onSendUris = { uris -> vm.setSelected(uris); screen = Screen.Peers },
+                                    onSendUris = { uris -> vm.setSelected(uris); skipSwitchAnim = false; screen = Screen.Peers },
                                     onInstall = { installSource = it },
                                 )
                                 Screen.Name -> NameScreen(
                                     current = name,
-                                    onSave = { vm.setDeviceName(it); screen = Screen.Home },
-                                    onReset = { vm.resetDeviceName(); screen = Screen.Home },
+                                    onSave = { vm.setDeviceName(it); skipSwitchAnim = false; screen = Screen.Home },
+                                    onReset = { vm.resetDeviceName(); skipSwitchAnim = false; screen = Screen.Home },
                                 )
                                 Screen.Home -> Unit
                             }
@@ -308,6 +343,55 @@ fun WearApp(vm: KShareViewModel) {
                     }
                 }
             }
+
+            // Dönen yıldız rozetli M3 Expressive splash ekranı
+            AnimatedVisibility(
+                visible = showSplash,
+                enter = EnterTransition.None,
+                exit = fadeOut(tween(340)) + scaleOut(tween(340), targetScale = 0.90f),
+            ) {
+                WearSplashOverlay()
+            }
+        }
+    }
+}
+
+@Composable
+private fun WearSplashOverlay() {
+    val scheme = MaterialTheme.colorScheme
+    val spinTransition = rememberInfiniteTransition(label = "wearSplashSpin")
+    val spin by spinTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(durationMillis = 2200, easing = LinearEasing)),
+        label = "spin",
+    )
+    val pop = remember { Animatable(0.75f) }
+    LaunchedEffect(Unit) {
+        pop.animateTo(1f, spring(dampingRatio = 0.55f, stiffness = 340f))
+    }
+    val shape = remember { PolygonShape(badgePolygon) }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(scheme.background),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(104.dp)
+                .graphicsLayer { scaleX = pop.value; scaleY = pop.value },
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { rotationZ = spin }
+                    .clip(shape)
+                    .background(scheme.primaryContainer),
+            )
+            AppGlyph(54.dp, scheme.onPrimaryContainer)
         }
     }
 }
