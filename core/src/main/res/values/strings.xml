@@ -1,0 +1,16 @@
+<resources>
+    <string name="core_default_file_name">file</string>
+    <string name="core_err_remote_canceled">Transfer was canceled by the other device</string>
+    <string name="core_err_connection_failed">Connection declined or failed</string>
+    <string name="core_err_disconnected">Connection lost</string>
+    <string name="core_err_transfer_failed">Transfer failed</string>
+    <string name="core_err_wifi_interrupted">Wi-Fi transfer interrupted: %1$s</string>
+    <string name="core_err_file_open_failed">Could not open file: %1$s</string>
+    <string name="core_err_no_files_to_send">Could not open any files to send</string>
+    <string name="core_err_save_failed">Could not save: %1$s</string>
+    <string name="core_err_unknown">Unknown error</string>
+    <string name="core_err_apk_install_permission">Allow “Install unknown apps” permission, then tap again</string>
+    <string name="core_err_apk_install_open_failed">Could not open APK install permission on this device</string>
+    <string name="core_err_no_app_to_open">No app found to open this file</string>
+    <string name="core_err_share_failed">Could not share</string>
+</resources>
