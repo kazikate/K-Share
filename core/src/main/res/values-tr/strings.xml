@@ -1,0 +1,16 @@
+<resources>
+    <string name="core_default_file_name">dosya</string>
+    <string name="core_err_remote_canceled">Karşı taraf aktarımı iptal etti</string>
+    <string name="core_err_connection_failed">Bağlantı reddedildi veya kurulamadı</string>
+    <string name="core_err_disconnected">Bağlantı koptu</string>
+    <string name="core_err_transfer_failed">Aktarım başarısız oldu</string>
+    <string name="core_err_wifi_interrupted">Wi-Fi aktarımı kesildi: %1$s</string>
+    <string name="core_err_file_open_failed">Dosya açılamadı: %1$s</string>
+    <string name="core_err_no_files_to_send">Gönderilecek dosya açılamadı</string>
+    <string name="core_err_save_failed">Kaydedilemedi: %1$s</string>
+    <string name="core_err_unknown">Bilinmeyen hata</string>
+    <string name="core_err_apk_install_permission">“Bilinmeyen uygulamaları yükle” iznini ver, sonra tekrar dokun</string>
+    <string name="core_err_apk_install_open_failed">Bu cihazda APK kurulum izni açılamadı</string>
+    <string name="core_err_no_app_to_open">Bu dosyayı açacak uygulama yok</string>
+    <string name="core_err_share_failed">Paylaşılamadı</string>
+</resources>
