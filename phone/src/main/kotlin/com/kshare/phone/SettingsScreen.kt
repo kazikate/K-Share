@@ -106,7 +106,10 @@ fun SettingsScreen(
                 title = { Text(stringResource(R.string.settings_title)) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.cd_back))
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = stringResource(R.string.cd_back),
+                        )
                     }
                 },
                 scrollBehavior = scrollBehavior,
@@ -122,7 +125,7 @@ fun SettingsScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            // ---------- Görünüm ----------
+            // ---------- Appearance ----------
             item { SectionTitle(stringResource(R.string.settings_section_appearance)) }
             item {
                 Group {
@@ -130,9 +133,9 @@ fun SettingsScreen(
                         Text(stringResource(R.string.settings_theme), style = MaterialTheme.typography.bodyLarge)
                         Spacer(Modifier.height(8.dp))
                         val labels = listOf(
-                            stringResource(R.string.settings_theme_system),
-                            stringResource(R.string.settings_theme_light),
-                            stringResource(R.string.settings_theme_dark),
+                            stringResource(R.string.theme_system),
+                            stringResource(R.string.theme_light),
+                            stringResource(R.string.theme_dark),
                         )
                         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                             labels.forEachIndexed { index, label ->
@@ -163,7 +166,7 @@ fun SettingsScreen(
                 }
             }
 
-            // ---------- Aktarım ----------
+            // ---------- Transfer ----------
             item { SectionTitle(stringResource(R.string.settings_section_transfer)) }
             item {
                 Group {
@@ -192,7 +195,8 @@ fun SettingsScreen(
                     SettingRow(
                         title = stringResource(R.string.settings_permissions),
                         summary = stringResource(
-                            if (permissionsGranted) R.string.settings_permissions_granted else R.string.settings_permissions_missing,
+                            if (permissionsGranted) R.string.settings_permissions_granted
+                            else R.string.settings_permissions_missing,
                         ),
                         onClick = { openAppDetails(ctx) },
                     )
@@ -204,7 +208,7 @@ fun SettingsScreen(
                 }
             }
 
-            // ---------- Hakkında ----------
+            // ---------- About ----------
             item { SectionTitle(stringResource(R.string.settings_section_about)) }
             item {
                 Column(
@@ -218,13 +222,13 @@ fun SettingsScreen(
                     Spacer(Modifier.height(12.dp))
                     Text("K-Share", style = MaterialTheme.typography.headlineMedium)
                     Text(
-                        stringResource(R.string.settings_version, versionName, versionCode),
+                        stringResource(R.string.about_version, versionName, versionCode),
                         style = MaterialTheme.typography.bodyMedium,
                         color = scheme.onSurfaceVariant,
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        stringResource(R.string.settings_tagline),
+                        stringResource(R.string.about_tagline),
                         style = MaterialTheme.typography.bodyMedium,
                         color = scheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
@@ -234,34 +238,38 @@ fun SettingsScreen(
             }
             item {
                 Group {
-                    SettingRow(stringResource(R.string.settings_developer), "kazikate", onClick = { openUrl(ctx, PROFILE_URL) })
+                    SettingRow(
+                        stringResource(R.string.about_developer),
+                        "kazikate",
+                        onClick = { openUrl(ctx, PROFILE_URL) },
+                    )
                     HorizontalDivider(Modifier.padding(horizontal = 16.dp))
                     SettingRow(
-                        stringResource(R.string.settings_source_code),
-                        stringResource(R.string.settings_source_code_summary),
+                        stringResource(R.string.about_source_code),
+                        stringResource(R.string.about_view_github),
                         onClick = { openUrl(ctx, REPO_URL) },
                     )
                     HorizontalDivider(Modifier.padding(horizontal = 16.dp))
                     SettingRow(
-                        stringResource(R.string.settings_report_issue),
+                        stringResource(R.string.about_issues),
                         "GitHub Issues",
                         onClick = { openUrl(ctx, ISSUES_URL) },
                     )
                     HorizontalDivider(Modifier.padding(horizontal = 16.dp))
                     SettingRow(
-                        stringResource(R.string.settings_privacy),
-                        stringResource(R.string.settings_privacy_summary),
+                        stringResource(R.string.about_privacy),
+                        stringResource(R.string.about_privacy_summary),
                         onClick = { dialog = InfoDialog.Privacy },
                     )
                     HorizontalDivider(Modifier.padding(horizontal = 16.dp))
                     SettingRow(
-                        stringResource(R.string.settings_open_source_licenses),
+                        stringResource(R.string.about_open_source_licenses),
                         onClick = { dialog = InfoDialog.Licenses },
                     )
                     HorizontalDivider(Modifier.padding(horizontal = 16.dp))
                     SettingRow(
-                        stringResource(R.string.settings_license),
-                        stringResource(R.string.settings_license_name),
+                        stringResource(R.string.about_license),
+                        stringResource(R.string.about_license_value),
                         onClick = { openUrl(ctx, LICENSE_URL) },
                     )
                 }
@@ -280,13 +288,13 @@ fun SettingsScreen(
 
     when (dialog) {
         InfoDialog.Privacy -> InfoAlert(
-            title = stringResource(R.string.settings_privacy),
-            text = stringResource(R.string.dialog_privacy_body),
+            title = stringResource(R.string.about_privacy),
+            text = stringResource(R.string.privacy_dialog_text),
             onDismiss = { dialog = null },
         )
         InfoDialog.Licenses -> InfoAlert(
-            title = stringResource(R.string.settings_open_source_licenses),
-            text = stringResource(R.string.dialog_licenses_body),
+            title = stringResource(R.string.about_open_source_licenses),
+            text = stringResource(R.string.licenses_dialog_text),
             onDismiss = { dialog = null },
         )
         null -> Unit
