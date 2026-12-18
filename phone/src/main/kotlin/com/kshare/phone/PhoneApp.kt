@@ -119,8 +119,9 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings) {
         if (uris.isNotEmpty()) {
             vm.setSelected(uris)
             if (peer != null) {
-                // Seçim sürerken cihaz kaybolduysa gönderim başlamaz; listeden tekrar seçilir
-                val live = vm.state.value.peers.firstOrNull { it.id == peer.id }
+                val live = vm.state.value.peers.firstOrNull {
+                    it.id == peer.id || (it.name == peer.name && it.isWatch == peer.isWatch)
+                }
                 if (live != null) {
                     chosen = live
                     vm.sendTo(live)
@@ -164,17 +165,13 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings) {
         else -> Phase.Searching
     }
 
-    // Reddedilme veya bağlantı hatasında seçili cihaz merkezde 5 sn hata metniyle bekler, sonra yerine oturur
-    var errorExpired by remember(state.error, chosen) { mutableStateOf(false) }
-    LaunchedEffect(state.error, chosen, phase, tab) {
-        if (tab == Tab.Send && state.error != null && chosen != null && phase == Phase.Found) {
-            delay(5_000)
-            errorExpired = true
+    // Hata KShareEngine tarafından 5 sn sonra temizlenir; temizlenince seçili cihaz yerine döner
+    LaunchedEffect(state.error, phase, tab) {
+        if (tab == Tab.Send && state.error == null && phase == Phase.Found && chosen != null) {
             chosen = null
         }
     }
-    val holdingError = state.error != null && chosen != null && !errorExpired
-    val stageError = if (errorExpired) null else state.error
+    val holdingError = tab == Tab.Send && state.error != null && chosen != null && phase == Phase.Found
 
     fun restartSearch() {
         chosen = null
@@ -324,7 +321,7 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings) {
                                     progress = state.overall,
                                     sentCount = state.sentCount,
                                     needsFiles = selected.isEmpty(),
-                                    error = stageError,
+                                    error = state.error,
                                     holdingError = holdingError,
                                     onPeer = { p ->
                                         if (selected.isEmpty()) {
