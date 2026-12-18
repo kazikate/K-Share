@@ -14,7 +14,12 @@ import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
 import java.io.File
 
-data class FileEntry(val file: File, val isDir: Boolean, val size: Long) {
+data class FileEntry(
+    val file: File,
+    val isDir: Boolean,
+    val size: Long,
+    val lastModified: Long = file.lastModified(),
+) {
     val name: String get() = file.name
 }
 
@@ -59,9 +64,22 @@ object FileBrowser {
 
     fun list(dir: File): List<FileEntry>? {
         val files = dir.listFiles() ?: return null
-        return files
-            .map { FileEntry(it, it.isDirectory, if (it.isFile) it.length() else 0L) }
-            .sortedWith(compareByDescending<FileEntry> { it.isDir }.thenBy { it.name.lowercase() })
+        val isReceivedDir = dir.name.equals("K-Share", ignoreCase = true) &&
+            dir.parentFile?.name.equals("Download", ignoreCase = true)
+
+        val entries = files.map { FileEntry(it, it.isDirectory, if (it.isFile) it.length() else 0L, it.lastModified()) }
+        return if (isReceivedDir) {
+            entries.sortedWith(
+                compareByDescending<FileEntry> { it.isDir }
+                    .thenByDescending { it.lastModified }
+                    .thenBy { it.name.lowercase() },
+            )
+        } else {
+            entries.sortedWith(
+                compareByDescending<FileEntry> { it.isDir }
+                    .thenBy { it.name.lowercase() },
+            )
+        }
     }
 
     fun rename(file: File, newName: String): Boolean =
@@ -161,9 +179,14 @@ object FileBrowser {
 }
 
 object FileActions {
+    private val INSTALLABLE_EXTS = setOf("apk", "apks", "xapk", "apkm")
+
     private fun authority(ctx: Context) = "${ctx.packageName}.kshare.files"
 
     fun uriFor(ctx: Context, file: File): Uri = FileProvider.getUriForFile(ctx, authority(ctx), file)
+
+    fun isInstallable(name: String): Boolean =
+        name.substringAfterLast('.', "").lowercase() in INSTALLABLE_EXTS
 
     fun mimeOf(name: String): String {
         val ext = name.substringAfterLast('.', "").lowercase()
