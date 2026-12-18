@@ -102,6 +102,15 @@ adb install K-Share-watch-<version>.apk
 > [!NOTE]
 > No PC? You can also sideload the watch APK directly from your phone using any third-party wireless ADB installer app.
 
+#### 🔓 Optional: Grant All Files Access on Watch
+Wear OS does not include Android's *"All files access"* settings screen. The **`Download/K-Share`** folder works out of the box without this step, but if you want to browse, delete, and send **any file** on your watch's storage from the **Files** tab, run this command while connected via ADB:
+
+```bash
+adb shell appops set com.kshare.watch MANAGE_EXTERNAL_STORAGE allow
+```
+
+*(If K-Share is already open on the watch, reopen the **Files** screen or restart the app for full storage access to appear.)*
+
 ---
 
 <a id="usage"></a>
@@ -131,7 +140,7 @@ All received files are saved to **`Downloads/K-Share`**.
 | **Bluetooth, Nearby Devices, Location** | Required by Android to scan for nearby devices. Your location is never logged or shared. |
 | **Wi-Fi State / Change Wi-Fi** | Detects local IP address and keeps Wi-Fi active during transfers. |
 | **Internet** | Used strictly for local network TCP sockets; no data is sent to the internet. |
-| **Media / All Files** | Enables the file picker and built-in file manager. |
+| **Media / All Files** | Enables the file picker and built-in file manager *(on Wear OS, full storage access can be granted via ADB)*. |
 | **Install Unknown Apps** | Allows opening APK files directly from the built-in file manager. |
 | **Wake Lock (Watch)** | Keeps the watch app alive in Ambient (AOD) mode during transfers. |
 
@@ -143,6 +152,7 @@ All received files are saved to **`Downloads/K-Share`**.
 
 * **Devices can't find each other:** Make sure Bluetooth, Wi-Fi, and K-Share are open on both devices (the receiving device must be on the **Receive** tab or the watch's *"Visible"* screen). Check *Nearby devices* and *Location* permissions on your phone, and disable battery saver.
 * **Transfer is very slow:** The connection likely fell back to Bluetooth. Connect both devices to the same Wi-Fi network (you can use the *Wi-Fi Settings* button on the watch).
+* **Watch storage looks empty in Files:** Grant full storage access via ADB (`adb shell appops set com.kshare.watch MANAGE_EXTERNAL_STORAGE allow`). The `Download/K-Share` folder works even without this permission.
 * **Watch app closes when lowering wrist:** Ambient (AOD) mode is supported starting in `v1.0.0`—make sure you're on the latest release.
 * **"App not installed" / signature mismatch:** Uninstall any older pre-v1.0 dev build first, then install `v1.0.0` cleanly.
 
