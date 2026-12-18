@@ -28,6 +28,7 @@ class KShareService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val statusText = intent?.getStringExtra(EXTRA_STATUS)?.takeIf { it.isNotBlank() } ?: "K-Share"
+        val iconRes = applicationInfo.icon.takeIf { it != 0 } ?: android.R.drawable.ic_menu_share
         val touchIntent = PendingIntent.getActivity(
             this,
             0,
@@ -40,7 +41,7 @@ class KShareService : Service() {
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("K-Share")
             .setContentText(statusText)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(iconRes)
             .setContentIntent(touchIntent)
             .setOngoing(true)
             .setSilent(true)
@@ -48,7 +49,7 @@ class KShareService : Service() {
             .setPriority(NotificationCompat.PRIORITY_LOW)
 
         OngoingActivity.Builder(applicationContext, NOTIF_ID, builder)
-            .setStaticIcon(R.mipmap.ic_launcher)
+            .setStaticIcon(iconRes)
             .setTouchIntent(touchIntent)
             .setStatus(Status.Builder().addTemplate(statusText).build())
             .build()
