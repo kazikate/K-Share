@@ -1,100 +1,63 @@
 <resources>
     <!-- Common -->
-    <string name="cd_back">Back</string>
-    <string name="cd_menu">Menu</string>
-    <string name="cd_options">Options</string>
-    <string name="cd_select_all">Select all</string>
     <string name="action_ok">OK</string>
-    <string name="action_cancel">Cancel</string>
     <string name="action_save">Save</string>
     <string name="action_reset">Reset</string>
+    <string name="action_cancel">Cancel</string>
     <string name="action_close">Close</string>
     <string name="action_clear">Clear</string>
     <string name="action_remove">Remove</string>
     <string name="action_delete">Delete</string>
     <string name="action_rename">Rename</string>
     <string name="action_retry">Try again</string>
+    <string name="cd_back">Back</string>
+    <string name="cd_menu">Menu</string>
+    <string name="cd_options">Options</string>
+    <string name="cd_select_all">Select all</string>
     <string name="error_open_link">Could not open link</string>
     <string name="error_open_settings">Could not open settings</string>
 
-    <!-- Settings & About -->
-    <string name="settings_title">Settings</string>
-    <string name="settings_section_appearance">Appearance</string>
-    <string name="settings_theme">Theme</string>
-    <string name="settings_theme_system">System</string>
-    <string name="settings_theme_light">Light</string>
-    <string name="settings_theme_dark">Dark</string>
-    <string name="settings_dynamic_color">Dynamic color</string>
-    <string name="settings_dynamic_color_summary">Use colors from your wallpaper</string>
-    <string name="settings_amoled_black">Pure black (AMOLED)</string>
-    <string name="settings_amoled_black_summary">Use true black background in dark theme</string>
-
-    <string name="settings_section_transfer">Transfer</string>
-    <string name="settings_device_name">Device name</string>
-    <string name="settings_auto_accept">Auto-accept incoming files</string>
-    <string name="settings_auto_accept_summary">Files from nearby devices are accepted without asking. Only enable in trusted environments.</string>
-    <string name="settings_keep_screen_on">Keep screen on</string>
-    <string name="settings_keep_screen_on_summary">Prevents the screen from turning off on Send and Receive screens so transfers aren\'t interrupted</string>
-    <string name="settings_wifi">Wi-Fi settings</string>
-    <string name="settings_wifi_summary">Both devices should be on the same Wi-Fi network for fast transfers</string>
-    <string name="settings_permissions">Permissions</string>
-    <string name="settings_permissions_granted">Required permissions granted</string>
-    <string name="settings_permissions_missing">Some permissions are missing, tap to grant</string>
-    <string name="settings_save_location">Save location</string>
-    <string name="settings_save_location_summary">Received files are saved to Downloads/K-Share</string>
-
-    <string name="settings_section_about">About</string>
-    <string name="settings_version">Version %1$s (\%2$d)</string>
-    <string name="settings_tagline">Fast, offline file transfer between phone and watch.</string>
-    <string name="settings_developer">Developer</string>
-    <string name="settings_source_code">Source code</string>
-    <string name="settings_source_code_summary">View on GitHub</string>
-    <string name="settings_report_issue">Report issue / feedback</string>
-    <string name="settings_privacy">Privacy</string>
-    <string name="settings_privacy_summary">Where your data goes</string>
-    <string name="settings_open_source_licenses">Open source licenses</string>
-    <string name="settings_license">License</string>
-    <string name="settings_license_name">GNU GPLv3</string>
-
-    <string name="dialog_privacy_body">K-Share has no accounts, ads, analytics, or tracking and sends no data over the internet.\n\nFiles are transferred directly between two devices (Google Nearby Connections and local Wi-Fi). They never pass through any server or cloud.\n\nLocation permission is only requested so Android allows scanning for nearby devices; your location is never logged or shared.\n\nReceived files are saved to Downloads/K-Share.</string>
-    <string name="dialog_licenses_body">K-Share is licensed under GNU GPLv3.\n\nComponents used:\n\n• Jetpack Compose and Material 3 (Apache 2.0)\n• Wear Compose (Apache 2.0)\n• AndroidX Core, Lifecycle, Activity, Graphics Shapes (Apache 2.0)\n• Kotlin and Kotlin Coroutines (Apache 2.0)\n• Google Play Services, Nearby Connections (Google Play Services Terms)</string>
-
-    <!-- PhoneApp -->
-    <string name="subtitle_send">Send to a nearby device</string>
-    <string name="subtitle_visible">Visible as: %1$s</string>
-    <string name="subtitle_files">File manager</string>
+    <!-- Main / Tabs -->
     <string name="tab_send">Send</string>
     <string name="tab_receive">Receive</string>
     <string name="tab_files">Files</string>
+    <string name="subtitle_send">Send to a nearby device</string>
+    <string name="visible_as">Visible as: %1$s</string>
+    <string name="subtitle_files">File manager</string>
     <string name="action_pick_files">Select files</string>
     <string name="action_add_files">Add files</string>
     <string name="action_cancel_transfer">Cancel</string>
-    <string name="perm_nearby_rationale">Permission is required to find nearby devices</string>
-    <string name="action_grant_permission">Grant permission</string>
     <string name="action_new_transfer">New transfer</string>
+    <string name="permission_nearby_needed">Permission is required to find nearby devices</string>
+    <string name="action_grant_permission">Grant permission</string>
     <string name="incoming_title">%1$s wants to send files</string>
     <string name="incoming_code">Pairing code: %1$s</string>
     <string name="action_accept">Accept</string>
     <string name="action_decline">Decline</string>
-    <string name="received_header">Received</string>
+    <string name="section_received">Received</string>
     <string name="transfer_waiting">Waiting…</string>
     <string name="transfer_done_open">%1$s  •  Completed  •  Tap to open</string>
-    <string name="transfer_progress">%1$s / %2$s  •  \%3$d%%</string>
-    <string name="dialog_device_name_hint">Other devices will see you with this name.</string>
-    <string name="slow_hint_body">Transferring over Bluetooth, which is slow. Toggle Wi-Fi off and on for both devices and connect to the same network.</string>
+    <string name="transfer_progress">%1$s / %2$s  •  %3$d%%</string>
+    <string name="device_name_hint">Other devices will see you with this name.</string>
+    <string name="slow_transfer_hint">Transferring over Bluetooth (slow). Turn Wi-Fi off and back on on both devices and connect to the same network.</string>
     <string name="action_open_wifi_settings">Open Wi-Fi settings</string>
 
-    <!-- PeerStage -->
+    <!-- Peer Stage -->
     <string name="stage_searching">Searching for devices…</string>
     <string name="stage_not_found">No devices found</string>
     <string name="stage_pick_device">Select a device</string>
     <string name="stage_connecting">%1$s\nConnecting…</string>
-    <string name="stage_sending">%1$s\nSending \%2$d%%</string>
+    <string name="stage_sending">%1$s\nSending %2$d%%</string>
     <string name="stage_done_one">%1$s\nSent (1 file)</string>
-    <string name="stage_done_many">%1$s\nSent (\%2$d files)</string>
+    <string name="stage_done_many">%1$s\nSent (%2$d files)</string>
 
-    <!-- FileManager -->
-    <string name="files_access_rationale">All files access is required to browse storage</string>
+    <!-- Selected Bar -->
+    <string name="selected_count_one">1 file selected</string>
+    <string name="selected_count_many">%1$d files selected</string>
+    <string name="selected_bar_hint">Tap to preview  •  Long press to remove</string>
+
+    <!-- File Manager -->
+    <string name="files_access_needed">All files access is required to browse storage</string>
     <string name="action_grant_access">Grant access</string>
     <string name="chip_storage">Storage</string>
     <string name="chip_downloads">Downloads</string>
@@ -103,22 +66,56 @@
     <string name="files_selected_count">%1$d selected</string>
     <string name="files_parent_folder">↑  Parent folder</string>
     <string name="files_empty_or_no_access">This folder is empty or inaccessible.</string>
-    <string name="action_send_with_kshare">Send with K-Share</string>
-    <string name="action_send_with_kshare_count">Send with K-Share (%1$d)</string>
+    <string name="action_send_kshare">Send with K-Share</string>
+    <string name="action_send_kshare_count">Send with K-Share (%1$d)</string>
     <string name="action_delete_count">Delete (%1$d)</string>
     <string name="action_clear_selection">Clear selection</string>
-    <string name="dialog_delete_one_title">Delete item?</string>
-    <string name="dialog_delete_many_title">Delete %1$d items?</string>
-    <string name="dialog_delete_many_body">Selected items will be permanently deleted.</string>
+    <string name="delete_confirm_single">Delete?</string>
+    <string name="delete_confirm_multi">Delete %1$d items?</string>
+    <string name="delete_confirm_multi_body">Selected items will be permanently deleted.</string>
     <string name="error_delete_failed">Could not delete</string>
     <string name="error_rename_failed">Could not rename</string>
-    <string name="label_folder">Folder</string>
+    <string name="file_folder">Folder</string>
     <string name="action_install">Install</string>
     <string name="action_open">Open</string>
     <string name="action_share">Share</string>
 
-    <!-- SelectedBar -->
-    <string name="selected_one_file">1 file selected</string>
-    <string name="selected_many_files">%1$d files selected</string>
-    <string name="selected_bar_hint">Tap to preview  •  Long-press to remove</string>
+    <!-- Settings & About -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_section_appearance">Appearance</string>
+    <string name="settings_theme">Theme</string>
+    <string name="theme_system">System</string>
+    <string name="theme_light">Light</string>
+    <string name="theme_dark">Dark</string>
+    <string name="settings_dynamic_color">Dynamic color</string>
+    <string name="settings_dynamic_color_summary">Use colors from your wallpaper</string>
+    <string name="settings_amoled_black">Pure black (AMOLED)</string>
+    <string name="settings_amoled_black_summary">Use pure black background in dark theme</string>
+    <string name="settings_section_transfer">Transfer</string>
+    <string name="settings_device_name">Device name</string>
+    <string name="settings_auto_accept">Auto-accept incoming files</string>
+    <string name="settings_auto_accept_summary">Automatically accept files from nearby devices without asking. Only enable in trusted environments.</string>
+    <string name="settings_keep_screen_on">Keep screen on</string>
+    <string name="settings_keep_screen_on_summary">Prevents the screen from turning off on Send and Receive screens so transfers won\'t be interrupted</string>
+    <string name="settings_wifi">Wi-Fi settings</string>
+    <string name="settings_wifi_summary">Both devices must be on the same Wi-Fi network for fast transfers</string>
+    <string name="settings_permissions">Permissions</string>
+    <string name="settings_permissions_granted">Required permissions granted</string>
+    <string name="settings_permissions_missing">Some permissions are missing, tap to grant</string>
+    <string name="settings_save_location">Save location</string>
+    <string name="settings_save_location_summary">Received files are saved to Downloads/K-Share</string>
+    <string name="settings_section_about">About</string>
+    <string name="about_version">Version %1$s (%2$d)</string>
+    <string name="about_tagline">Fast, offline file transfer between phone and watch.</string>
+    <string name="about_developer">Developer</string>
+    <string name="about_source_code">Source code</string>
+    <string name="about_view_github">View on GitHub</string>
+    <string name="about_issues">Report an issue / suggestion</string>
+    <string name="about_privacy">Privacy</string>
+    <string name="about_privacy_summary">Where your data goes</string>
+    <string name="about_open_source_licenses">Open source licenses</string>
+    <string name="about_license">License</string>
+    <string name="about_license_value">GNU GPLv3</string>
+    <string name="privacy_dialog_text">K-Share contains no accounts, ads, analytics, or tracking and never sends any data over the internet.\n\nFiles are transferred directly between the two devices (Google Nearby Connections and local Wi-Fi). They never pass through any server or cloud.\n\nLocation permission is only requested so Android allows scanning for nearby devices; your location is never recorded or shared.\n\nReceived files are saved to the Downloads/K-Share folder.</string>
+    <string name="licenses_dialog_text">K-Share is licensed under the GNU GPLv3.\n\nComponents used:\n\n• Jetpack Compose and Material 3 (Apache 2.0)\n• Wear Compose (Apache 2.0)\n• AndroidX Core, Lifecycle, Activity, Graphics Shapes (Apache 2.0)\n• Kotlin and Kotlin Coroutines (Apache 2.0)\n• Google Play Services, Nearby Connections (Google Play Services Terms)</string>
 </resources>
