@@ -83,6 +83,8 @@ class KShareEngine(context: Context, var deviceName: String) {
     private val incomingFiles = HashMap<Long, Payload>()
     private val outgoing = HashSet<Long>()
     private val peerKeys = HashMap<String, String>()
+    private val peerLastSeen = HashMap<String, Long>()
+    private var discoveryRefreshJob: Job? = null
 
     // Wi-Fi (doğrudan TCP) yolu
     private var fastAddr: CompletableDeferred<FastAddr>? = null
@@ -143,12 +145,50 @@ class KShareEngine(context: Context, var deviceName: String) {
         client.startDiscovery(SERVICE_ID, discoveryCallback, options)
             .addOnSuccessListener {
                 _state.update { s -> if (s.stage == Stage.Idle) s.copy(stage = Stage.Discovering) else s }
+                startDiscoveryRefresh()
             }
             .addOnFailureListener { fail(it.message) }
     }
 
+    /**
+     * Nearby Connections'ta onEndpointLost sıkça gecikir veya hiç tetiklenmez.
+     * Listede cihaz varken taramayı sessizce yenileyip tekrar görülmeyen cihazları düşürür.
+     */
+    private fun startDiscoveryRefresh() {
+        discoveryRefreshJob?.cancel()
+        discoveryRefreshJob = scope.launch {
+            val options = DiscoveryOptions.Builder().setStrategy(STRATEGY).build()
+            while (sending) {
+                delay(DISCOVERY_REFRESH_MS)
+                if (!sending || _state.value.stage != Stage.Discovering) break
+                if (_state.value.peers.isEmpty()) continue
+
+                val now = System.currentTimeMillis()
+                val expiredIds = peerKeys.entries
+                    .filter { (_, key) -> now - (peerLastSeen[key] ?: 0L) > PEER_STALE_MS }
+                    .map { it.key }
+                    .toSet()
+                if (expiredIds.isNotEmpty()) {
+                    expiredIds.forEach { id ->
+                        val key = peerKeys.remove(id)
+                        if (key != null && peerKeys.values.none { it == key }) {
+                            peerLastSeen.remove(key)
+                        }
+                    }
+                    _state.update { s -> s.copy(peers = s.peers.filterNot { it.id in expiredIds }) }
+                }
+
+                client.stopDiscovery()
+                delay(150)
+                if (!sending || _state.value.stage != Stage.Discovering) break
+                client.startDiscovery(SERVICE_ID, discoveryCallback, options)
+            }
+        }
+    }
+
     fun sendTo(peerId: String, uris: List<Uri>) {
         if (uris.isEmpty()) return
+        discoveryRefreshJob?.cancel()
         pendingUris = uris
         fastAddr = CompletableDeferred()
         _state.update { it.copy(stage = Stage.Connecting, transfers = emptyList(), error = null) }
@@ -157,7 +197,10 @@ class KShareEngine(context: Context, var deviceName: String) {
             .build()
         client.requestConnection(advName(), peerId, connectionCallback, options)
             .addOnFailureListener { e ->
+                val now = System.currentTimeMillis()
+                peerKeys.values.forEach { peerLastSeen[it] = now }
                 _state.update { s -> s.copy(stage = Stage.Discovering, error = e.message) }
+                startDiscoveryRefresh()
             }
     }
 
@@ -191,6 +234,8 @@ class KShareEngine(context: Context, var deviceName: String) {
         runCatching { outgoing.toList().forEach { client.cancelPayload(it) } }
         runCatching { incomingFiles.keys.toList().forEach { client.cancelPayload(it) } }
         closeFast()
+        discoveryRefreshJob?.cancel()
+        discoveryRefreshJob = null
         fastAddr = null
         names.clear()
         incomingFiles.clear()
@@ -213,6 +258,8 @@ class KShareEngine(context: Context, var deviceName: String) {
     }
 
     private fun reset() {
+        discoveryRefreshJob?.cancel()
+        discoveryRefreshJob = null
         closeFast()
         fastAddr = null
         client.stopAdvertising()
@@ -224,6 +271,7 @@ class KShareEngine(context: Context, var deviceName: String) {
         incomingFiles.clear()
         outgoing.clear()
         peerKeys.clear()
+        peerLastSeen.clear()
         outgoingTotal = 0
         activeEndpoint = null
         _state.update { ShareState(received = it.received, transfers = it.transfers) }
@@ -234,34 +282,41 @@ class KShareEngine(context: Context, var deviceName: String) {
     private val discoveryCallback = object : EndpointDiscoveryCallback() {
         override fun onEndpointFound(id: String, info: DiscoveredEndpointInfo) {
             val (n, isWatch, key) = parseName(info.endpointName)
-            val staleIds = peerKeys.entries.filter { it.value == key }.map { it.key }.toSet()
+            val staleIds = peerKeys.entries
+                .filter { it.value == key && it.key != id }
+                .map { it.key }
+                .toSet()
             staleIds.forEach { peerKeys.remove(it) }
             peerKeys[id] = key
+            peerLastSeen[key] = System.currentTimeMillis()
 
+            val matchIds = staleIds + id
             _state.update { s ->
-                val hasStale = s.peers.any { it.id in staleIds }
-                val nextPeers = if (hasStale) {
+                val hasExisting = s.peers.any { it.id in matchIds }
+                val nextPeers = if (hasExisting) {
                     var replaced = false
                     s.peers.mapNotNull { p ->
-                        when {
-                            p.id == id -> null
-                            p.id in staleIds && !replaced -> {
+                        if (p.id in matchIds) {
+                            if (!replaced) {
                                 replaced = true
                                 Peer(id, n, isWatch)
-                            }
-                            p.id in staleIds -> null
-                            else -> p
+                            } else null
+                        } else {
+                            p
                         }
                     }
                 } else {
-                    s.peers.filterNot { it.id == id } + Peer(id, n, isWatch)
+                    s.peers + Peer(id, n, isWatch)
                 }
                 s.copy(peers = nextPeers)
             }
         }
 
         override fun onEndpointLost(id: String) {
-            peerKeys.remove(id)
+            val key = peerKeys.remove(id)
+            if (key != null && peerKeys.values.none { it == key }) {
+                peerLastSeen.remove(key)
+            }
             _state.update { s -> s.copy(peers = s.peers.filterNot { it.id == id }) }
         }
     }
@@ -280,6 +335,8 @@ class KShareEngine(context: Context, var deviceName: String) {
 
         override fun onConnectionResult(id: String, result: ConnectionResolution) {
             if (result.status.isSuccess) {
+                discoveryRefreshJob?.cancel()
+                discoveryRefreshJob = null
                 client.stopDiscovery()
                 client.stopAdvertising()
                 activeEndpoint = id
@@ -307,12 +364,15 @@ class KShareEngine(context: Context, var deviceName: String) {
             } else {
                 _state.update { it.copy(incoming = null) }
                 if (sending) {
+                    val now = System.currentTimeMillis()
+                    peerKeys.values.forEach { peerLastSeen[it] = now }
                     _state.update {
                         it.copy(
                             stage = Stage.Discovering,
                             error = app.getString(R.string.core_err_connection_failed),
                         )
                     }
+                    startDiscoveryRefresh()
                 }
             }
         }
@@ -669,6 +729,8 @@ class KShareEngine(context: Context, var deviceName: String) {
         const val TOKEN_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789"
         const val TYPE_TAG = "~k:"
         const val CANCEL_MSG = "KSHARE_CANCEL"
+        const val DISCOVERY_REFRESH_MS = 4_000L
+        const val PEER_STALE_MS = 6_500L
         val STRATEGY: Strategy = Strategy.P2P_POINT_TO_POINT
     }
 }
