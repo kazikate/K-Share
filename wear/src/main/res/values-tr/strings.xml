@@ -1,0 +1,73 @@
+<resources>
+    <!-- Ortak -->
+    <string name="action_select">Seç</string>
+    <string name="action_save">Kaydet</string>
+    <string name="action_reset">Sıfırla</string>
+    <string name="action_cancel">İptal</string>
+    <string name="action_retry">Yeniden dene</string>
+    <string name="action_done">Bitti</string>
+    <string name="action_accept">Kabul et</string>
+    <string name="action_decline">Reddet</string>
+    <string name="action_delete">Sil</string>
+    <string name="action_open">Aç</string>
+    <string name="action_install">Yükle</string>
+    <string name="cd_next">Devam</string>
+    <string name="cd_options">Seçenekler</string>
+    <string name="cd_select_all">Tümünü seç</string>
+    <string name="percent_format">%%%1$d</string>
+
+    <!-- Hatalar -->
+    <string name="error_open_wifi">Wi-Fi ayarları açılamadı</string>
+    <string name="error_delete_failed">Silinemedi</string>
+    <string name="error_cannot_send_folder">Klasör gönderilemez</string>
+    <string name="error_no_access_screen">Saatte bu izin ekranı yok, adb ile verilir. K-Share klasörü yine de çalışır.</string>
+
+    <!-- Ana Ekran -->
+    <string name="home_send">Gönder</string>
+    <string name="home_send_sub">Telefona yolla</string>
+    <string name="home_receive">Al</string>
+    <string name="home_receive_sub">Telefondan al</string>
+    <string name="home_files">Dosyalar</string>
+    <string name="home_files_sub">Tüm dosyalar</string>
+    <string name="device_name">Cihaz adı</string>
+
+    <!-- Seçim & Cihazlar -->
+    <string name="pick_files">Dosya seç</string>
+    <string name="selected_count_one">1 dosya seçildi</string>
+    <string name="selected_count_many">%1$d dosya seçildi</string>
+    <string name="pick_empty">Dosya bulunamadı. Medya iznini kontrol et ya da Dosyalar\'dan gönder.</string>
+    <string name="pick_device">Cihaz seç</string>
+    <string name="wifi_settings">Wi-Fi ayarları</string>
+
+    <!-- Sahne & Aktarım -->
+    <string name="stage_searching">Cihaz aranıyor…</string>
+    <string name="stage_not_found">Cihaz bulunamadı</string>
+    <string name="stage_connecting">%1$s\nBağlanıyor…</string>
+    <string name="stage_sending">%1$s\n%%%2$d</string>
+    <string name="stage_done">%1$s\nGönderildi</string>
+    <string name="connecting">Bağlanıyor…</string>
+    <string name="visible_as">Görünürsün\n%1$s</string>
+    <string name="incoming_title">%1$s dosya göndermek istiyor</string>
+    <string name="incoming_code">Kod: %1$s</string>
+    <string name="receiving_progress">Alınıyor %%%1$d</string>
+    <string name="done_tap_open">Tamamlandı • dokun: aç</string>
+    <string name="done">Tamamlandı</string>
+    <string name="slow_transfer_hint">Bluetooth ile gidiyor, yavaş. Wi-Fi\'yi kapatıp aç ve telefonla aynı ağa bağla.</string>
+    <string name="slow_short">Bluetooth, yavaş. Wi-Fi\'ye geç</string>
+
+    <!-- Dosyalar -->
+    <string name="header_storage">Depolama</string>
+    <string name="header_file">Dosya</string>
+    <string name="files_selected_count">%1$d seçili</string>
+    <string name="file_count_one">1 dosya</string>
+    <string name="file_count_many">%1$d dosya</string>
+    <string name="action_send_to_phone">Telefona gönder</string>
+    <string name="action_clear_selection">Seçimi bırak</string>
+    <string name="action_grant_access">Erişim ver</string>
+    <string name="action_grant_access_sub">Tüm dosyaları gör</string>
+    <string name="kshare_folder">K-Share klasörü</string>
+    <string name="kshare_folder_sub">Alınan dosyalar</string>
+    <string name="loading">Yükleniyor…</string>
+    <string name="empty_or_no_access">Boş ya da erişim yok</string>
+    <string name="file_folder">Klasör</string>
+</resources>
