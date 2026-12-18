@@ -5,7 +5,7 @@
 
 # K-Share
 
-**Fast, offline file transfer between phone and watch.**
+**Fast, offline file transfer between Android phones and Wear OS watches.**
 
 [![Latest Release](https://img.shields.io/github/v/release/kazikate/K-Share?style=for-the-badge&logo=github&label=Release&color=7c5cff)](https://github.com/kazikate/K-Share/releases/latest)
 [![License](https://img.shields.io/badge/License-GPLv3-7c5cff?style=for-the-badge)](LICENSE)
@@ -22,7 +22,7 @@
 
 ---
 
-**K-Share** is the shortest path to sending files between your phone and smartwatch: open the app, pick your device, and send. No cloud, no accounts, no internet required—files transfer directly between devices.
+**K-Share** is the shortest path to sending files between your Android devices—whether **phone-to-phone** or between your **phone and smartwatch**. Open the app, pick your device, and send. No cloud, no accounts, no internet required—files transfer directly between devices.
 
 Built with **Material 3 Expressive**, it brings dynamic colors and pure AMOLED black to your phone, paired with a round-screen Wear OS layout, expressive edge buttons, and Ambient (AOD) support on your watch.
 
@@ -43,6 +43,7 @@ Built with **Material 3 Expressive**, it brings dynamic colors and pure AMOLED b
 ## ✨ Features
 
 ### 🔄 Fast Two-Way Transfer
+* **Phone & Watch Ready:** Works directly between **Android phones** as well as between **phone and Wear OS watch**.
 * **Direct Wi-Fi Speed:** When both devices are on the same Wi-Fi network, files transfer directly over a local TCP socket. If not, K-Share automatically falls back to Bluetooth.
 * **Smart Fallback Alerts:** Notifies you when falling back to Bluetooth and surfaces a quick **Wi-Fi Settings** shortcut directly on the watch.
 * **Full Control:** Multi-file selection, live percentage progress, and instant transfer cancellation from either device.
@@ -50,7 +51,7 @@ Built with **Material 3 Expressive**, it brings dynamic colors and pure AMOLED b
 ### 📱 Phone & ⌚ Watch Experience
 | Phone (`phone`) | Watch (`wear`) |
 | :--- | :--- |
-| Send from any app via **Share → K-Share** | Material 3 Expressive UI tailored for round screens |
+| Transfer to nearby Android phones or watches, or send from any app via **Share → K-Share** | Material 3 Expressive UI tailored for round screens |
 | Built-in file manager (browse, open, send, delete) | Browse watch storage and send files back to your phone |
 | System / Light / Dark themes, Dynamic Color, **Pure Black (AMOLED)** | Instant accept / decline screen for incoming transfers |
 | Device name, auto-accept, and keep-screen-on options | **Ambient (AOD) support:** keeps progress visible when your wrist drops |
@@ -67,15 +68,15 @@ Built with **Material 3 Expressive**, it brings dynamic colors and pure AMOLED b
 | **Tested On** | Galaxy S23 Ultra | Galaxy Watch 7 |
 
 > [!TIP]
-> For maximum speed, connect both your phone and watch to the **same Wi-Fi network**. Transfers still work on different networks, but they will fall back to Bluetooth and run significantly slower.
+> For maximum speed, connect both devices to the **same Wi-Fi network**. Transfers still work on different networks, but they will fall back to Bluetooth and run significantly slower.
 
 ---
 
 <a id="installation"></a>
 ## 📥 Installation
 
-Download both APKs from the [Releases](https://github.com/kazikate/K-Share/releases/latest) page:
-* **Phone:** `K-Share-phone-<version>.apk`
+Download the APKs you need from the [Releases](https://github.com/kazikate/K-Share/releases/latest) page:
+* **Phone:** `K-Share-phone-<version>.apk` *(install on each phone for phone-to-phone transfers)*
 * **Watch:** `K-Share-watch-<version>.apk`
 
 > [!IMPORTANT]
@@ -106,6 +107,7 @@ adb install K-Share-watch-<version>.apk
 <a id="usage"></a>
 ## 🚀 Usage
 
+* **Phone to Phone:** Open K-Share on both phones—keep the sender on the **Send** tab and the receiver on the **Receive** tab. Tap the receiving phone on the sender, pick your files, and accept on the other device.
 * **Phone to Watch:** Open K-Share on your watch (it waits on the *"Visible"* screen). On your phone, tap your watch in the **Send** tab, pick your files, and accept on the watch.
 * **Watch to Phone:** Open the **Receive** tab on your phone. On your watch, tap **Send → Send to phone**, select your files, and pick your phone.
 * **From Other Apps:** Select files in Gallery, Files, or any other app and choose **Share → K-Share**.
@@ -139,8 +141,8 @@ All received files are saved to **`Downloads/K-Share`**.
 <summary><b>🛠️ Troubleshooting</b></summary>
 <br>
 
-* **Devices can't find each other:** Make sure Bluetooth, Wi-Fi, and K-Share are open on both devices (the watch must be on the *"Visible"* screen). Check *Nearby devices* and *Location* permissions on your phone, and disable battery saver.
-* **Transfer is very slow:** The connection likely fell back to Bluetooth. Connect both devices to the same Wi-Fi network (use the *Wi-Fi Settings* button on the watch).
+* **Devices can't find each other:** Make sure Bluetooth, Wi-Fi, and K-Share are open on both devices (the receiving device must be on the **Receive** tab or the watch's *"Visible"* screen). Check *Nearby devices* and *Location* permissions on your phone, and disable battery saver.
+* **Transfer is very slow:** The connection likely fell back to Bluetooth. Connect both devices to the same Wi-Fi network (you can use the *Wi-Fi Settings* button on the watch).
 * **Watch app closes when lowering wrist:** Ambient (AOD) mode is supported starting in `v1.0.0`—make sure you're on the latest release.
 * **"App not installed" / signature mismatch:** Uninstall any older pre-v1.0 dev build first, then install `v1.0.0` cleanly.
 
