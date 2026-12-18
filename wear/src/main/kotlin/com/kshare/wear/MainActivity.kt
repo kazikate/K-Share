@@ -1,9 +1,14 @@
 package com.kshare.wear
 
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.text.format.DateFormat
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -19,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -38,6 +44,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.wear.ambient.AmbientLifecycleObserver
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.Text
+import com.kshare.core.KSharePermissions
 import com.kshare.core.KShareViewModel
 import com.kshare.core.ShareState
 import com.kshare.core.Stage
@@ -53,6 +60,8 @@ class MainActivity : ComponentActivity() {
 
     /** Ambient güncellemesi (dakikada bir) sayacı: yanma korumasında içeriği kaydırmak için. */
     private var ambientTick by mutableIntStateOf(0)
+
+    private val notifPerm = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
     private val ambientCallback = object : AmbientLifecycleObserver.AmbientLifecycleCallback {
         override fun onEnterAmbient(ambientDetails: AmbientLifecycleObserver.AmbientDetails) {
@@ -73,10 +82,31 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         lifecycle.addObserver(ambientObserver)
+
+        if (Build.VERSION.SDK_INT >= 33 &&
+            KSharePermissions.granted(this) &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notifPerm.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+
         setContent {
             MaterialTheme {
                 val state by vm.state.collectAsStateWithLifecycle()
                 val deviceName by vm.deviceNameFlow.collectAsStateWithLifecycle()
+
+                // Aktif modlarda Foreground Service + Ongoing Activity canlı tutulur
+                val serviceStatus = remember(state.stage, state.incoming, state.transfers, deviceName) {
+                    activeServiceStatus(this@MainActivity, state, deviceName)
+                }
+                LaunchedEffect(serviceStatus) {
+                    if (serviceStatus != null) {
+                        KShareService.start(this@MainActivity, serviceStatus)
+                    } else {
+                        KShareService.stop(this@MainActivity)
+                    }
+                }
+
                 Box(Modifier.fillMaxSize()) {
                     WearApp(vm)
                     if (ambient) {
@@ -89,6 +119,35 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onDestroy() {
+        if (isFinishing) KShareService.stop(this)
+        super.onDestroy()
+    }
+}
+
+private fun activeServiceStatus(ctx: Context, state: ShareState, deviceName: String): String? {
+    val activeTransfers = state.transfers.filter { !it.finished }
+    val hasActiveTransfer = state.stage == Stage.Transferring && activeTransfers.isNotEmpty()
+    val isSending = state.transfers.firstOrNull()?.sending == true
+    val pctStep = ((state.overall * 100).toInt().coerceIn(0, 100) / 5) * 5
+
+    return when {
+        state.incoming != null ->
+            ctx.getString(R.string.incoming_title, state.incoming!!.name)
+        hasActiveTransfer && isSending ->
+            "${ctx.getString(R.string.home_send)} · ${ctx.getString(R.string.percent_format, pctStep)}"
+        hasActiveTransfer ->
+            ctx.getString(R.string.receiving_progress, pctStep)
+        state.stage == Stage.Connecting ||
+            (state.stage == Stage.Transferring && state.transfers.isEmpty()) ->
+            ctx.getString(R.string.connecting)
+        state.stage == Stage.Advertising ->
+            ctx.getString(R.string.visible_as, deviceName).replace("\n", " · ")
+        state.stage == Stage.Discovering ->
+            ctx.getString(R.string.stage_searching)
+        else -> null
     }
 }
 
