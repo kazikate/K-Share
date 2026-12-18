@@ -1,16 +1,15 @@
 name: Release K-Share
 
-# Yayın nasıl çıkarılır:
-#   1) GitHub'da Releases → "Draft a new release" → yeni etiket yaz (ör. v1.0.0) → yayınla
-#      (etiket oluşunca bu akış kendiliğinden çalışır, APK'ları sürüme ekler)
-#   2) ya da Actions → "Release K-Share" → "Run workflow" → etiketi yaz (ör. v1.0.0)
+# How to publish a release:
+#   1) GitHub → Releases → "Draft a new release" → create a tag (e.g. v1.0.0) → Publish
+#   2) Or Actions → "Release K-Share" → "Run workflow" → enter tag (e.g. v1.0.0)
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
     inputs:
       tag:
-        description: "Sürüm etiketi (ör. v1.0.0)"
+        description: "Release tag (e.g. v1.0.0)"
         required: true
         default: "v1.0.0"
 
@@ -32,29 +31,29 @@ jobs:
         with:
           gradle-version: "9.3.1"
 
-      - name: İmza anahtarını hazırla
+      - name: Prepare signing key
         env:
           KEYSTORE_SECRET: ${{ secrets.KSHARE_KEYSTORE_B64 }}
         run: |
           if [ -n "$KEYSTORE_SECRET" ]; then
-            echo "Anahtar GitHub Secret'tan alındı"
-            echo "$KEYSTORE_SECRET" | base64 -d > kshare.jks
+            echo "Using signing key from GitHub Secrets"
+            printf '%s' "$KEYSTORE_SECRET" | tr -d '\r\n ' | base64 -d > kshare.jks
           elif [ -f kshare.jks.b64 ]; then
-            echo "Anahtar depodaki kshare.jks.b64 dosyasından alındı"
-            base64 -d kshare.jks.b64 > kshare.jks
+            echo "Using signing key from repository (kshare.jks.b64)"
+            tr -d '\r\n ' < kshare.jks.b64 | base64 -d > kshare.jks
           else
-            echo "::error::İmza anahtarı bulunamadı (kshare.jks.b64 dosyası ya da KSHARE_KEYSTORE_B64 secret'ı gerekli)"
+            echo "::error::Signing key not found (add KSHARE_KEYSTORE_B64 secret or kshare.jks.b64 file)"
             exit 1
           fi
 
-      - name: Derle (release)
+      - name: Build release APKs
         env:
           KSHARE_KEYSTORE_PASSWORD: ${{ secrets.KSHARE_KEYSTORE_PASSWORD }}
           KSHARE_KEY_ALIAS: ${{ secrets.KSHARE_KEY_ALIAS }}
           KSHARE_KEY_PASSWORD: ${{ secrets.KSHARE_KEY_PASSWORD }}
         run: gradle :phone:assembleRelease :wear:assembleRelease --stacktrace
 
-      - name: APK'ları adlandır ve imzayı doğrula
+      - name: Rename APKs and verify signatures
         run: |
           TAG="${{ inputs.tag || github.ref_name }}"
           VER="${TAG#v}"
@@ -68,7 +67,7 @@ jobs:
           done
           (cd dist && sha256sum *.apk > SHA256SUMS.txt && cat SHA256SUMS.txt)
 
-      - name: Sürümü yayınla
+      - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.tag || github.ref_name }}
