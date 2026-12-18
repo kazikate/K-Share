@@ -121,29 +121,6 @@ import kotlinx.coroutines.launch
 
 private enum class TransferSegPos { Single, Top, Middle, Bottom }
 
-private val splashBadgePolygon: RoundedPolygon by lazy {
-    RoundedPolygon.star(numVerticesPerRadius = 8, innerRadius = 0.84f, rounding = CornerRounding(0.5f))
-}
-
-private class SplashPolygonShape(private val polygon: RoundedPolygon) : Shape {
-    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
-        val path = Path()
-        val r = size.minDimension / 2f
-        val cx = size.width / 2f
-        val cy = size.height / 2f
-        Morph(polygon, polygon).asCubics(0f).forEachIndexed { i, c ->
-            if (i == 0) path.moveTo(cx + c.anchor0X * r, cy + c.anchor0Y * r)
-            path.cubicTo(
-                cx + c.control0X * r, cy + c.control0Y * r,
-                cx + c.control1X * r, cy + c.control1Y * r,
-                cx + c.anchor1X * r, cy + c.anchor1Y * r,
-            )
-        }
-        path.close()
-        return Outline.Generic(path)
-    }
-}
-
 @Composable
 fun PhoneApp(vm: KShareViewModel, settings: AppSettings) {
     val ctx = LocalContext.current
@@ -155,7 +132,7 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings) {
 
     var showSplash by remember { mutableStateOf(true) }
     LaunchedEffect(Unit) {
-        delay(1000)
+        delay(1150)
         showSplash = false
     }
 
@@ -506,80 +483,14 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings) {
             )
         }
 
-        // Dönen yıldız rozetli M3 Expressive splash ekranı
+        // Sistem splash'i görünmez; uygulamanın kendi splash'i ilk kareden itibaren gösterilir
         AnimatedVisibility(
             visible = showSplash,
             enter = EnterTransition.None,
-            exit = fadeOut(tween(340)) + scaleOut(tween(340), targetScale = 0.90f),
+            exit = fadeOut(tween(320)),
         ) {
-            PhoneSplashOverlay()
+            KShareSplash()
         }
-    }
-}
-
-@Composable
-private fun PhoneSplashOverlay() {
-    val scheme = MaterialTheme.colorScheme
-    val spinTransition = rememberInfiniteTransition(label = "phoneSplashSpin")
-    val spin by spinTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(durationMillis = 2200, easing = LinearEasing)),
-        label = "spin",
-    )
-    val pop = remember { Animatable(0.75f) }
-    LaunchedEffect(Unit) {
-        pop.animateTo(1f, spring(dampingRatio = 0.55f, stiffness = 340f))
-    }
-    val shape = remember { SplashPolygonShape(splashBadgePolygon) }
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(scheme.background),
-    ) {
-        Box(
-            modifier = Modifier
-                .align(Alignment.Center)
-                .size(136.dp)
-                .graphicsLayer { scaleX = pop.value; scaleY = pop.value },
-            contentAlignment = Alignment.Center,
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer { rotationZ = spin }
-                    .clip(shape)
-                    .background(scheme.primaryContainer),
-            )
-            SplashLogoGlyph(70.dp, scheme.onPrimaryContainer)
-        }
-
-        Text(
-            text = "K-Share",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = scheme.onSurfaceVariant.copy(alpha = 0.72f),
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .padding(bottom = 32.dp),
-        )
-    }
-}
-
-@Composable
-private fun SplashLogoGlyph(glyphSize: Dp, color: Color) {
-    Canvas(Modifier.size(glyphSize)) {
-        val w = size.width
-        val stroke = w * 0.14f
-        val inset = stroke / 2f + w * 0.1f
-        val d = w - inset * 2f
-        val tl = Offset(inset, inset)
-        val sz = Size(d, d)
-        drawArc(color, 200f, 100f, false, tl, sz, style = Stroke(stroke, cap = StrokeCap.Round))
-        drawArc(color, 20f, 100f, false, tl, sz, style = Stroke(stroke, cap = StrokeCap.Round))
-        drawCircle(color, radius = w * 0.09f, center = Offset(w / 2f, size.height / 2f))
     }
 }
 
