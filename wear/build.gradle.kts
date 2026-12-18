@@ -19,8 +19,8 @@ android {
         applicationId = "com.kshare.watch"
         minSdk = 30
         targetSdk = 36
-        versionCode = 10
-        versionName = "1.0.0"
+        versionCode = envOr("KSHARE_VERSION_CODE", "10").toInt()
+        versionName = envOr("KSHARE_VERSION_NAME", "1.0.0")
     }
     buildFeatures { compose = true }
     // Yayın derlemesi lint "vital" denetiminde takılmasın (kod zaten derleme sırasında denetleniyor)
