@@ -5,7 +5,7 @@
 
 # K-Share
 
-**Fast, offline, account-free file transfer between Android phones and Galaxy Watch.**
+**Fast, offline file transfer between phone and watch.**
 
 [![Latest Release](https://img.shields.io/github/v/release/kazikate/K-Share?style=for-the-badge&logo=github&label=Release&color=7c5cff)](https://github.com/kazikate/K-Share/releases/latest)
 [![License](https://img.shields.io/github/license/kazikate/K-Share?style=for-the-badge&color=7c5cff)](LICENSE)
