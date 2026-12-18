@@ -85,6 +85,11 @@ class KShareEngine(context: Context, var deviceName: String) {
     private val peerKeys = HashMap<String, String>()
     private val peerLastSeen = HashMap<String, Long>()
     private var discoveryRefreshJob: Job? = null
+    private var errorClearJob: Job? = null
+    private var pendingRetryJob: Job? = null
+    private var retryPeerDeferred: CompletableDeferred<String>? = null
+    private var retryTargetKey: String? = null
+    private var retryOldPeerId: String? = null
 
     // Wi-Fi (doğrudan TCP) yolu
     private var fastAddr: CompletableDeferred<FastAddr>? = null
@@ -116,9 +121,32 @@ class KShareEngine(context: Context, var deviceName: String) {
         return Triple(raw, false, "legacy:$raw")
     }
 
+    private fun setError(message: String?) {
+        errorClearJob?.cancel()
+        errorClearJob = null
+        val text = message?.takeIf { it.isNotBlank() }
+        _state.update { it.copy(error = text) }
+        if (text != null) {
+            errorClearJob = scope.launch {
+                delay(ERROR_DISPLAY_MS)
+                _state.update { s -> if (s.error == text) s.copy(error = null) else s }
+            }
+        }
+    }
+
+    private fun clearRetry() {
+        pendingRetryJob?.cancel()
+        pendingRetryJob = null
+        retryPeerDeferred = null
+        retryTargetKey = null
+        retryOldPeerId = null
+    }
+
     // ---------- genel API ----------
 
     fun clearTransfers() {
+        errorClearJob?.cancel()
+        errorClearJob = null
         _state.update { it.copy(transfers = emptyList(), error = null) }
     }
 
@@ -179,7 +207,7 @@ class KShareEngine(context: Context, var deviceName: String) {
                 }
 
                 client.stopDiscovery()
-                delay(150)
+                delay(50)
                 if (!sending || _state.value.stage != Stage.Discovering) break
                 client.startDiscovery(SERVICE_ID, discoveryCallback, options)
             }
@@ -189,19 +217,82 @@ class KShareEngine(context: Context, var deviceName: String) {
     fun sendTo(peerId: String, uris: List<Uri>) {
         if (uris.isEmpty()) return
         discoveryRefreshJob?.cancel()
+        errorClearJob?.cancel()
+        clearRetry()
+        val targetKey = peerKeys[peerId]
         pendingUris = uris
         fastAddr = CompletableDeferred()
         _state.update { it.copy(stage = Stage.Connecting, transfers = emptyList(), error = null) }
+        requestPeerConnection(peerId, targetKey, allowRetry = true)
+    }
+
+    private fun requestPeerConnection(peerId: String, targetKey: String?, allowRetry: Boolean) {
         val options = ConnectionOptions.Builder()
             .setConnectionType(ConnectionType.NON_DISRUPTIVE)
             .build()
         client.requestConnection(advName(), peerId, connectionCallback, options)
             .addOnFailureListener { e ->
+                val isUnknown = e.message?.contains("8011") == true ||
+                    e.message?.contains("STATUS_ENDPOINT_UNKNOWN") == true
+                if (allowRetry && isUnknown && sending && _state.value.stage == Stage.Connecting) {
+                    retryUnknownEndpoint(peerId, targetKey)
+                } else {
+                    val now = System.currentTimeMillis()
+                    peerKeys.values.forEach { peerLastSeen[it] = now }
+                    _state.update { s -> s.copy(stage = Stage.Discovering) }
+                    setError(
+                        if (isUnknown) app.getString(R.string.core_err_connection_failed) else e.message,
+                    )
+                    startDiscoveryRefresh()
+                }
+            }
+    }
+
+    /**
+     * Tarama tazeleme anına denk gelip 8011 (STATUS_ENDPOINT_UNKNOWN) dönen tıklamaları
+     * hata göstermeden cihazı yeniden bulup tek sefer daha dener.
+     */
+    private fun retryUnknownEndpoint(oldPeerId: String, targetKey: String?) {
+        clearRetry()
+        pendingRetryJob = scope.launch {
+            val freshExisting = targetKey?.let { key ->
+                peerKeys.entries.firstOrNull { it.value == key && it.key != oldPeerId }?.key
+            }
+            if (freshExisting != null && sending && _state.value.stage == Stage.Connecting) {
+                requestPeerConnection(freshExisting, targetKey, allowRetry = false)
+                return@launch
+            }
+
+            val deferred = CompletableDeferred<String>()
+            retryPeerDeferred = deferred
+            retryTargetKey = targetKey
+            retryOldPeerId = oldPeerId
+
+            val options = DiscoveryOptions.Builder().setStrategy(STRATEGY).build()
+            client.stopDiscovery()
+            delay(50)
+            if (!sending || _state.value.stage != Stage.Connecting) {
+                clearRetry()
+                return@launch
+            }
+            client.startDiscovery(SERVICE_ID, discoveryCallback, options)
+
+            val freshId = withTimeoutOrNull(3_000) { deferred.await() }
+            retryPeerDeferred = null
+            retryTargetKey = null
+            retryOldPeerId = null
+
+            if (!sending || _state.value.stage != Stage.Connecting) return@launch
+            if (freshId != null) {
+                requestPeerConnection(freshId, targetKey, allowRetry = false)
+            } else {
                 val now = System.currentTimeMillis()
                 peerKeys.values.forEach { peerLastSeen[it] = now }
-                _state.update { s -> s.copy(stage = Stage.Discovering, error = e.message) }
+                _state.update { s -> s.copy(stage = Stage.Discovering) }
+                setError(app.getString(R.string.core_err_connection_failed))
                 startDiscoveryRefresh()
             }
+        }
     }
 
     fun accept() {
@@ -236,6 +327,7 @@ class KShareEngine(context: Context, var deviceName: String) {
         closeFast()
         discoveryRefreshJob?.cancel()
         discoveryRefreshJob = null
+        clearRetry()
         fastAddr = null
         names.clear()
         incomingFiles.clear()
@@ -248,7 +340,7 @@ class KShareEngine(context: Context, var deviceName: String) {
             if (!remote) delay(350)
             if (endpoint != null) runCatching { client.disconnectFromEndpoint(endpoint) }
             if (wasSending) startDiscovery() else startReceiving()
-            if (remote) _state.update { it.copy(error = app.getString(R.string.core_err_remote_canceled)) }
+            if (remote) setError(app.getString(R.string.core_err_remote_canceled))
         }
     }
 
@@ -260,6 +352,9 @@ class KShareEngine(context: Context, var deviceName: String) {
     private fun reset() {
         discoveryRefreshJob?.cancel()
         discoveryRefreshJob = null
+        errorClearJob?.cancel()
+        errorClearJob = null
+        clearRetry()
         closeFast()
         fastAddr = null
         client.stopAdvertising()
@@ -310,6 +405,13 @@ class KShareEngine(context: Context, var deviceName: String) {
                 }
                 s.copy(peers = nextPeers)
             }
+
+            val waiting = retryPeerDeferred
+            if (waiting != null && !waiting.isCompleted &&
+                ((retryTargetKey != null && key == retryTargetKey) || id == retryOldPeerId)
+            ) {
+                waiting.complete(id)
+            }
         }
 
         override fun onEndpointLost(id: String) {
@@ -337,6 +439,9 @@ class KShareEngine(context: Context, var deviceName: String) {
             if (result.status.isSuccess) {
                 discoveryRefreshJob?.cancel()
                 discoveryRefreshJob = null
+                errorClearJob?.cancel()
+                errorClearJob = null
+                clearRetry()
                 client.stopDiscovery()
                 client.stopAdvertising()
                 activeEndpoint = id
@@ -366,12 +471,8 @@ class KShareEngine(context: Context, var deviceName: String) {
                 if (sending) {
                     val now = System.currentTimeMillis()
                     peerKeys.values.forEach { peerLastSeen[it] = now }
-                    _state.update {
-                        it.copy(
-                            stage = Stage.Discovering,
-                            error = app.getString(R.string.core_err_connection_failed),
-                        )
-                    }
+                    _state.update { it.copy(stage = Stage.Discovering) }
+                    setError(app.getString(R.string.core_err_connection_failed))
                     startDiscoveryRefresh()
                 }
             }
@@ -721,7 +822,7 @@ class KShareEngine(context: Context, var deviceName: String) {
 
     private fun fail(message: String?) {
         if (System.currentTimeMillis() - cancelAt < 2500) return
-        _state.update { it.copy(error = message ?: app.getString(R.string.core_err_unknown)) }
+        setError(message ?: app.getString(R.string.core_err_unknown))
     }
 
     private companion object {
@@ -731,6 +832,7 @@ class KShareEngine(context: Context, var deviceName: String) {
         const val CANCEL_MSG = "KSHARE_CANCEL"
         const val DISCOVERY_REFRESH_MS = 4_000L
         const val PEER_STALE_MS = 6_500L
+        const val ERROR_DISPLAY_MS = 5_000L
         val STRATEGY: Strategy = Strategy.P2P_POINT_TO_POINT
     }
 }
