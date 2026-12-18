@@ -122,7 +122,7 @@ import kotlinx.coroutines.launch
 private enum class TransferSegPos { Single, Top, Middle, Bottom }
 
 @Composable
-fun PhoneApp(vm: KShareViewModel, settings: AppSettings) {
+fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {}) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val state by vm.state.collectAsStateWithLifecycle()
@@ -130,11 +130,8 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings) {
     val tab by vm.tab.collectAsStateWithLifecycle()
     val deviceName by vm.deviceNameFlow.collectAsStateWithLifecycle()
 
-    var showSplash by remember { mutableStateOf(true) }
-    LaunchedEffect(Unit) {
-        delay(1150)
-        showSplash = false
-    }
+    // İlk kompozisyon tamamlandı: sistem splash ekranı kalkabilir
+    LaunchedEffect(Unit) { onReady() }
 
     // Gönder/Al ekranlarında ekran açık kalır; yoksa Wi-Fi uykuya geçebilir
     val view = LocalView.current
@@ -481,15 +478,6 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings) {
                 onReset = { vm.resetDeviceName(); showName = false },
                 onDismiss = { showName = false },
             )
-        }
-
-        // Sistem splash'i görünmez; uygulamanın kendi splash'i ilk kareden itibaren gösterilir
-        AnimatedVisibility(
-            visible = showSplash,
-            enter = EnterTransition.None,
-            exit = fadeOut(tween(320)),
-        ) {
-            KShareSplash()
         }
     }
 }
