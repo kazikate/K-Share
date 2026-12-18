@@ -46,15 +46,15 @@ Built with **Material 3 Expressive**, it brings dynamic colors and pure AMOLED b
 * **Phone & Watch Ready:** Works directly between **Android phones** as well as between **phone and Wear OS watch**.
 * **Direct Wi-Fi Speed:** When both devices are on the same Wi-Fi network, files transfer directly over a local TCP socket. If not, K-Share automatically falls back to Bluetooth.
 * **Smart Fallback Alerts:** Notifies you when falling back to Bluetooth and surfaces a quick **Wi-Fi Settings** shortcut directly on the watch.
-* **Full Control:** Multi-file selection, live percentage progress, and instant transfer cancellation from either device.
+* **Safe & Full Control:** Multi-file selection, live percentage progress, and instant transfer cancellation from either device—incomplete files are automatically deleted if a transfer is canceled or interrupted, leaving no corrupted partial files behind.
 
 ### 📱 Phone & ⌚ Watch Experience
 | Phone (`phone`) | Watch (`wear`) |
 | :--- | :--- |
-| Transfer to nearby Android phones or watches, or send from any app via **Share → K-Share** | Material 3 Expressive UI tailored for round screens |
+| Transfer to nearby Android phones or watches, or send from any app via **Share → K-Share** | Built-in package installer for **`.apk`, `.apks`, `.xapk`, and `.apkm`** directly on the watch |
 | Built-in file manager (browse, open, send, delete) | Browse watch storage and send files back to your phone |
-| System / Light / Dark themes, Dynamic Color, **Pure Black (AMOLED)** | Instant accept / decline screen for incoming transfers |
-| Device name, auto-accept, and keep-screen-on options | **Ambient (AOD) support:** keeps progress visible when your wrist drops |
+| System / Light / Dark themes, Dynamic Color, **Pure Black (AMOLED)** | Multi-device picker with swipe and rotating bezel/crown support |
+| Device name, auto-accept, keep-screen-on, and native **Predictive Back** support | **Ambient (AOD) & Ongoing Activity:** keeps transfers alive in the background with live progress when your wrist drops |
 
 ---
 
@@ -97,105 +97,3 @@ Download the APKs you need from the [Releases](https://github.com/kazikate/K-Sha
 adb pair <watch-ip>:<pairing-port>      # enter the pairing code shown on watch
 adb connect <watch-ip>:<connect-port>
 adb install K-Share-watch-<version>.apk
-```
-
-> [!NOTE]
-> No PC? You can also sideload the watch APK directly from your phone using any third-party wireless ADB installer app.
-
-#### 🔓 Optional: Grant All Files Access on Watch
-Wear OS does not include Android's *"All files access"* settings screen. The **`Download/K-Share`** folder works out of the box without this step, but if you want to browse, delete, and send **any file** on your watch's storage from the **Files** tab, run this command while connected via ADB:
-
-```bash
-adb shell appops set com.kshare.watch MANAGE_EXTERNAL_STORAGE allow
-```
-
-*(If K-Share is already open on the watch, reopen the **Files** screen or restart the app for full storage access to appear.)*
-
----
-
-<a id="usage"></a>
-## 🚀 Usage
-
-* **Phone to Phone:** Open K-Share on both phones—keep the sender on the **Send** tab and the receiver on the **Receive** tab. Tap the receiving phone on the sender, pick your files, and accept on the other device.
-* **Phone to Watch:** Open K-Share on your watch (it waits on the *"Visible"* screen). On your phone, tap your watch in the **Send** tab, pick your files, and accept on the watch.
-* **Watch to Phone:** Open the **Receive** tab on your phone. On your watch, tap **Send → Send to phone**, select your files, and pick your phone.
-* **From Other Apps:** Select files in Gallery, Files, or any other app and choose **Share → K-Share**.
-
-All received files are saved to **`Downloads/K-Share`**.
-
----
-
-## ⚙️ How It Works & Privacy
-
-1. **Discovery:** Devices discover and connect to each other over Bluetooth/BLE using Google **Nearby Connections**.
-2. **Transfer:** The receiver opens a temporary local TCP socket and shares its local address over Nearby. If both devices share the same Wi-Fi network, files stream directly over Wi-Fi; otherwise, transfer falls back to Bluetooth.
-3. **Privacy:** K-Share has **no accounts, no ads, no analytics, and no tracking.** Files never touch any external server—they go straight from one device to the other.
-
-<details>
-<summary><b>🔒 Permissions Explained</b></summary>
-<br>
-
-| Permission | Purpose |
-| :--- | :--- |
-| **Bluetooth, Nearby Devices, Location** | Required by Android to scan for nearby devices. Your location is never logged or shared. |
-| **Wi-Fi State / Change Wi-Fi** | Detects local IP address and keeps Wi-Fi active during transfers. |
-| **Internet** | Used strictly for local network TCP sockets; no data is sent to the internet. |
-| **Media / All Files** | Enables the file picker and built-in file manager *(on Wear OS, full storage access can be granted via ADB)*. |
-| **Install Unknown Apps** | Allows opening APK files directly from the built-in file manager. |
-| **Wake Lock (Watch)** | Keeps the watch app alive in Ambient (AOD) mode during transfers. |
-
-</details>
-
-<details>
-<summary><b>🛠️ Troubleshooting</b></summary>
-<br>
-
-* **Devices can't find each other:** Make sure Bluetooth, Wi-Fi, and K-Share are open on both devices (the receiving device must be on the **Receive** tab or the watch's *"Visible"* screen). Check *Nearby devices* and *Location* permissions on your phone, and disable battery saver.
-* **Transfer is very slow:** The connection likely fell back to Bluetooth. Connect both devices to the same Wi-Fi network (you can use the *Wi-Fi Settings* button on the watch).
-* **Watch storage looks empty in Files:** Grant full storage access via ADB (`adb shell appops set com.kshare.watch MANAGE_EXTERNAL_STORAGE allow`). The `Download/K-Share` folder works even without this permission.
-* **Watch app closes when lowering wrist:** Ambient (AOD) mode is supported starting in `v1.0.0`—make sure you're on the latest release.
-* **"App not installed" / signature mismatch:** Uninstall any older pre-v1.0 dev build first, then install `v1.0.0` cleanly.
-
-</details>
-
----
-
-<a id="developers"></a>
-## 👨‍💻 For Developers
-
-**Requirements:** JDK 17 and Gradle 9.3.1
-
-### Project Structure
-
-```text
-K-Share/
-├── core/                  # Shared engine: Nearby, TCP transfer, file ops, ViewModel
-├── phone/                 # Phone app (Jetpack Compose, Material 3 Expressive)
-├── wear/                  # Watch app (Wear Compose Material 3)
-└── .github/workflows/
-    ├── build.yml          # Builds debug APKs on every push/PR
-    └── release.yml        # Builds & publishes signed release APKs on v* tags
-```
-
-### Building from Source
-
-```bash
-# Build Debug APKs
-gradle :phone:assembleDebug :wear:assembleDebug
-
-# Build Release APKs (requires signing key)
-gradle :phone:assembleRelease :wear:assembleRelease
-```
-
-> [!NOTE]
-> No local setup? Fork the repo and run **Actions → Build K-Share → Run workflow** to build in the cloud and download APKs from **Artifacts**.
-
----
-
-## 🤝 Contributing & License
-
-Found a bug or have a feature request? Open an issue on the [Issues](https://github.com/kazikate/K-Share/issues) page *(include your device models, Android/Wear OS versions, and K-Share version)*.
-
-* **Developer:** [@kazikate](https://github.com/kazikate)
-* **Built with:** [Google Nearby Connections](https://developers.google.com/nearby/connections/overview) · [Jetpack Compose](https://developer.android.com/jetpack/compose) · [Material 3](https://m3.material.io/) · [Wear Compose](https://developer.android.com/training/wearables/compose) · [AndroidX Graphics Shapes](https://developer.android.com/jetpack/androidx/releases/graphics)
-* **License:** [GNU GPLv3](LICENSE) © 2026 kazikate
