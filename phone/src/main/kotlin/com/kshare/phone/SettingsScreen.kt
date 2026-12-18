@@ -8,42 +8,69 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Phone
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeTopAppBar
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
@@ -58,14 +85,27 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.graphics.shapes.CornerRounding
+import androidx.graphics.shapes.Morph
+import androidx.graphics.shapes.RoundedPolygon
+import androidx.graphics.shapes.star
 import com.kshare.core.WifiHelper
 
 private const val REPO_URL = "https://github.com/kazikate/K-Share"
@@ -74,8 +114,32 @@ private const val ISSUES_URL = "https://github.com/kazikate/K-Share/issues"
 private const val LICENSE_URL = "https://github.com/kazikate/K-Share/blob/main/LICENSE"
 
 private enum class InfoDialog { Privacy, Licenses }
+private enum class SegmentPos { Single, Top, Middle, Bottom }
 
-/** Ayarlar ve hakkında ekranı. Ana ekranın üstüne tam ekran açılır. */
+private val settingsBadgePolygon: RoundedPolygon by lazy {
+    RoundedPolygon.star(numVerticesPerRadius = 9, innerRadius = 0.86f, rounding = CornerRounding(0.5f))
+}
+
+private class SettingsPolygonShape(private val polygon: RoundedPolygon) : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
+        val path = Path()
+        val r = size.minDimension / 2f
+        val cx = size.width / 2f
+        val cy = size.height / 2f
+        Morph(polygon, polygon).asCubics(0f).forEachIndexed { i, c ->
+            if (i == 0) path.moveTo(cx + c.anchor0X * r, cy + c.anchor0Y * r)
+            path.cubicTo(
+                cx + c.control0X * r, cy + c.control0Y * r,
+                cx + c.control1X * r, cy + c.control1Y * r,
+                cx + c.anchor1X * r, cy + c.anchor1Y * r,
+            )
+        }
+        path.close()
+        return Outline.Generic(path)
+    }
+}
+
+/** Material 3 Expressive ayarlar ve hakkında ekranı. */
 @Composable
 fun SettingsScreen(
     settings: AppSettings,
@@ -100,18 +164,32 @@ fun SettingsScreen(
     val versionCode = pkg?.longVersionCode ?: 0L
 
     Scaffold(
-        modifier = Modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection),
+        modifier = Modifier
+            .fillMaxSize()
+            .nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
             LargeTopAppBar(
-                title = { Text(stringResource(R.string.settings_title)) },
+                title = {
+                    Text(
+                        stringResource(R.string.settings_title),
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    FilledTonalIconButton(
+                        onClick = onBack,
+                        modifier = Modifier.padding(start = 8.dp),
+                    ) {
                         Icon(
                             Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = stringResource(R.string.cd_back),
                         )
                     }
                 },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = scheme.background,
+                    scrolledContainerColor = scheme.surfaceContainer,
+                ),
                 scrollBehavior = scrollBehavior,
             )
         },
@@ -121,166 +199,222 @@ fun SettingsScreen(
                 start = 16.dp,
                 end = 16.dp,
                 top = pad.calculateTopPadding() + 4.dp,
-                bottom = pad.calculateBottomPadding() + 32.dp,
+                bottom = pad.calculateBottomPadding() + 36.dp,
             ),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             // ---------- Appearance ----------
             item { SectionTitle(stringResource(R.string.settings_section_appearance)) }
             item {
-                Group {
-                    Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                        Text(stringResource(R.string.settings_theme), style = MaterialTheme.typography.bodyLarge)
-                        Spacer(Modifier.height(8.dp))
-                        val labels = listOf(
-                            stringResource(R.string.theme_system),
-                            stringResource(R.string.theme_light),
-                            stringResource(R.string.theme_dark),
-                        )
-                        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                            labels.forEachIndexed { index, label ->
-                                SegmentedButton(
-                                    selected = settings.themeMode == index,
-                                    onClick = { settings.updateThemeMode(index) },
-                                    shape = SegmentedButtonDefaults.itemShape(index = index, count = labels.size),
-                                ) { Text(label) }
-                            }
+                val labels = listOf(
+                    stringResource(R.string.theme_system),
+                    stringResource(R.string.theme_light),
+                    stringResource(R.string.theme_dark),
+                )
+                SegmentCard(pos = SegmentPos.Top) {
+                    Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconBadge(
+                                icon = Icons.Filled.Star,
+                                container = scheme.primaryContainer,
+                                content = scheme.onPrimaryContainer,
+                            )
+                            Spacer(Modifier.width(14.dp))
+                            Text(
+                                text = stringResource(R.string.settings_theme),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = scheme.onSurface,
+                            )
                         }
-                    }
-                    if (Build.VERSION.SDK_INT >= 31) {
-                        HorizontalDivider(Modifier.padding(horizontal = 16.dp))
-                        SwitchRow(
-                            title = stringResource(R.string.settings_dynamic_color),
-                            summary = stringResource(R.string.settings_dynamic_color_summary),
-                            checked = settings.dynamicColor,
-                            onChange = settings::updateDynamicColor,
+                        Spacer(Modifier.height(14.dp))
+                        ExpressiveThemePicker(
+                            labels = labels,
+                            selectedIndex = settings.themeMode,
+                            onSelect = settings::updateThemeMode,
                         )
                     }
-                    HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                }
+            }
+            if (Build.VERSION.SDK_INT >= 31) {
+                item {
                     SwitchRow(
-                        title = stringResource(R.string.settings_amoled_black),
-                        summary = stringResource(R.string.settings_amoled_black_summary),
-                        checked = settings.amoledBlack,
-                        onChange = settings::updateAmoledBlack,
+                        pos = SegmentPos.Middle,
+                        icon = Icons.Filled.Settings,
+                        iconContainer = scheme.secondaryContainer,
+                        iconContent = scheme.onSecondaryContainer,
+                        title = stringResource(R.string.settings_dynamic_color),
+                        summary = stringResource(R.string.settings_dynamic_color_summary),
+                        checked = settings.dynamicColor,
+                        onChange = settings::updateDynamicColor,
                     )
                 }
+            }
+            item {
+                SwitchRow(
+                    pos = SegmentPos.Bottom,
+                    icon = Icons.Filled.Phone,
+                    iconContainer = scheme.tertiaryContainer,
+                    iconContent = scheme.onTertiaryContainer,
+                    title = stringResource(R.string.settings_amoled_black),
+                    summary = stringResource(R.string.settings_amoled_black_summary),
+                    checked = settings.amoledBlack,
+                    onChange = settings::updateAmoledBlack,
+                )
             }
 
             // ---------- Transfer ----------
             item { SectionTitle(stringResource(R.string.settings_section_transfer)) }
             item {
-                Group {
-                    SettingRow(stringResource(R.string.settings_device_name), deviceName, onClick = onEditName)
-                    HorizontalDivider(Modifier.padding(horizontal = 16.dp))
-                    SwitchRow(
-                        title = stringResource(R.string.settings_auto_accept),
-                        summary = stringResource(R.string.settings_auto_accept_summary),
-                        checked = settings.autoAccept,
-                        onChange = settings::updateAutoAccept,
-                    )
-                    HorizontalDivider(Modifier.padding(horizontal = 16.dp))
-                    SwitchRow(
-                        title = stringResource(R.string.settings_keep_screen_on),
-                        summary = stringResource(R.string.settings_keep_screen_on_summary),
-                        checked = settings.keepScreenOn,
-                        onChange = settings::updateKeepScreenOn,
-                    )
-                    HorizontalDivider(Modifier.padding(horizontal = 16.dp))
-                    SettingRow(
-                        title = stringResource(R.string.settings_wifi),
-                        summary = stringResource(R.string.settings_wifi_summary),
-                        onClick = { WifiHelper.openSettings(ctx) },
-                    )
-                    HorizontalDivider(Modifier.padding(horizontal = 16.dp))
-                    SettingRow(
-                        title = stringResource(R.string.settings_permissions),
-                        summary = stringResource(
-                            if (permissionsGranted) R.string.settings_permissions_granted
-                            else R.string.settings_permissions_missing,
-                        ),
-                        onClick = { openAppDetails(ctx) },
-                    )
-                    HorizontalDivider(Modifier.padding(horizontal = 16.dp))
-                    SettingRow(
-                        title = stringResource(R.string.settings_save_location),
-                        summary = stringResource(R.string.settings_save_location_summary),
-                    )
-                }
+                SettingRow(
+                    pos = SegmentPos.Top,
+                    icon = Icons.Filled.Edit,
+                    iconContainer = scheme.primaryContainer,
+                    iconContent = scheme.onPrimaryContainer,
+                    title = stringResource(R.string.settings_device_name),
+                    summary = deviceName,
+                    onClick = onEditName,
+                )
+            }
+            item {
+                SwitchRow(
+                    pos = SegmentPos.Middle,
+                    icon = Icons.Filled.CheckCircle,
+                    iconContainer = scheme.secondaryContainer,
+                    iconContent = scheme.onSecondaryContainer,
+                    title = stringResource(R.string.settings_auto_accept),
+                    summary = stringResource(R.string.settings_auto_accept_summary),
+                    checked = settings.autoAccept,
+                    onChange = settings::updateAutoAccept,
+                )
+            }
+            item {
+                SwitchRow(
+                    pos = SegmentPos.Middle,
+                    icon = Icons.Filled.Star,
+                    iconContainer = scheme.tertiaryContainer,
+                    iconContent = scheme.onTertiaryContainer,
+                    title = stringResource(R.string.settings_keep_screen_on),
+                    summary = stringResource(R.string.settings_keep_screen_on_summary),
+                    checked = settings.keepScreenOn,
+                    onChange = settings::updateKeepScreenOn,
+                )
+            }
+            item {
+                SettingRow(
+                    pos = SegmentPos.Middle,
+                    icon = Icons.Filled.Share,
+                    iconContainer = scheme.primaryContainer,
+                    iconContent = scheme.onPrimaryContainer,
+                    title = stringResource(R.string.settings_wifi),
+                    summary = stringResource(R.string.settings_wifi_summary),
+                    onClick = { WifiHelper.openSettings(ctx) },
+                )
+            }
+            item {
+                SettingRow(
+                    pos = SegmentPos.Middle,
+                    icon = if (permissionsGranted) Icons.Filled.CheckCircle else Icons.Filled.Warning,
+                    iconContainer = if (permissionsGranted) scheme.secondaryContainer else scheme.errorContainer,
+                    iconContent = if (permissionsGranted) scheme.onSecondaryContainer else scheme.onErrorContainer,
+                    title = stringResource(R.string.settings_permissions),
+                    summary = stringResource(
+                        if (permissionsGranted) R.string.settings_permissions_granted
+                        else R.string.settings_permissions_missing,
+                    ),
+                    onClick = { openAppDetails(ctx) },
+                )
+            }
+            item {
+                SettingRow(
+                    pos = SegmentPos.Bottom,
+                    icon = Icons.Filled.Menu,
+                    iconContainer = scheme.surfaceContainerHighest,
+                    iconContent = scheme.onSurfaceVariant,
+                    title = stringResource(R.string.settings_save_location),
+                    summary = stringResource(R.string.settings_save_location_summary),
+                )
             }
 
             // ---------- About ----------
             item { SectionTitle(stringResource(R.string.settings_section_about)) }
             item {
-                Column(
-                    Modifier.fillMaxWidth().padding(vertical = 12.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Box(
-                        Modifier.size(88.dp).clip(RoundedCornerShape(28.dp)).background(scheme.primary),
-                        contentAlignment = Alignment.Center,
-                    ) { LogoGlyph(52.dp, scheme.onPrimary) }
-                    Spacer(Modifier.height(12.dp))
-                    Text("K-Share", style = MaterialTheme.typography.headlineMedium)
-                    Text(
-                        stringResource(R.string.about_version, versionName, versionCode),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = scheme.onSurfaceVariant,
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        stringResource(R.string.about_tagline),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = scheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(horizontal = 24.dp),
-                    )
-                }
+                AboutHeroCard(versionName = versionName, versionCode = versionCode)
+                Spacer(Modifier.height(10.dp))
             }
             item {
-                Group {
-                    SettingRow(
-                        stringResource(R.string.about_developer),
-                        "kazikate",
-                        onClick = { openUrl(ctx, PROFILE_URL) },
-                    )
-                    HorizontalDivider(Modifier.padding(horizontal = 16.dp))
-                    SettingRow(
-                        stringResource(R.string.about_source_code),
-                        stringResource(R.string.about_view_github),
-                        onClick = { openUrl(ctx, REPO_URL) },
-                    )
-                    HorizontalDivider(Modifier.padding(horizontal = 16.dp))
-                    SettingRow(
-                        stringResource(R.string.about_issues),
-                        "GitHub Issues",
-                        onClick = { openUrl(ctx, ISSUES_URL) },
-                    )
-                    HorizontalDivider(Modifier.padding(horizontal = 16.dp))
-                    SettingRow(
-                        stringResource(R.string.about_privacy),
-                        stringResource(R.string.about_privacy_summary),
-                        onClick = { dialog = InfoDialog.Privacy },
-                    )
-                    HorizontalDivider(Modifier.padding(horizontal = 16.dp))
-                    SettingRow(
-                        stringResource(R.string.about_open_source_licenses),
-                        onClick = { dialog = InfoDialog.Licenses },
-                    )
-                    HorizontalDivider(Modifier.padding(horizontal = 16.dp))
-                    SettingRow(
-                        stringResource(R.string.about_license),
-                        stringResource(R.string.about_license_value),
-                        onClick = { openUrl(ctx, LICENSE_URL) },
-                    )
-                }
+                SettingRow(
+                    pos = SegmentPos.Top,
+                    icon = Icons.Filled.Person,
+                    iconContainer = scheme.primaryContainer,
+                    iconContent = scheme.onPrimaryContainer,
+                    title = stringResource(R.string.about_developer),
+                    summary = "kazikate",
+                    onClick = { openUrl(ctx, PROFILE_URL) },
+                )
+            }
+            item {
+                SettingRow(
+                    pos = SegmentPos.Middle,
+                    icon = Icons.Filled.Build,
+                    iconContainer = scheme.secondaryContainer,
+                    iconContent = scheme.onSecondaryContainer,
+                    title = stringResource(R.string.about_source_code),
+                    summary = stringResource(R.string.about_view_github),
+                    onClick = { openUrl(ctx, REPO_URL) },
+                )
+            }
+            item {
+                SettingRow(
+                    pos = SegmentPos.Middle,
+                    icon = Icons.Filled.Warning,
+                    iconContainer = scheme.tertiaryContainer,
+                    iconContent = scheme.onTertiaryContainer,
+                    title = stringResource(R.string.about_issues),
+                    summary = "GitHub Issues",
+                    onClick = { openUrl(ctx, ISSUES_URL) },
+                )
+            }
+            item {
+                SettingRow(
+                    pos = SegmentPos.Middle,
+                    icon = Icons.Filled.Lock,
+                    iconContainer = scheme.primaryContainer,
+                    iconContent = scheme.onPrimaryContainer,
+                    title = stringResource(R.string.about_privacy),
+                    summary = stringResource(R.string.about_privacy_summary),
+                    onClick = { dialog = InfoDialog.Privacy },
+                )
+            }
+            item {
+                SettingRow(
+                    pos = SegmentPos.Middle,
+                    icon = Icons.Filled.Info,
+                    iconContainer = scheme.secondaryContainer,
+                    iconContent = scheme.onSecondaryContainer,
+                    title = stringResource(R.string.about_open_source_licenses),
+                    onClick = { dialog = InfoDialog.Licenses },
+                )
+            }
+            item {
+                SettingRow(
+                    pos = SegmentPos.Bottom,
+                    icon = Icons.Filled.CheckCircle,
+                    iconContainer = scheme.tertiaryContainer,
+                    iconContent = scheme.onTertiaryContainer,
+                    title = stringResource(R.string.about_license),
+                    summary = stringResource(R.string.about_license_value),
+                    onClick = { openUrl(ctx, LICENSE_URL) },
+                )
             }
             item {
                 Text(
                     "© 2026 kazikate",
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.labelMedium,
                     color = scheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 18.dp),
                 )
             }
         }
@@ -302,63 +436,346 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun InfoAlert(title: String, text: String, onDismiss: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = { Column(Modifier.verticalScroll(rememberScrollState())) { Text(text) } },
-        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_ok)) } },
+private fun AboutHeroCard(versionName: String, versionCode: Long) {
+    val scheme = MaterialTheme.colorScheme
+    val spinTransition = rememberInfiniteTransition(label = "aboutBadgeSpin")
+    val spin by spinTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(durationMillis = 24_000, easing = LinearEasing)),
+        label = "spin",
     )
+    val badgeShape = remember { SettingsPolygonShape(settingsBadgePolygon) }
+
+    Surface(
+        shape = RoundedCornerShape(28.dp),
+        color = scheme.surfaceContainerHigh,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp, vertical = 22.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Box(Modifier.size(88.dp), contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { rotationZ = spin }
+                        .clip(badgeShape)
+                        .background(scheme.primaryContainer),
+                )
+                LogoGlyph(48.dp, scheme.onPrimaryContainer)
+            }
+            Spacer(Modifier.height(14.dp))
+            Text(
+                text = "K-Share",
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.Bold,
+                color = scheme.onSurface,
+            )
+            Spacer(Modifier.height(6.dp))
+            Surface(
+                shape = CircleShape,
+                color = scheme.secondaryContainer,
+            ) {
+                Text(
+                    text = stringResource(R.string.about_version, versionName, versionCode),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = scheme.onSecondaryContainer,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp),
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = stringResource(R.string.about_tagline),
+                style = MaterialTheme.typography.bodyMedium,
+                color = scheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ExpressiveThemePicker(
+    labels: List<String>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val shapeSpring = spring<Dp>(dampingRatio = 0.65f, stiffness = 420f)
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        labels.forEachIndexed { index, label ->
+            val selected = selectedIndex == index
+            val startR by animateDpAsState(
+                targetValue = when {
+                    selected -> 24.dp
+                    index == 0 -> 20.dp
+                    else -> 8.dp
+                },
+                animationSpec = shapeSpring,
+                label = "segStart",
+            )
+            val endR by animateDpAsState(
+                targetValue = when {
+                    selected -> 24.dp
+                    index == labels.lastIndex -> 20.dp
+                    else -> 8.dp
+                },
+                animationSpec = shapeSpring,
+                label = "segEnd",
+            )
+            val container by animateColorAsState(
+                targetValue = if (selected) scheme.primary else scheme.surfaceContainerHighest,
+                animationSpec = tween(220),
+                label = "segBg",
+            )
+            val content by animateColorAsState(
+                targetValue = if (selected) scheme.onPrimary else scheme.onSurfaceVariant,
+                animationSpec = tween(220),
+                label = "segFg",
+            )
+
+            Surface(
+                shape = RoundedCornerShape(
+                    topStart = startR,
+                    bottomStart = startR,
+                    topEnd = endR,
+                    bottomEnd = endR,
+                ),
+                color = container,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(44.dp)
+                    .clip(
+                        RoundedCornerShape(
+                            topStart = startR,
+                            bottomStart = startR,
+                            topEnd = endR,
+                            bottomEnd = endR,
+                        ),
+                    )
+                    .clickable { onSelect(index) },
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    AnimatedVisibility(
+                        visible = selected,
+                        enter = fadeIn(tween(180)) + expandHorizontally(),
+                        exit = fadeOut(tween(120)) + shrinkHorizontally(),
+                    ) {
+                        Row {
+                            Icon(
+                                Icons.Filled.Check,
+                                contentDescription = null,
+                                tint = content,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(4.dp))
+                        }
+                    }
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        color = content,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable
 private fun SectionTitle(text: String) {
     Text(
-        text,
-        style = MaterialTheme.typography.titleSmall,
+        text = text,
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = FontWeight.SemiBold,
         color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 4.dp),
+        modifier = Modifier.padding(start = 16.dp, top = 18.dp, bottom = 6.dp),
     )
 }
 
-/** Yuvarlak köşeli ayar grubu. */
 @Composable
-private fun Group(content: @Composable ColumnScope.() -> Unit) {
+private fun SegmentCard(
+    pos: SegmentPos,
+    onClick: (() -> Unit)? = null,
+    content: @Composable () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val morphSpring = spring<Dp>(dampingRatio = 0.65f, stiffness = 480f)
+
+    val topTarget = when (pos) {
+        SegmentPos.Single, SegmentPos.Top -> 24.dp
+        SegmentPos.Middle, SegmentPos.Bottom -> if (pressed && onClick != null) 16.dp else 6.dp
+    }
+    val bottomTarget = when (pos) {
+        SegmentPos.Single, SegmentPos.Bottom -> 24.dp
+        SegmentPos.Top, SegmentPos.Middle -> if (pressed && onClick != null) 16.dp else 6.dp
+    }
+    val topR by animateDpAsState(topTarget, morphSpring, label = "segTopR")
+    val bottomR by animateDpAsState(bottomTarget, morphSpring, label = "segBotR")
+    val shape = RoundedCornerShape(
+        topStart = topR,
+        topEnd = topR,
+        bottomStart = bottomR,
+        bottomEnd = bottomR,
+    )
+    val bg by animateColorAsState(
+        targetValue = if (pressed && onClick != null) scheme.surfaceContainerHighest else scheme.surfaceContainer,
+        animationSpec = tween(140),
+        label = "segCardBg",
+    )
+
     Surface(
-        shape = MaterialTheme.shapes.extraLarge,
-        color = MaterialTheme.colorScheme.surfaceContainer,
+        shape = shape,
+        color = bg,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .then(
+                if (onClick != null) {
+                    Modifier.clickable(
+                        interactionSource = interaction,
+                        indication = null,
+                        onClick = onClick,
+                    )
+                } else {
+                    Modifier
+                },
+            ),
     ) {
-        Column(content = content)
+        content()
+    }
+}
+
+@Composable
+private fun IconBadge(icon: ImageVector, container: Color, content: Color) {
+    Box(
+        modifier = Modifier
+            .size(40.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(container),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = content,
+            modifier = Modifier.size(20.dp),
+        )
     }
 }
 
 @Composable
 private fun SettingRow(
+    pos: SegmentPos,
+    icon: ImageVector,
+    iconContainer: Color,
+    iconContent: Color,
     title: String,
     summary: String? = null,
     onClick: (() -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
 ) {
-    ListItem(
-        headlineContent = { Text(title) },
-        supportingContent = if (summary != null) {
-            { Text(summary) }
-        } else {
-            null
+    val scheme = MaterialTheme.colorScheme
+    SegmentCard(pos = pos, onClick = onClick) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconBadge(icon = icon, container = iconContainer, content = iconContent)
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = scheme.onSurface,
+                )
+                if (summary != null) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = summary,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
+            }
+            if (trailing != null) {
+                Spacer(Modifier.width(12.dp))
+                trailing()
+            } else if (onClick != null) {
+                Spacer(Modifier.width(8.dp))
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = scheme.onSurfaceVariant.copy(alpha = 0.7f),
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SwitchRow(
+    pos: SegmentPos,
+    icon: ImageVector,
+    iconContainer: Color,
+    iconContent: Color,
+    title: String,
+    summary: String?,
+    checked: Boolean,
+    onChange: (Boolean) -> Unit,
+) {
+    SettingRow(
+        pos = pos,
+        icon = icon,
+        iconContainer = iconContainer,
+        iconContent = iconContent,
+        title = title,
+        summary = summary,
+        onClick = { onChange(!checked) },
+        trailing = {
+            Switch(
+                checked = checked,
+                onCheckedChange = null,
+                thumbContent = {
+                    Icon(
+                        imageVector = if (checked) Icons.Filled.Check else Icons.Filled.Close,
+                        contentDescription = null,
+                        modifier = Modifier.size(SwitchDefaults.IconSize),
+                    )
+                },
+            )
         },
-        trailingContent = trailing,
-        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        modifier = if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier,
     )
 }
 
 @Composable
-private fun SwitchRow(title: String, summary: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
-    SettingRow(
-        title = title,
-        summary = summary,
-        onClick = { onChange(!checked) },
-        trailing = { Switch(checked = checked, onCheckedChange = null) },
+private fun InfoAlert(title: String, text: String, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(28.dp),
+        title = { Text(title, fontWeight = FontWeight.SemiBold) },
+        text = { Column(Modifier.verticalScroll(rememberScrollState())) { Text(text) } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_ok)) } },
     )
 }
 
