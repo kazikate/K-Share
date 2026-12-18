@@ -1,0 +1,73 @@
+<resources>
+    <!-- Common -->
+    <string name="action_select">Select</string>
+    <string name="action_save">Save</string>
+    <string name="action_reset">Reset</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_retry">Try again</string>
+    <string name="action_done">Done</string>
+    <string name="action_accept">Accept</string>
+    <string name="action_decline">Decline</string>
+    <string name="action_delete">Delete</string>
+    <string name="action_open">Open</string>
+    <string name="action_install">Install</string>
+    <string name="cd_next">Continue</string>
+    <string name="cd_options">Options</string>
+    <string name="cd_select_all">Select all</string>
+    <string name="percent_format">%1$d%%</string>
+
+    <!-- Errors -->
+    <string name="error_open_wifi">Could not open Wi-Fi settings</string>
+    <string name="error_delete_failed">Could not delete</string>
+    <string name="error_cannot_send_folder">Folders cannot be sent</string>
+    <string name="error_no_access_screen">This permission screen is not available on the watch; grant it via ADB. The K-Share folder still works.</string>
+
+    <!-- Home -->
+    <string name="home_send">Send</string>
+    <string name="home_send_sub">Send to phone</string>
+    <string name="home_receive">Receive</string>
+    <string name="home_receive_sub">Receive from phone</string>
+    <string name="home_files">Files</string>
+    <string name="home_files_sub">All files</string>
+    <string name="device_name">Device name</string>
+
+    <!-- Pick & Peers -->
+    <string name="pick_files">Select files</string>
+    <string name="selected_count_one">1 file selected</string>
+    <string name="selected_count_many">%1$d files selected</string>
+    <string name="pick_empty">No files found. Check media permission or send from Files.</string>
+    <string name="pick_device">Select device</string>
+    <string name="wifi_settings">Wi-Fi settings</string>
+
+    <!-- Stage & Transfer -->
+    <string name="stage_searching">Searching…</string>
+    <string name="stage_not_found">No devices found</string>
+    <string name="stage_connecting">%1$s\nConnecting…</string>
+    <string name="stage_sending">%1$s\n%2$d%%</string>
+    <string name="stage_done">%1$s\nSent</string>
+    <string name="connecting">Connecting…</string>
+    <string name="visible_as">Visible\n%1$s</string>
+    <string name="incoming_title">%1$s wants to send files</string>
+    <string name="incoming_code">Code: %1$s</string>
+    <string name="receiving_progress">Receiving %1$d%%</string>
+    <string name="done_tap_open">Done • tap to open</string>
+    <string name="done">Done</string>
+    <string name="slow_transfer_hint">Transferring over Bluetooth (slow). Toggle Wi-Fi and connect to the same network as your phone.</string>
+    <string name="slow_short">Bluetooth, slow. Switch to Wi-Fi</string>
+
+    <!-- Files -->
+    <string name="header_storage">Storage</string>
+    <string name="header_file">File</string>
+    <string name="files_selected_count">%1$d selected</string>
+    <string name="file_count_one">1 file</string>
+    <string name="file_count_many">%1$d files</string>
+    <string name="action_send_to_phone">Send to phone</string>
+    <string name="action_clear_selection">Clear selection</string>
+    <string name="action_grant_access">Grant access</string>
+    <string name="action_grant_access_sub">View all files</string>
+    <string name="kshare_folder">K-Share folder</string>
+    <string name="kshare_folder_sub">Received files</string>
+    <string name="loading">Loading…</string>
+    <string name="empty_or_no_access">Empty or no access</string>
+    <string name="file_folder">Folder</string>
+</resources>
