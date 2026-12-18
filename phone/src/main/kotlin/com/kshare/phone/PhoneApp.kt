@@ -22,6 +22,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -29,6 +30,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -273,71 +275,75 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings) {
                     refreshKey = filesRefresh,
                 ) { TabToggle(tab) { vm.setTab(it) } }
             } else {
-                LazyColumn(
-                    contentPadding = PaddingValues(
-                        start = 16.dp, end = 16.dp, top = 8.dp,
-                        bottom = pad.calculateBottomPadding() + 96.dp,
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    item { TabToggle(tab) { vm.setTab(it) } }
+                BoxWithConstraints(Modifier.fillMaxSize()) {
+                    val minStageHeight = maxHeight * 0.7f
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(
+                            start = 16.dp, end = 16.dp, top = 8.dp,
+                            bottom = pad.calculateBottomPadding() + 96.dp,
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        item { TabToggle(tab) { vm.setTab(it) } }
 
-                    if (!granted) {
-                        item {
-                            Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge) {
-                                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    Text(
-                                        stringResource(R.string.permission_nearby_needed),
-                                        style = MaterialTheme.typography.titleMedium,
-                                    )
-                                    Button(onClick = { permLauncher.launch(KSharePermissions.required()) }) {
-                                        Text(stringResource(R.string.action_grant_permission))
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    if (tab == Tab.Send) {
-                        item {
-                            PeerStage(
-                                phase = phase,
-                                peers = state.peers,
-                                chosen = chosen,
-                                progress = state.overall,
-                                sentCount = state.sentCount,
-                                needsFiles = selected.isEmpty(),
-                                onPeer = { p ->
-                                    if (selected.isEmpty()) {
-                                        pendingPeer = p
-                                        launchPicker()
-                                    } else {
-                                        chosen = p
-                                        vm.sendTo(p)
-                                    }
-                                },
-                                onRetry = { restartSearch() },
-                                modifier = Modifier.fillParentMaxHeight(0.7f),
-                            )
-                        }
-                        state.error?.let { err ->
-                            item { Text(err, color = MaterialTheme.colorScheme.error) }
-                        }
-                        if (state.isSlow && (phase == Phase.Connecting || phase == Phase.Sending)) {
-                            item { SlowHint() }
-                        }
-                        if (phase == Phase.Done) {
+                        if (!granted) {
                             item {
-                                Button(onClick = { restartSearch() }, modifier = Modifier.fillMaxWidth()) {
-                                    Text(stringResource(R.string.action_new_transfer))
+                                Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge) {
+                                    Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        Text(
+                                            stringResource(R.string.permission_nearby_needed),
+                                            style = MaterialTheme.typography.titleMedium,
+                                        )
+                                        Button(onClick = { permLauncher.launch(KSharePermissions.required()) }) {
+                                            Text(stringResource(R.string.action_grant_permission))
+                                        }
+                                    }
                                 }
                             }
                         }
-                    } else {
-                        state.error?.let { err ->
-                            item { Text(err, color = MaterialTheme.colorScheme.error) }
+
+                        if (tab == Tab.Send) {
+                            item {
+                                PeerStage(
+                                    phase = phase,
+                                    peers = state.peers,
+                                    chosen = chosen,
+                                    progress = state.overall,
+                                    sentCount = state.sentCount,
+                                    needsFiles = selected.isEmpty(),
+                                    onPeer = { p ->
+                                        if (selected.isEmpty()) {
+                                            pendingPeer = p
+                                            launchPicker()
+                                        } else {
+                                            chosen = p
+                                            vm.sendTo(p)
+                                        }
+                                    },
+                                    onRetry = { restartSearch() },
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = minStageHeight),
+                                )
+                            }
+                            state.error?.let { err ->
+                                item { Text(err, color = MaterialTheme.colorScheme.error) }
+                            }
+                            if (state.isSlow && (phase == Phase.Connecting || phase == Phase.Sending)) {
+                                item { SlowHint() }
+                            }
+                            if (phase == Phase.Done) {
+                                item {
+                                    Button(onClick = { restartSearch() }, modifier = Modifier.fillMaxWidth()) {
+                                        Text(stringResource(R.string.action_new_transfer))
+                                    }
+                                }
+                            }
+                        } else {
+                            state.error?.let { err ->
+                                item { Text(err, color = MaterialTheme.colorScheme.error) }
+                            }
+                            receiveItems(state, deviceName)
                         }
-                        receiveItems(state, deviceName)
                     }
                 }
             }
