@@ -6,11 +6,13 @@ import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
-import androidx.activity.compose.BackHandler
+import androidx.activity.BackEventCompat
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -71,6 +73,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
@@ -92,6 +95,7 @@ import com.kshare.core.Stage
 import com.kshare.core.Tab
 import com.kshare.core.TransferItem
 import com.kshare.core.WifiHelper
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -115,7 +119,24 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings) {
 
     var showName by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
-    BackHandler(enabled = showSettings) { showSettings = false }
+    val backProgress = remember { Animatable(0f) }
+    var backEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
+
+    // Ayarlar ekranı için Android Predictive Back hareketi
+    PredictiveBackHandler(enabled = showSettings && !showName) { progress ->
+        try {
+            progress.collect { event ->
+                backEdge = event.swipeEdge
+                backProgress.snapTo(event.progress)
+            }
+            showSettings = false
+        } catch (_: CancellationException) {
+            backProgress.animateTo(0f, spring(dampingRatio = 0.72f, stiffness = 480f))
+        }
+    }
+    LaunchedEffect(showSettings) {
+        if (!showSettings) backProgress.snapTo(0f)
+    }
 
     // Ayar açıksa gelen istekler sormadan kabul edilir
     LaunchedEffect(state.incoming, settings.autoAccept) {
@@ -394,19 +415,34 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings) {
         )
     }
 
-    // Ayarlar ve hakkında: ana ekranın üstüne tam ekran, yandan kayarak açılır
+    // Ayarlar ve hakkında: Predictive Back önizlemeli tam ekran katman
     AnimatedVisibility(
         visible = showSettings,
         enter = slideInHorizontally(initialOffsetX = { it }) + fadeIn(),
         exit = slideOutHorizontally(targetOffsetX = { it }) + fadeOut(),
     ) {
-        SettingsScreen(
-            settings = settings,
-            deviceName = deviceName,
-            permissionsGranted = granted,
-            onEditName = { showName = true },
-            onBack = { showSettings = false },
-        )
+        val p = backProgress.value
+        val dir = if (backEdge == BackEventCompat.EDGE_RIGHT) -1f else 1f
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    val sc = 1f - p * 0.085f
+                    scaleX = sc
+                    scaleY = sc
+                    translationX = dir * p * 44.dp.toPx()
+                    shape = RoundedCornerShape((p * 32f).dp)
+                    clip = p > 0.001f
+                },
+        ) {
+            SettingsScreen(
+                settings = settings,
+                deviceName = deviceName,
+                permissionsGranted = granted,
+                onEditName = { showName = true },
+                onBack = { showSettings = false },
+            )
+        }
     }
 
     if (showName) {
