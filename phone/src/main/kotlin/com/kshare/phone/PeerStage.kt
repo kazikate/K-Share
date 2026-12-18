@@ -72,6 +72,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -215,11 +216,12 @@ fun PeerStage(
         }
         if (notFound) {
             Spacer(Modifier.height(12.dp))
-            FilledTonalButton(onClick = onRetry) { Text("Yeniden dene") }
+            FilledTonalButton(onClick = onRetry) { Text(stringResource(R.string.action_retry)) }
         }
     }
 }
 
+@Composable
 private fun stageLabel(
     phase: Phase,
     peers: List<Peer>,
@@ -229,12 +231,16 @@ private fun stageLabel(
 ): String {
     val name = chosen?.name ?: peers.firstOrNull()?.name ?: ""
     return when (phase) {
-        Phase.Searching -> "Cihaz aranıyor…"
-        Phase.NotFound -> "Cihaz bulunamadı"
-        Phase.Found -> if (peers.size > 1) "Bir cihaz seç" else name
-        Phase.Connecting -> "$name\nBağlanıyor…"
-        Phase.Sending -> "$name\nGönderiliyor %${(progress * 100).toInt()}"
-        Phase.Done -> "$name\nGönderildi ($sentCount dosya)"
+        Phase.Searching -> stringResource(R.string.stage_searching)
+        Phase.NotFound -> stringResource(R.string.stage_not_found)
+        Phase.Found -> if (peers.size > 1) stringResource(R.string.stage_pick_device) else name
+        Phase.Connecting -> stringResource(R.string.stage_connecting, name)
+        Phase.Sending -> stringResource(R.string.stage_sending, name, (progress * 100).toInt())
+        Phase.Done -> if (sentCount == 1) {
+            stringResource(R.string.stage_done_one, name)
+        } else {
+            stringResource(R.string.stage_done_many, name, sentCount)
+        }
     }
 }
 
@@ -348,10 +354,6 @@ private fun ErrorBadge() {
     }
 }
 
-/**
- * Referans mavi saatin birebir şekli, tek renkli (monochrome): kordonlar tema renginde (alta doğru solar),
- * kasa zemin rengiyle oyuk gibi durur, altta parıltı, akrep/yelkovan ve kasaya yapışık tuş.
- */
 @Composable
 private fun WatchGlyph(glyphSize: Dp, color: Color, bg: Color) {
     Canvas(Modifier.size(glyphSize)) {
@@ -359,7 +361,6 @@ private fun WatchGlyph(glyphSize: Dp, color: Color, bg: Color) {
         fun x(v: Float) = v / 512f * s
         fun o(a: Float, b: Float) = Offset(x(a), x(b))
 
-        // tuş (kasanın arkasında, sağ kenara bağlı)
         drawRoundRect(
             color.copy(alpha = 0.85f),
             topLeft = o(378f, 226f),
@@ -367,7 +368,6 @@ private fun WatchGlyph(glyphSize: Dp, color: Color, bg: Color) {
             cornerRadius = CornerRadius(x(10f)),
         )
 
-        // kordonlar: üstte tam renk, altta soluk
         val strap = Brush.verticalGradient(
             0f to color,
             0.6f to color,
@@ -396,7 +396,6 @@ private fun WatchGlyph(glyphSize: Dp, color: Color, bg: Color) {
         drawPath(top, strap)
         drawPath(bottom, strap)
 
-        // kasa: ortası zemin rengi, kenara doğru hafifçe aydınlanır
         val c = o(256f, 256f)
         val r = x(131f)
         val edge = color.copy(alpha = 0.30f).compositeOver(bg)
@@ -405,7 +404,6 @@ private fun WatchGlyph(glyphSize: Dp, color: Color, bg: Color) {
             radius = r,
             center = c,
         )
-        // alttaki parıltı (kasanın içine kırpılır)
         clipPath(Path().apply { addOval(Rect(center = c, radius = r)) }) {
             val g = o(256f, 372f)
             drawCircle(
@@ -419,7 +417,6 @@ private fun WatchGlyph(glyphSize: Dp, color: Color, bg: Color) {
             )
         }
 
-        // yelkovan ve akrep
         drawLine(color.copy(alpha = 0.8f), o(262f, 254f), o(324f, 219f), strokeWidth = x(17f), cap = StrokeCap.Round)
         drawLine(color, o(198f, 220f), o(258f, 256f), strokeWidth = x(44f), cap = StrokeCap.Round)
         val m = o(260f, 254f)
@@ -435,10 +432,6 @@ private fun WatchGlyph(glyphSize: Dp, color: Color, bg: Color) {
     }
 }
 
-/**
- * Galaxy Ultra esinli telefon, tek renkli (monochrome): dar çerçeve, delik kamera, sağda ses ve güç
- * tuşu, ekranda dalga ve uygulama kareleri. Ekran, zemin rengiyle oyuk gibi görünür.
- */
 @Composable
 private fun PhoneGlyph(glyphSize: Dp, color: Color, bg: Color) {
     Canvas(Modifier.size(glyphSize)) {
@@ -450,17 +443,14 @@ private fun PhoneGlyph(glyphSize: Dp, color: Color, bg: Color) {
         val top = (h - bodyH) / 2f
         val r = bodyW * 0.13f
 
-        // yan tuşlar
         val bw = bodyW * 0.05f
         val bx = left + bodyW - bw * 0.45f
         val br = CornerRadius(bw / 2f)
         drawRoundRect(color.copy(alpha = 0.85f), Offset(bx, top + bodyH * 0.19f), Size(bw, bodyH * 0.13f), br)
         drawRoundRect(color.copy(alpha = 0.85f), Offset(bx, top + bodyH * 0.37f), Size(bw, bodyH * 0.07f), br)
 
-        // çerçeve
         drawRoundRect(color, Offset(left, top), Size(bodyW, bodyH), CornerRadius(r))
 
-        // ekran
         val inset = bodyW * 0.05f
         val sl = left + inset
         val st = top + inset
@@ -489,15 +479,10 @@ private fun PhoneGlyph(glyphSize: Dp, color: Color, bg: Color) {
                 )
             }
         }
-        // delik kamera
         drawCircle(color, radius = bodyW * 0.032f, center = Offset(left + bodyW / 2f, st + bodyW * 0.07f))
     }
 }
 
-/**
- * AnimatedVisibility'yi, dıştaki Column/Box kapsamından bağımsız bir yerde çağırır.
- * (Doğrudan çağrılınca derleyici "implicit receiver" hatası veriyordu.)
- */
 @Composable
 private fun Pop(
     visible: Boolean,
