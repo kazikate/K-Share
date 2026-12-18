@@ -127,7 +127,7 @@ private fun AmbientScreen(state: ShareState, deviceName: String, tick: Int) {
             (state.stage == Stage.Transferring && state.transfers.isEmpty()) ->
             ctx.getString(R.string.connecting)
         state.stage == Stage.Advertising ->
-            ctx.getString(R.string.visible_as, deviceName).replace('\n', ' · ')
+            ctx.getString(R.string.visible_as, deviceName).replace("\n", " · ")
         state.stage == Stage.Discovering ->
             ctx.getString(R.string.stage_searching)
         hasDoneTransfer ->
