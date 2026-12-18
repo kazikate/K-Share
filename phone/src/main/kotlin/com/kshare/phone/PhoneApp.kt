@@ -10,16 +10,25 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -31,21 +40,29 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -53,14 +70,20 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kshare.core.FileActions
 import com.kshare.core.FileStore
+import com.kshare.core.IncomingRequest
 import com.kshare.core.KSharePermissions
 import com.kshare.core.KShareViewModel
 import com.kshare.core.Peer
@@ -71,6 +94,8 @@ import com.kshare.core.TransferItem
 import com.kshare.core.WifiHelper
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+private enum class TransferSegPos { Single, Top, Middle, Bottom }
 
 @Composable
 fun PhoneApp(vm: KShareViewModel, settings: AppSettings) {
@@ -211,7 +236,10 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings) {
                     )
                 },
                 actions = {
-                    IconButton(onClick = { showSettings = true }) {
+                    FilledTonalIconButton(
+                        onClick = { showSettings = true },
+                        modifier = Modifier.padding(end = 8.dp),
+                    ) {
                         Icon(Icons.Filled.Settings, contentDescription = stringResource(R.string.settings_title))
                     }
                 },
@@ -359,12 +387,10 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings) {
     }
 
     state.incoming?.let { req ->
-        AlertDialog(
-            onDismissRequest = vm::decline,
-            title = { Text(stringResource(R.string.incoming_title, req.name)) },
-            text = { Text(stringResource(R.string.incoming_code, req.code)) },
-            confirmButton = { Button(onClick = vm::accept) { Text(stringResource(R.string.action_accept)) } },
-            dismissButton = { TextButton(onClick = vm::decline) { Text(stringResource(R.string.action_decline)) } },
+        IncomingSheet(
+            req = req,
+            onAccept = vm::accept,
+            onDecline = vm::decline,
         )
     }
 
@@ -384,7 +410,7 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings) {
     }
 
     if (showName) {
-        NameDialog(
+        NameSheet(
             current = deviceName,
             onSave = { vm.setDeviceName(it); showName = false },
             onReset = { vm.resetDeviceName(); showName = false },
@@ -402,7 +428,11 @@ private fun pickedUris(data: Intent): List<Uri> {
 
 private fun LazyListScope.receiveItems(state: ShareState, deviceName: String) {
     item {
-        Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(28.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+        ) {
             Column(Modifier.padding(20.dp)) {
                 Searching(stringResource(R.string.visible_as, deviceName))
             }
@@ -410,74 +440,345 @@ private fun LazyListScope.receiveItems(state: ShareState, deviceName: String) {
     }
     if (state.isSlow && state.transfers.any { !it.finished }) item { SlowHint() }
     if (state.transfers.isNotEmpty()) {
-        item { Text(stringResource(R.string.section_received), style = MaterialTheme.typography.titleMedium) }
-        items(state.transfers, key = { it.id }) { TransferRow(it) }
-    }
-}
-
-@Composable
-private fun TransferRow(t: TransferItem) {
-    val ctx = LocalContext.current
-    val p by animateFloatAsState(targetValue = t.fraction, animationSpec = tween(300), label = "progress")
-    val canOpen = t.finished && !t.sending && t.uri != null
-    ElevatedCard(
-        onClick = {
-            val u = t.uri
-            if (canOpen && u != null) {
-                FileActions.openUri(ctx, Uri.parse(u), t.name)?.let {
-                    Toast.makeText(ctx, it, Toast.LENGTH_LONG).show()
+        item {
+            Text(
+                text = stringResource(R.string.section_received),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(start = 12.dp, top = 4.dp),
+            )
+        }
+        item(key = "received_group") {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                state.transfers.forEachIndexed { idx, t ->
+                    val pos = when {
+                        state.transfers.size == 1 -> TransferSegPos.Single
+                        idx == 0 -> TransferSegPos.Top
+                        idx == state.transfers.lastIndex -> TransferSegPos.Bottom
+                        else -> TransferSegPos.Middle
+                    }
+                    key(t.id) {
+                        TransferRow(t = t, pos = pos)
+                    }
                 }
             }
-        },
-        modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.extraLarge,
-    ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(t.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            LinearWavyProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
-            Text(
-                when {
-                    t.total <= 0 -> stringResource(R.string.transfer_waiting)
-                    canOpen -> stringResource(R.string.transfer_done_open, FileStore.sizeText(t.total))
-                    else -> stringResource(
-                        R.string.transfer_progress,
-                        FileStore.sizeText(if (t.finished) t.total else t.done),
-                        FileStore.sizeText(t.total),
-                        (t.fraction * 100).toInt(),
-                    )
-                },
-                style = MaterialTheme.typography.bodySmall,
-            )
         }
     }
 }
 
 @Composable
-private fun NameDialog(
+private fun TransferRow(t: TransferItem, pos: TransferSegPos) {
+    val ctx = LocalContext.current
+    val scheme = MaterialTheme.colorScheme
+    val p by animateFloatAsState(targetValue = t.fraction, animationSpec = tween(300), label = "progress")
+    val canOpen = t.finished && !t.sending && t.uri != null
+
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val morphSpring = spring<Dp>(dampingRatio = 0.65f, stiffness = 480f)
+
+    val topTarget = when (pos) {
+        TransferSegPos.Single, TransferSegPos.Top -> 24.dp
+        TransferSegPos.Middle, TransferSegPos.Bottom -> if (pressed && canOpen) 16.dp else 6.dp
+    }
+    val bottomTarget = when (pos) {
+        TransferSegPos.Single, TransferSegPos.Bottom -> 24.dp
+        TransferSegPos.Top, TransferSegPos.Middle -> if (pressed && canOpen) 16.dp else 6.dp
+    }
+    val topR by animateDpAsState(topTarget, morphSpring, label = "trTopR")
+    val bottomR by animateDpAsState(bottomTarget, morphSpring, label = "trBotR")
+    val shape = RoundedCornerShape(
+        topStart = topR,
+        topEnd = topR,
+        bottomStart = bottomR,
+        bottomEnd = bottomR,
+    )
+    val bg by animateColorAsState(
+        targetValue = if (pressed && canOpen) scheme.surfaceContainerHighest else scheme.surfaceContainer,
+        animationSpec = tween(140),
+        label = "trBg",
+    )
+
+    val ext = remember(t.name) {
+        t.name.substringAfterLast('.', "").take(4).uppercase().ifBlank { "FILE" }
+    }
+
+    Surface(
+        shape = shape,
+        color = bg,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                enabled = canOpen,
+            ) {
+                val u = t.uri
+                if (canOpen && u != null) {
+                    FileActions.openUri(ctx, Uri.parse(u), t.name)?.let {
+                        Toast.makeText(ctx, it, Toast.LENGTH_LONG).show()
+                    }
+                }
+            },
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(if (t.finished) scheme.primaryContainer else scheme.secondaryContainer),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (t.finished) {
+                        Icon(
+                            imageVector = Icons.Filled.Check,
+                            contentDescription = null,
+                            tint = scheme.onPrimaryContainer,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    } else {
+                        Text(
+                            text = ext,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = scheme.onSecondaryContainer,
+                            maxLines = 1,
+                        )
+                    }
+                }
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = t.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = scheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = when {
+                            t.total <= 0 -> stringResource(R.string.transfer_waiting)
+                            canOpen -> stringResource(R.string.transfer_done_open, FileStore.sizeText(t.total))
+                            else -> stringResource(
+                                R.string.transfer_progress,
+                                FileStore.sizeText(if (t.finished) t.total else t.done),
+                                FileStore.sizeText(t.total),
+                                (t.fraction * 100).toInt(),
+                            )
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            AnimatedVisibility(
+                visible = !t.finished,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut(tween(220)) + shrinkVertically(tween(260)),
+            ) {
+                LinearWavyProgressIndicator(
+                    progress = { p },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun IncomingSheet(
+    req: IncomingRequest,
+    onAccept: () -> Unit,
+    onDecline: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(
+        onDismissRequest = onDecline,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
+        containerColor = scheme.surfaceContainerLow,
+        dragHandle = { BottomSheetDefaults.DragHandle() },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(56.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(scheme.primaryContainer),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Share,
+                    contentDescription = null,
+                    tint = scheme.onPrimaryContainer,
+                    modifier = Modifier.size(28.dp),
+                )
+            }
+            Spacer(Modifier.height(16.dp))
+            Text(
+                text = stringResource(R.string.incoming_title, req.name),
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = scheme.onSurface,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(12.dp))
+            Surface(
+                shape = CircleShape,
+                color = scheme.secondaryContainer,
+            ) {
+                Text(
+                    text = stringResource(R.string.incoming_code, req.code),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.sp,
+                    color = scheme.onSecondaryContainer,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                )
+            }
+            Spacer(Modifier.height(24.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                FilledTonalButton(
+                    onClick = onDecline,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = scheme.errorContainer,
+                        contentColor = scheme.onErrorContainer,
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(54.dp),
+                ) {
+                    Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.action_decline), fontWeight = FontWeight.SemiBold)
+                }
+                Button(
+                    onClick = onAccept,
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(54.dp),
+                ) {
+                    Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.action_accept), fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NameSheet(
     current: String,
     onSave: (String) -> Unit,
     onReset: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val scheme = MaterialTheme.colorScheme
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var text by remember { mutableStateOf(current) }
-    AlertDialog(
+
+    ModalBottomSheet(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.settings_device_name)) },
-        text = {
-            Column {
-                Text(stringResource(R.string.device_name_hint), style = MaterialTheme.typography.bodyMedium)
-                Spacer(Modifier.height(12.dp))
-                OutlinedTextField(value = text, onValueChange = { text = it.take(32) }, singleLine = true)
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
+        containerColor = scheme.surfaceContainerLow,
+        dragHandle = { BottomSheetDefaults.DragHandle() },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .imePadding()
+                .navigationBarsPadding()
+                .padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 24.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(scheme.primaryContainer),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Edit,
+                        contentDescription = null,
+                        tint = scheme.onPrimaryContainer,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+                Spacer(Modifier.width(14.dp))
+                Text(
+                    text = stringResource(R.string.settings_device_name),
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = scheme.onSurface,
+                )
             }
-        },
-        confirmButton = { Button(onClick = { onSave(text) }) { Text(stringResource(R.string.action_save)) } },
-        dismissButton = {
-            Row {
-                TextButton(onClick = onReset) { Text(stringResource(R.string.action_reset)) }
-                TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = stringResource(R.string.device_name_hint),
+                style = MaterialTheme.typography.bodyMedium,
+                color = scheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(16.dp))
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it.take(32) },
+                singleLine = true,
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(22.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                FilledTonalButton(
+                    onClick = onReset,
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(52.dp),
+                ) {
+                    Text(stringResource(R.string.action_reset), fontWeight = FontWeight.SemiBold)
+                }
+                Button(
+                    onClick = { onSave(text) },
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .weight(1.3f)
+                        .height(52.dp),
+                ) {
+                    Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(stringResource(R.string.action_save), fontWeight = FontWeight.SemiBold)
+                }
             }
-        },
-    )
+        }
+    }
 }
 
 @Composable
