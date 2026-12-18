@@ -725,7 +725,18 @@ private fun PeersScreen(
         else -> WPhase.Searching
     }
 
-    val isMultiFound = phase == WPhase.Found && state.peers.size > 1
+    // Çoklu cihazdan seçilen cihaz reddederse 5 saniye tek cihaz uyarı ekranında bekle, sonra seçiciye dön
+    var errorExpired by remember(state.error, chosen) { mutableStateOf(false) }
+    LaunchedEffect(state.error, chosen, phase) {
+        if (state.error != null && chosen != null && phase == WPhase.Found && state.peers.size > 1) {
+            delay(5_000)
+            errorExpired = true
+            chosen = null
+        }
+    }
+    val holdingError = state.error != null && chosen != null && !errorExpired
+    val isMultiFound = phase == WPhase.Found && state.peers.size > 1 && !holdingError
+
     var lastMultiPeers by remember { mutableStateOf(state.peers) }
     if (state.peers.size > 1) lastMultiPeers = state.peers
 
@@ -757,7 +768,7 @@ private fun PeersScreen(
                 progress = state.overall,
                 slow = state.isSlow && phase == WPhase.Sending,
                 error = state.error,
-                onTap = { state.peers.firstOrNull()?.let { chosen = it; onPick(it) } },
+                onTap = { (chosen ?: state.peers.firstOrNull())?.let { chosen = it; onPick(it) } },
                 onRetry = { chosen = null; searchKey++; onRetry() },
                 onDone = onDone,
                 onCancel = { chosen = null; searchKey++; onCancel() },
@@ -768,7 +779,7 @@ private fun PeersScreen(
 
 /**
  * Birden fazla cihaz bulunduğunda ikonlu yatay sayfa görünümü.
- * Sağ kenardaki kavisli gösterge cihaz sayısını ve aktif konumu gösterir;
+ * Üstte sabit "Cihaz seç" başlığı, sağ kenarda kavisli gösterge bulunur;
  * parmakla kaydırmaya ek olarak Samsung saatlerde kenar/bezel çevirmeyi destekler.
  */
 @OptIn(ExperimentalFoundationApi::class)
@@ -781,7 +792,6 @@ private fun MultiPeerPager(
     val scope = rememberCoroutineScope()
     val focusRequester = remember { FocusRequester() }
     val pagerState = rememberPagerState(pageCount = { peers.size })
-    // Dokunmatik bezel hassasiyeti: daha hassas/yavaş için bu değeri düşürüp artırabilirsin
     val stepPx = with(LocalDensity.current) { 32.dp.toPx() }
     var rotaryAccum by remember { mutableFloatStateOf(0f) }
     var lastRotaryMs by remember { mutableLongStateOf(0L) }
@@ -844,6 +854,17 @@ private fun MultiPeerPager(
             )
         }
 
+        // Üstte sabit başlık: sayfalar kayarken yerinden kıpırdamaz
+        Text(
+            text = stringResource(R.string.pick_device),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.primary,
+            maxLines = 1,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 18.dp),
+        )
+
         CurvedPageIndicator(
             count = peers.size,
             currentPosition = { pagerState.currentPage + pagerState.currentPageOffsetFraction },
@@ -877,17 +898,10 @@ private fun PeerPagerTile(
         contentAlignment = Alignment.Center,
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 24.dp, vertical = 18.dp),
+            modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 22.dp, bottom = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
-            Text(
-                text = stringResource(R.string.pick_device),
-                style = MaterialTheme.typography.labelMedium,
-                color = scheme.primary,
-                maxLines = 1,
-            )
-            Spacer(Modifier.height(8.dp))
             Box(Modifier.size(96.dp), contentAlignment = Alignment.Center) {
                 Box(
                     Modifier
