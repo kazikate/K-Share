@@ -6,6 +6,7 @@ import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -15,7 +16,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -67,7 +70,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
-fun PhoneApp(vm: KShareViewModel) {
+fun PhoneApp(vm: KShareViewModel, settings: AppSettings) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val state by vm.state.collectAsStateWithLifecycle()
@@ -77,12 +80,19 @@ fun PhoneApp(vm: KShareViewModel) {
 
     // Gönder/Al ekranlarında ekran açık kalır; yoksa Wi-Fi uykuya geçebilir
     val view = LocalView.current
-    DisposableEffect(tab) {
-        view.keepScreenOn = tab != Tab.Files
+    DisposableEffect(tab, settings.keepScreenOn) {
+        view.keepScreenOn = settings.keepScreenOn && tab != Tab.Files
         onDispose { view.keepScreenOn = false }
     }
 
     var showName by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
+    BackHandler(enabled = showSettings) { showSettings = false }
+
+    // Ayar açıksa gelen istekler sormadan kabul edilir
+    LaunchedEffect(state.incoming, settings.autoAccept) {
+        if (settings.autoAccept && state.incoming != null) vm.accept()
+    }
 
     var chosen by remember { mutableStateOf<Peer?>(null) }
     var timedOut by remember { mutableStateOf(false) }
@@ -189,8 +199,8 @@ fun PhoneApp(vm: KShareViewModel) {
                     )
                 },
                 actions = {
-                    IconButton(onClick = { showName = true }) {
-                        Icon(Icons.Filled.Settings, contentDescription = "Cihaz adı")
+                    IconButton(onClick = { showSettings = true }) {
+                        Icon(Icons.Filled.Settings, contentDescription = "Ayarlar")
                     }
                 },
             )
@@ -329,6 +339,21 @@ fun PhoneApp(vm: KShareViewModel) {
             text = { Text("Eşleşme kodu: ${req.code}") },
             confirmButton = { Button(onClick = vm::accept) { Text("Kabul et") } },
             dismissButton = { TextButton(onClick = vm::decline) { Text("Reddet") } },
+        )
+    }
+
+    // Ayarlar ve hakkında: ana ekranın üstüne tam ekran, yandan kayarak açılır
+    AnimatedVisibility(
+        visible = showSettings,
+        enter = slideInHorizontally(initialOffsetX = { it }) + fadeIn(),
+        exit = slideOutHorizontally(targetOffsetX = { it }) + fadeOut(),
+    ) {
+        SettingsScreen(
+            settings = settings,
+            deviceName = deviceName,
+            permissionsGranted = granted,
+            onEditName = { showName = true },
+            onBack = { showSettings = false },
         )
     }
 
