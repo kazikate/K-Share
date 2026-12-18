@@ -11,8 +11,6 @@ import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
@@ -118,7 +116,6 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.wear.compose.foundation.BasicSwipeToDismissBox
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumnItemScope
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumnScope
@@ -161,38 +158,23 @@ private fun depthOf(s: Screen): Int = when (s) {
     else -> 1
 }
 
-private class TransitionFlag(var skip: Boolean = false)
-
 /** M3'ün vurgulu (emphasized) yavaşlama eğrisi. */
 private val Emphasized = CubicBezierEasing(0.2f, 0f, 0f, 1f)
 
-/**
- * İleri giderken ve geri tuşuyla çıkarken kayma animasyonu oynatır.
- * Sadece yandan kaydırarak (SwipeToDismiss) çıkıldığında ikinci animasyonu atlar.
- */
+/** İleri giderken sağdan, geri dönerken soldan kayan geçiş (M3 shared-axis X benzeri). */
 @Composable
-private fun <T> SlideSwitch(
-    target: T,
-    depth: (T) -> Int,
-    flag: TransitionFlag? = null,
-    content: @Composable (T) -> Unit,
-) {
+private fun <T> SlideSwitch(target: T, depth: (T) -> Int, content: @Composable (T) -> Unit) {
     AnimatedContent(
         targetState = target,
         transitionSpec = {
-            if (flag?.skip == true) {
-                flag.skip = false
-                EnterTransition.None togetherWith ExitTransition.None
+            val forward = depth(targetState) >= depth(initialState)
+            val slide = tween<IntOffset>(durationMillis = 380, easing = Emphasized)
+            if (forward) {
+                (slideInHorizontally(slide) { it / 3 } + fadeIn(tween(240))) togetherWith
+                    (slideOutHorizontally(slide) { -it / 3 } + fadeOut(tween(160)))
             } else {
-                val forward = depth(targetState) >= depth(initialState)
-                val slide = tween<IntOffset>(durationMillis = 320, easing = Emphasized)
-                if (forward) {
-                    (slideInHorizontally(slide) { it / 3 } + fadeIn(tween(220))) togetherWith
-                        (slideOutHorizontally(slide) { -it / 3 } + fadeOut(tween(150)))
-                } else {
-                    (slideInHorizontally(slide) { -it / 3 } + fadeIn(tween(220))) togetherWith
-                        (slideOutHorizontally(slide) { it / 3 } + fadeOut(tween(150)))
-                }
+                (slideInHorizontally(slide) { -it / 3 } + fadeIn(tween(240))) togetherWith
+                    (slideOutHorizontally(slide) { it / 3 } + fadeOut(tween(160)))
             }
         },
         label = "slideSwitch",
@@ -206,8 +188,6 @@ fun WearApp(vm: KShareViewModel, onReady: () -> Unit = {}) {
     val selected by vm.selected.collectAsStateWithLifecycle()
     val name by vm.deviceNameFlow.collectAsStateWithLifecycle()
     var screen by remember { mutableStateOf(Screen.Home) }
-    val transitionFlag = remember { TransitionFlag() }
-    var homeTitleAnimated by remember { mutableStateOf(false) }
     var granted by remember { mutableStateOf(KSharePermissions.granted(ctx)) }
     var resumeTick by remember { mutableIntStateOf(0) }
     var installSource by remember { mutableStateOf<InstallSource?>(null) }
@@ -238,120 +218,51 @@ fun WearApp(vm: KShareViewModel, onReady: () -> Unit = {}) {
 
     BackHandler(enabled = screen != Screen.Home && installSource == null) {
         vm.stop()
-        transitionFlag.skip = false
         screen = Screen.Home
     }
 
     // timeText = {} → üstteki saat/durum çubuğu kalkar
     AppScaffold(timeText = {}) {
         Box(Modifier.fillMaxSize()) {
-            SlideSwitch(
-                target = screen,
-                depth = { depthOf(it) },
-                flag = transitionFlag,
-            ) { s ->
-                if (s == Screen.Home) {
-                    HomeScreen(
+            SlideSwitch(target = screen, depth = { depthOf(it) }) { s ->
+                when (s) {
+                    Screen.Home -> HomeScreen(
                         name = name,
-                        animateTitle = !homeTitleAnimated,
-                        onTitleAnimated = { homeTitleAnimated = true },
-                        onSend = {
-                            vm.clearSelected()
-                            transitionFlag.skip = false
-                            screen = Screen.Pick
-                        },
-                        onReceive = {
-                            transitionFlag.skip = false
-                            screen = Screen.Receive
-                        },
-                        onFiles = {
-                            transitionFlag.skip = false
-                            screen = Screen.Files
-                        },
-                        onName = {
-                            transitionFlag.skip = false
-                            screen = Screen.Name
-                        },
+                        onSend = { vm.clearSelected(); screen = Screen.Pick },
+                        onReceive = { screen = Screen.Receive },
+                        onFiles = { screen = Screen.Files },
+                        onName = { screen = Screen.Name },
                     )
-                } else {
-                    BasicSwipeToDismissBox(
-                        onDismissed = {
-                            vm.stop()
-                            transitionFlag.skip = true
-                            screen = Screen.Home
-                        },
-                        userSwipeEnabled = installSource == null,
-                    ) { isBackground ->
-                        if (isBackground) {
-                            HomeScreen(
-                                name = name,
-                                animateTitle = false,
-                                onTitleAnimated = {},
-                                onSend = {},
-                                onReceive = {},
-                                onFiles = {},
-                                onName = {},
-                            )
-                        } else {
-                            when (s) {
-                                Screen.Pick -> PickScreen(
-                                    selected = selected,
-                                    onToggle = vm::toggle,
-                                    onNext = {
-                                        transitionFlag.skip = false
-                                        screen = Screen.Peers
-                                    },
-                                )
-                                Screen.Peers -> PeersScreen(
-                                    state = state,
-                                    onPick = vm::sendTo,
-                                    onRetry = { vm.startSending() },
-                                    onDone = {
-                                        vm.stop()
-                                        vm.clearSelected()
-                                        transitionFlag.skip = false
-                                        screen = Screen.Home
-                                    },
-                                    onCancel = vm::cancel,
-                                    onBack = {
-                                        vm.stop()
-                                        transitionFlag.skip = false
-                                        screen = Screen.Home
-                                    },
-                                )
-                                Screen.Receive -> ReceiveScreen(
-                                    state = state,
-                                    name = name,
-                                    onAccept = vm::accept,
-                                    onDecline = vm::decline,
-                                    onCancel = vm::cancel,
-                                    onInstall = { installSource = it },
-                                )
-                                Screen.Files -> FilesScreen(
-                                    onSendUris = { uris ->
-                                        vm.setSelected(uris)
-                                        transitionFlag.skip = false
-                                        screen = Screen.Peers
-                                    },
-                                    onInstall = { installSource = it },
-                                )
-                                Screen.Name -> NameScreen(
-                                    current = name,
-                                    onSave = {
-                                        vm.setDeviceName(it)
-                                        transitionFlag.skip = false
-                                        screen = Screen.Home
-                                    },
-                                    onReset = {
-                                        vm.resetDeviceName()
-                                        transitionFlag.skip = false
-                                        screen = Screen.Home
-                                    },
-                                )
-                                Screen.Home -> Unit
-                            }
-                        }
-                    }
+                    Screen.Pick -> PickScreen(
+                        selected = selected,
+                        onToggle = vm::toggle,
+                        onNext = { screen = Screen.Peers },
+                    )
+                    Screen.Peers -> PeersScreen(
+                        state = state,
+                        onPick = vm::sendTo,
+                        onRetry = { vm.startSending() },
+                        onDone = { vm.stop(); vm.clearSelected(); screen = Screen.Home },
+                        onCancel = vm::cancel,
+                        onBack = { vm.stop(); screen = Screen.Home },
+                    )
+                    Screen.Receive -> ReceiveScreen(
+                        state = state,
+                        name = name,
+                        onAccept = vm::accept,
+                        onDecline = vm::decline,
+                        onCancel = vm::cancel,
+                        onInstall = { installSource = it },
+                    )
+                    Screen.Files -> FilesScreen(
+                        onSendUris = { uris -> vm.setSelected(uris); screen = Screen.Peers },
+                        onInstall = { installSource = it },
+                    )
+                    Screen.Name -> NameScreen(
+                        current = name,
+                        onSave = { vm.setDeviceName(it); screen = Screen.Home },
+                        onReset = { vm.resetDeviceName(); screen = Screen.Home },
+                    )
                 }
             }
 
@@ -365,16 +276,10 @@ fun WearApp(vm: KShareViewModel, onReady: () -> Unit = {}) {
                 exit = fadeOut(tween(180)) + scaleOut(targetScale = 0.88f),
             ) {
                 installSource?.let { src ->
-                    BasicSwipeToDismissBox(
-                        onDismissed = { installSource = null },
-                    ) { isBackground ->
-                        if (!isBackground) {
-                            WearInstallerScreen(
-                                source = src,
-                                onDismiss = { installSource = null },
-                            )
-                        }
-                    }
+                    WearInstallerScreen(
+                        source = src,
+                        onDismiss = { installSource = null },
+                    )
                 }
             }
         }
@@ -447,11 +352,7 @@ private val HomeTopGap = 17.dp
 private val TitleBottomGap = 3.dp
 
 @Composable
-private fun TransformingLazyColumnItemScope.KTitle(
-    @Suppress("UNUSED_PARAMETER") spec: TransformationSpec,
-    animate: Boolean = true,
-    onAnimated: () -> Unit = {},
-) {
+private fun TransformingLazyColumnItemScope.KTitle(@Suppress("UNUSED_PARAMETER") spec: TransformationSpec) {
     val scheme = MaterialTheme.colorScheme
     val ctx = LocalContext.current
     val ver = remember {
@@ -461,14 +362,11 @@ private fun TransformingLazyColumnItemScope.KTitle(
             ""
         }
     }
-    val spin = remember { Animatable(if (animate) -120f else 0f) }
-    val pop = remember { Animatable(if (animate) 0.6f else 1f) }
-    LaunchedEffect(animate) {
-        if (animate) {
-            launch { spin.animateTo(0f, spring(dampingRatio = 0.5f, stiffness = 120f)) }
-            pop.animateTo(1f, spring(dampingRatio = 0.45f, stiffness = 300f))
-            onAnimated()
-        }
+    val spin = remember { Animatable(-120f) }
+    val pop = remember { Animatable(0.6f) }
+    LaunchedEffect(Unit) {
+        launch { spin.animateTo(0f, spring(dampingRatio = 0.5f, stiffness = 120f)) }
+        pop.animateTo(1f, spring(dampingRatio = 0.45f, stiffness = 300f))
     }
     Box(
         Modifier.fillMaxWidth().padding(bottom = TitleBottomGap),
@@ -749,15 +647,13 @@ private fun SendFab(onClick: () -> Unit, modifier: Modifier = Modifier) {
 @Composable
 private fun HomeScreen(
     name: String,
-    animateTitle: Boolean = true,
-    onTitleAnimated: () -> Unit = {},
     onSend: () -> Unit,
     onReceive: () -> Unit,
     onFiles: () -> Unit,
     onName: () -> Unit,
 ) {
     ListScreen(topPadding = HomeTopGap) { spec ->
-        item { KTitle(spec, animate = animateTitle, onAnimated = onTitleAnimated) }
+        item { KTitle(spec) }
         item {
             KButton(
                 spec, onClick = onSend,
