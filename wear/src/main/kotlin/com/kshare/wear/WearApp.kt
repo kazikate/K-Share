@@ -56,7 +56,6 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -78,7 +77,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -151,7 +149,6 @@ private fun <T> SlideSwitch(target: T, depth: (T) -> Int, content: @Composable (
 @Composable
 fun WearApp(vm: KShareViewModel) {
     val ctx = LocalContext.current
-    val view = LocalView.current
     val state by vm.state.collectAsStateWithLifecycle()
     val selected by vm.selected.collectAsStateWithLifecycle()
     val name by vm.deviceNameFlow.collectAsStateWithLifecycle()
@@ -167,11 +164,7 @@ fun WearApp(vm: KShareViewModel) {
         if (!granted) permLauncher.launch(KSharePermissions.required() + mediaPermissions())
     }
 
-    // Gönder/Al ekranlarında ekran açık kalır; yoksa saat Wi-Fi'yi uykuya alıyor
-    DisposableEffect(screen) {
-        view.keepScreenOn = screen == Screen.Peers || screen == Screen.Receive
-        onDispose { view.keepScreenOn = false }
-    }
+    
 
     // Wi-Fi ayarlarından dönünce bağlantıyı yeniden başlat
     LifecycleResumeEffect(Unit) {
