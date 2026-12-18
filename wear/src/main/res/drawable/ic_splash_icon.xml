@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Sistem splash ekranının ikonu: yıldız rozet + K-Share simgesi.
-     Splash API ikonu 2/3 oranında daire içine maskeler; bu yüzden rozet 108dp'lik alanın ortasında küçük tutuldu. -->
+<!-- Sistem splash ikonu: uygulamanın Hakkında ekranındaki dönen yıldız rozet (9 köşe) + K-Share simgesi. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
@@ -8,26 +7,20 @@
     android:viewportHeight="108">
     <path
         android:fillColor="@color/splash_badge"
-        android:pathData="M48.54,23.81 Q54.00,20.00 59.46,23.81 Q64.93,27.61 71.49,28.79 Q78.04,29.96 79.21,36.51 Q80.39,43.07 84.19,48.54 Q88.00,54.00 84.19,59.46 Q80.39,64.93 79.21,71.49 Q78.04,78.04 71.49,79.21 Q64.93,80.39 59.46,84.19 Q54.00,88.00 48.54,84.19 Q43.07,80.39 36.51,79.21 Q29.96,78.04 28.79,71.49 Q27.61,64.93 23.81,59.46 Q20.00,54.00 23.81,48.54 Q27.61,43.07 28.79,36.51 Q29.96,29.96 36.51,28.79 Q43.07,27.61 48.54,23.81 Z" />
-    <group
-        android:pivotX="54"
-        android:pivotY="54"
-        android:scaleX="0.67"
-        android:scaleY="0.67">
-        <path
-            android:fillColor="#00000000"
-            android:pathData="M33.33,46.48 A22,22 0 0 1 65,34.95"
-            android:strokeColor="@color/splash_glyph"
-            android:strokeLineCap="round"
-            android:strokeWidth="8" />
-        <path
-            android:fillColor="#00000000"
-            android:pathData="M74.67,61.52 A22,22 0 0 1 43,73.05"
-            android:strokeColor="@color/splash_glyph"
-            android:strokeLineCap="round"
-            android:strokeWidth="8" />
-        <path
-            android:fillColor="@color/splash_glyph"
-            android:pathData="M48,54 a6,6 0 1,0 12,0 a6,6 0 1,0 -12,0 Z" />
-    </group>
+        android:pathData="M101.01,46.35 Q106.00,54.00 101.01,61.65 Q96.02,69.30 94.93,78.36 Q93.83,87.42 85.10,90.08 Q76.36,92.73 69.69,98.97 Q63.03,105.21 54.63,101.63 Q46.23,98.04 37.12,98.54 Q28.00,99.03 23.87,90.89 Q19.74,82.75 12.44,77.27 Q5.14,71.79 7.21,62.89 Q9.28,54.00 7.21,45.11 Q5.14,36.21 12.44,30.73 Q19.74,25.25 23.87,17.11 Q28.00,8.97 37.12,9.46 Q46.23,9.96 54.63,6.37 Q63.03,2.79 69.69,9.03 Q76.36,15.27 85.10,17.92 Q93.83,20.58 94.93,29.64 Q96.02,38.70 101.01,46.35 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M36.42,47.60 A18.70,18.70 0 0 1 63.35,37.80"
+        android:strokeColor="@color/splash_glyph"
+        android:strokeLineCap="round"
+        android:strokeWidth="7.94" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M71.58,60.40 A18.70,18.70 0 0 1 44.65,70.20"
+        android:strokeColor="@color/splash_glyph"
+        android:strokeLineCap="round"
+        android:strokeWidth="7.94" />
+    <path
+        android:fillColor="@color/splash_glyph"
+        android:pathData="M48.90,54 a5.10,5.10 0 1,0 10.20,0 a5.10,5.10 0 1,0 -10.20,0 Z" />
 </vector>
