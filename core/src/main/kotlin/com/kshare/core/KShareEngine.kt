@@ -189,11 +189,10 @@ class KShareEngine(context: Context, var deviceName: String) {
         clearTransfers()
         _state.update { it.copy(stage = Stage.Idle, incoming = null, linkQuality = 0, error = null) }
         scope.launch {
-            // İptal mesajı karşıya ulaşsın diye bağlantı biraz geç kesilir
             if (!remote) delay(350)
             if (endpoint != null) runCatching { client.disconnectFromEndpoint(endpoint) }
             if (wasSending) startDiscovery() else startReceiving()
-            if (remote) _state.update { it.copy(error = "Karşı taraf aktarımı iptal etti") }
+            if (remote) _state.update { it.copy(error = app.getString(R.string.core_err_remote_canceled)) }
         }
     }
 
@@ -275,7 +274,10 @@ class KShareEngine(context: Context, var deviceName: String) {
                 _state.update { it.copy(incoming = null) }
                 if (sending) {
                     _state.update {
-                        it.copy(stage = Stage.Discovering, error = "Bağlantı reddedildi veya kurulamadı")
+                        it.copy(
+                            stage = Stage.Discovering,
+                            error = app.getString(R.string.core_err_connection_failed),
+                        )
                     }
                 }
             }
@@ -297,7 +299,7 @@ class KShareEngine(context: Context, var deviceName: String) {
                 receiving -> startReceiving()
                 sending && _state.value.stage != Stage.Done -> startDiscovery()
             }
-            if (interrupted) fail("Bağlantı koptu")
+            if (interrupted) fail(app.getString(R.string.core_err_disconnected))
         }
     }
 
@@ -327,7 +329,11 @@ class KShareEngine(context: Context, var deviceName: String) {
                     _state.update {
                         it.copy(
                             transfers = it.transfers +
-                                TransferItem(payload.id, names[payload.id] ?: "dosya", sending = false),
+                                TransferItem(
+                                    payload.id,
+                                    names[payload.id] ?: app.getString(R.string.core_default_file_name),
+                                    sending = false,
+                                ),
                         )
                     }
                 }
@@ -349,14 +355,13 @@ class KShareEngine(context: Context, var deviceName: String) {
                 PayloadTransferUpdate.Status.SUCCESS ->
                     if (isOut) onOutgoingSuccess(pid) else saveReceived(pid, u.totalBytes)
                 PayloadTransferUpdate.Status.FAILURE,
-                PayloadTransferUpdate.Status.CANCELED -> fail("Aktarım başarısız oldu")
+                PayloadTransferUpdate.Status.CANCELED -> fail(app.getString(R.string.core_err_transfer_failed))
             }
         }
     }
 
     // ---------- Wi-Fi (doğrudan TCP) yolu ----------
 
-    /** Alıcı: Wi-Fi adresi hazır olunca bir soket açar ve adresi göndericiye bildirir. */
     private fun startFastServer(endpointId: String) {
         fastJob = scope.launch {
             var ip: String? = null
@@ -387,7 +392,6 @@ class KShareEngine(context: Context, var deviceName: String) {
             server.soTimeout = 20_000
             server.accept()
         } catch (_: Exception) {
-            // Gönderici bağlanmadı (Nearby yoluna düştü) ya da kapatıldı
             return
         }
         fastSocket = socket
@@ -425,14 +429,13 @@ class KShareEngine(context: Context, var deviceName: String) {
             out.writeInt(1)
             out.flush()
         } catch (e: Exception) {
-            fail("Wi-Fi aktarımı kesildi: ${e.message}")
+            fail(app.getString(R.string.core_err_wifi_interrupted, e.message.orEmpty()))
         } finally {
             runCatching { socket.close() }
             runCatching { server.close() }
         }
     }
 
-    /** Gönderici: true = Wi-Fi yolu kullanıldı (başarılı ya da hata bildirildi), false = bağlanılamadı → Nearby'a düş. */
     private suspend fun sendViaWifi(addr: FastAddr): Boolean = withContext(Dispatchers.IO) {
         val files = pendingUris.mapNotNull { uri ->
             val size = runCatching {
@@ -488,7 +491,7 @@ class KShareEngine(context: Context, var deviceName: String) {
                 updateItem(id) { it.copy(done = size, finished = true) }
             }
             out.flush()
-            inp.readInt() // alıcının onayı
+            inp.readInt()
 
             _state.update { it.copy(stage = Stage.Done, sentCount = files.size) }
             val endpoint = activeEndpoint
@@ -497,7 +500,7 @@ class KShareEngine(context: Context, var deviceName: String) {
                 if (endpoint != null) client.disconnectFromEndpoint(endpoint)
             }
         } catch (e: Exception) {
-            fail("Wi-Fi aktarımı kesildi: ${e.message}")
+            fail(app.getString(R.string.core_err_wifi_interrupted, e.message.orEmpty()))
         } finally {
             runCatching { socket.close() }
             fastSocket = null
@@ -537,7 +540,6 @@ class KShareEngine(context: Context, var deviceName: String) {
 
     // ---------- Nearby (yedek) yolu ----------
 
-    /** Wi-Fi'ye geçiş için en fazla 8 sn bekler. */
     private suspend fun awaitFastLink() {
         var waited = 0
         while (_state.value.linkQuality < 3 && waited < 8000) {
@@ -564,12 +566,12 @@ class KShareEngine(context: Context, var deviceName: String) {
                 client.sendPayload(endpointId, Payload.fromBytes("${file.id}|$name".toByteArray()))
                 client.sendPayload(endpointId, file)
             } catch (e: Exception) {
-                fail("Dosya açılamadı: ${e.message}")
+                fail(app.getString(R.string.core_err_file_open_failed, e.message.orEmpty()))
             }
         }
         outgoingTotal = outgoing.size
         _state.update { it.copy(transfers = items) }
-        if (outgoing.isEmpty()) fail("Gönderilecek dosya açılamadı")
+        if (outgoing.isEmpty()) fail(app.getString(R.string.core_err_no_files_to_send))
     }
 
     private fun onOutgoingSuccess(pid: Long) {
@@ -613,7 +615,7 @@ class KShareEngine(context: Context, var deviceName: String) {
                         )
                     }
                 }
-                .onFailure { fail("Kaydedilemedi: ${it.message}") }
+                .onFailure { fail(app.getString(R.string.core_err_save_failed, it.message.orEmpty())) }
         }
     }
 
@@ -621,12 +623,11 @@ class KShareEngine(context: Context, var deviceName: String) {
         app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
             ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
             ?: uri.lastPathSegment
-            ?: "dosya"
+            ?: app.getString(R.string.core_default_file_name)
 
     private fun fail(message: String?) {
-        // İptalin kendisinin yol açtığı hatalar (soket kapandı, payload iptal edildi) gösterilmez
         if (System.currentTimeMillis() - cancelAt < 2500) return
-        _state.update { it.copy(error = message ?: "Bilinmeyen hata") }
+        _state.update { it.copy(error = message ?: app.getString(R.string.core_err_unknown)) }
     }
 
     private companion object {
