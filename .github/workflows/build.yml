@@ -1,43 +1,58 @@
 name: Build K-Share
+
 on:
   push:
     branches: [main]
-    paths-ignore:
-      - "**.md"
-      - "LICENSE"
+  pull_request:
   workflow_dispatch:
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: 17
+
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: "9.3.1"
-      - name: İmza anahtarını hazırla (varsa)
+          gradle-version: 9.3.1
+
+      - name: Decode keystore
         env:
-          KEYSTORE_SECRET: ${{ secrets.KSHARE_KEYSTORE_B64 }}
+          KEYSTORE_SECRET: ${{ secrets.KEYSTORE_SECRET }}
         run: |
           if [ -n "$KEYSTORE_SECRET" ]; then
             echo "$KEYSTORE_SECRET" | base64 -d > kshare.jks
           elif [ -f kshare.jks.b64 ]; then
             base64 -d kshare.jks.b64 > kshare.jks
           fi
-      - name: Derle
+
+      - name: Set debug version
+        run: |
+          TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo "v1.0.0")
+          CODE=$(git rev-list --count HEAD)
+          VER="${TAG#v}-dev.${CODE}"
+          echo "KSHARE_VERSION_NAME=$VER" >> "$GITHUB_ENV"
+          echo "KSHARE_VERSION_CODE=$((100 + CODE * 2))" >> "$GITHUB_ENV"
+
+      - name: Build Debug APKs
         env:
           KSHARE_KEYSTORE_PASSWORD: ${{ secrets.KSHARE_KEYSTORE_PASSWORD }}
           KSHARE_KEY_ALIAS: ${{ secrets.KSHARE_KEY_ALIAS }}
           KSHARE_KEY_PASSWORD: ${{ secrets.KSHARE_KEY_PASSWORD }}
         run: gradle :phone:assembleDebug :wear:assembleDebug --stacktrace
-      - uses: actions/upload-artifact@v4
+
+      - name: Upload APKs
+        uses: actions/upload-artifact@v4
         with:
-          name: K-Share-phone-${{ github.run_number }}
-          path: phone/build/outputs/apk/debug/*.apk
-      - uses: actions/upload-artifact@v4
-        with:
-          name: K-Share-wear-${{ github.run_number }}
-          path: wear/build/outputs/apk/debug/*.apk
+          name: kshare-debug-${{ env.KSHARE_VERSION_NAME }}
+          path: |
+            phone/build/outputs/apk/debug/*.apk
+            wear/build/outputs/apk/debug/*.apk
