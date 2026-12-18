@@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -107,6 +108,8 @@ fun PeerStage(
     progress: Float,
     sentCount: Int,
     needsFiles: Boolean,
+    error: String? = null,
+    holdingError: Boolean = false,
     onPeer: (Peer) -> Unit,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
@@ -116,9 +119,30 @@ fun PeerStage(
     val spatialOffset = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
     val effectsFloat = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
 
+    val inTransfer = phase == Phase.Connecting || phase == Phase.Sending || phase == Phase.Done
+    val focusedPeer = if (inTransfer || holdingError) chosen else null
+    val focusedMode = when {
+        phase == Phase.Connecting -> BadgeMode.Connecting
+        phase == Phase.Sending -> BadgeMode.Sending
+        phase == Phase.Done -> BadgeMode.Done
+        else -> BadgeMode.Idle
+    }
+
+    // Aktarım sırasında motor peers listesini boşaltır; diğer cihazların yumuşakça sönmesi için son listeyi koruyoruz
+    var lastPeers by remember { mutableStateOf(peers) }
+    if (peers.isNotEmpty()) lastPeers = peers
+
+    val displayPeers = remember(peers, lastPeers, focusedPeer) {
+        val base = if (peers.isNotEmpty()) peers else lastPeers
+        when {
+            focusedPeer == null -> base
+            base.any { it.id == focusedPeer.id } -> base
+            else -> base + focusedPeer
+        }
+    }
+
     // Önce yükleme animasyonu ortaya küçülür, sonra cihaz ikonu zıplayarak gelir
-    val badgesNeeded = phase == Phase.Found || phase == Phase.Connecting ||
-        phase == Phase.Sending || phase == Phase.Done
+    val badgesNeeded = phase == Phase.Found || inTransfer
     var showBadges by remember { mutableStateOf(false) }
     LaunchedEffect(badgesNeeded) {
         if (badgesNeeded) {
@@ -139,12 +163,13 @@ fun PeerStage(
         }
     }
 
-    // Hedef sahne yüksekliği: 1–2 cihazda 250dp, 3–6 cihazda merkezli ızgara, 6+ cihazda aşağıya büyür
+    // Hedef sahne yüksekliği: odaklı/tek cihazda 250dp, çoklu ızgarada satır sayısına göre uzar
     val targetBoxHeight = when {
         phase == Phase.Searching -> 250.dp
         phase == Phase.NotFound -> 190.dp
-        phase == Phase.Found && peers.size >= 2 -> {
-            val rows = (peers.size + 1) / 2
+        focusedPeer != null -> 250.dp
+        phase == Phase.Found && displayPeers.size >= 2 -> {
+            val rows = (displayPeers.size + 1) / 2
             val gridH = (MultiBadgeSize + PeerLabelHeight) * rows + TileGapY * (rows - 1)
             maxOf(250.dp, gridH)
         }
@@ -180,48 +205,42 @@ fun PeerStage(
                     slideInVertically(animationSpec = spatialOffset) { it / 3 },
                 exit = fadeOut() + scaleOut(animationSpec = spatialFloat, targetScale = 0.6f),
             ) {
-                val inTransfer = phase == Phase.Connecting || phase == Phase.Sending || phase == Phase.Done
-                AnimatedContent(
-                    targetState = inTransfer,
-                    transitionSpec = { fadeIn(effectsFloat) togetherWith fadeOut(effectsFloat) },
-                    contentAlignment = Alignment.Center,
-                    label = "gridOrTransfer",
-                ) { transferring ->
-                    if (transferring) {
-                        PeerBadge(
-                            mode = when (phase) {
-                                Phase.Connecting -> BadgeMode.Connecting
-                                Phase.Sending -> BadgeMode.Sending
-                                else -> BadgeMode.Done
-                            },
-                            progress = progress,
-                            size = BadgeSize,
-                            isWatch = chosen?.isWatch == true,
-                            reserveRingSpace = true,
-                            onClick = {},
-                        )
-                    } else {
-                        PeerGrid(
-                            peers = peers,
-                            containerHeight = boxHeight,
-                            targetContainerHeight = targetBoxHeight,
-                            onPeer = onPeer,
-                        )
-                    }
-                }
+                PeerGrid(
+                    peers = displayPeers,
+                    focusedPeer = focusedPeer,
+                    focusedMode = focusedMode,
+                    progress = progress,
+                    containerHeight = boxHeight,
+                    targetContainerHeight = targetBoxHeight,
+                    onPeer = onPeer,
+                )
             }
         }
 
         Spacer(Modifier.height(4.dp))
+        val labelKey = Triple(phase, focusedPeer?.id, peers.size > 1)
         AnimatedContent(
-            targetState = phase,
-            transitionSpec = { fadeIn() togetherWith fadeOut() },
+            targetState = labelKey,
+            transitionSpec = { fadeIn(effectsFloat) togetherWith fadeOut(effectsFloat) },
             label = "stageText",
-        ) { p ->
+        ) {
             Text(
-                stageLabel(p, peers, chosen, progress, sentCount),
+                stageLabel(phase, peers, focusedPeer ?: chosen, focusedPeer != null, progress, sentCount),
                 style = MaterialTheme.typography.titleMedium,
                 textAlign = TextAlign.Center,
+            )
+        }
+        AnimatedVisibility(
+            visible = error != null && (phase == Phase.Found || phase == Phase.NotFound || phase == Phase.Searching),
+            enter = fadeIn(effectsFloat) + expandVertically(expandFrom = Alignment.Top),
+            exit = fadeOut(effectsFloat) + shrinkVertically(shrinkTowards = Alignment.Top),
+        ) {
+            Text(
+                text = error.orEmpty(),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.error,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(top = 6.dp, start = 16.dp, end = 16.dp),
             )
         }
         if (notFound) {
@@ -232,17 +251,20 @@ fun PeerStage(
 }
 
 /**
- * 1 cihazı tam merkezde büyük gösterir; yeni cihazlar geldikçe M3 Expressive yaylı animasyonla
- * 2 sütunlu merkezli ızgaraya yerleşir. 6 cihaza kadar orta satır merkez hizasındadır, 6 sonrası aşağı büyür.
+ * Tek cihaz, çoklu ızgara ve seçili cihaz (bağlanma/aktarım/hata) durumlarını tek bir sahnede yönetir.
+ * Bir cihaz seçildiğinde bulunduğu konumdan M3 Expressive yaylı animasyonla merkeze büyürken diğerleri
+ * yumuşakça sönüp küçülür; odak kalktığında tam tersi animasyonla yerine oturur.
  */
 @Composable
 private fun PeerGrid(
     peers: List<Peer>,
+    focusedPeer: Peer?,
+    focusedMode: BadgeMode,
+    progress: Float,
     containerHeight: Dp,
     targetContainerHeight: Dp,
     onPeer: (Peer) -> Unit,
 ) {
-    // İlk açılıştaki cihazlar zaten Pop animasyonuyla girer; çift ölçeklemeyi önlemek için ilk karede atlanır.
     var skipInitialIds by remember { mutableStateOf(peers.map { it.id }.toSet()) }
     LaunchedEffect(Unit) { skipInitialIds = emptySet() }
 
@@ -259,11 +281,21 @@ private fun PeerGrid(
         val gridStartY = ((targetContainerHeight - gridTotalH) / 2).coerceAtLeast(0.dp)
 
         peers.forEachIndexed { index, peer ->
+            val isFocused = focusedPeer != null && peer.id == focusedPeer.id
+            val isDimmedOut = focusedPeer != null && !isFocused
+
             val targetX: Dp
             val targetY: Dp
-            if (isSingle) {
+            val targetBadgeSize: Dp
+            val targetTileWidth: Dp
+            val showLabel: Boolean
+
+            if (isFocused || (focusedPeer == null && isSingle)) {
                 targetX = (maxWidth - BadgeSize) / 2
                 targetY = (targetContainerHeight - BadgeSize) / 2
+                targetBadgeSize = BadgeSize
+                targetTileWidth = BadgeSize
+                showLabel = false
             } else {
                 val row = index / 2
                 val col = index % 2
@@ -272,16 +304,22 @@ private fun PeerGrid(
                 val rowStartX = (maxWidth - rowWidth) / 2
                 targetX = rowStartX + (tileW + TileGapX) * col
                 targetY = gridStartY + (tileH + TileGapY) * row
+                targetBadgeSize = multiBadge
+                targetTileWidth = tileW
+                showLabel = !isDimmedOut
             }
 
             key(peer.id) {
                 PeerGridItem(
                     peer = peer,
+                    mode = if (isFocused) focusedMode else BadgeMode.Idle,
+                    progress = if (isFocused) progress else 0f,
                     targetX = targetX,
                     targetY = targetY,
-                    targetBadgeSize = if (isSingle) BadgeSize else multiBadge,
-                    targetTileWidth = if (isSingle) BadgeSize else tileW,
-                    showLabel = !isSingle,
+                    targetBadgeSize = targetBadgeSize,
+                    targetTileWidth = targetTileWidth,
+                    showLabel = showLabel,
+                    dimmedOut = isDimmedOut,
                     animateEntry = peer.id !in skipInitialIds,
                     onClick = { onPeer(peer) },
                 )
@@ -293,11 +331,14 @@ private fun PeerGrid(
 @Composable
 private fun PeerGridItem(
     peer: Peer,
+    mode: BadgeMode,
+    progress: Float,
     targetX: Dp,
     targetY: Dp,
     targetBadgeSize: Dp,
     targetTileWidth: Dp,
     showLabel: Boolean,
+    dimmedOut: Boolean,
     animateEntry: Boolean,
     onClick: () -> Unit,
 ) {
@@ -309,6 +350,17 @@ private fun PeerGridItem(
     val animatedY by animateDpAsState(targetY, spatialDp, label = "peerY")
     val animatedBadge by animateDpAsState(targetBadgeSize, spatialDp, label = "peerBadge")
     val animatedTileW by animateDpAsState(targetTileWidth, spatialDp, label = "peerTileW")
+
+    val focusScale by animateFloatAsState(
+        targetValue = if (dimmedOut) 0.55f else 1f,
+        animationSpec = spatialFloat,
+        label = "peerFocusScale",
+    )
+    val focusAlpha by animateFloatAsState(
+        targetValue = if (dimmedOut) 0f else 1f,
+        animationSpec = effectsFloat,
+        label = "peerFocusAlpha",
+    )
 
     val appearScale = remember { Animatable(if (animateEntry) 0.2f else 1f) }
     val appearAlpha = remember { Animatable(if (animateEntry) 0f else 1f) }
@@ -327,20 +379,20 @@ private fun PeerGridItem(
             .offset { IntOffset(animatedX.roundToPx(), animatedY.roundToPx()) }
             .width(animatedTileW)
             .graphicsLayer {
-                val s = appearScale.value
+                val s = appearScale.value * focusScale
                 scaleX = s
                 scaleY = s
-                alpha = appearAlpha.value.coerceIn(0f, 1f)
+                alpha = (appearAlpha.value * focusAlpha).coerceIn(0f, 1f)
                 translationY = appearOffsetY.value.dp.toPx()
             },
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         PeerBadge(
-            mode = BadgeMode.Idle,
-            progress = 0f,
+            mode = mode,
+            progress = progress,
             size = animatedBadge,
             isWatch = peer.isWatch,
-            reserveRingSpace = false,
+            clickable = !dimmedOut && mode == BadgeMode.Idle,
             onClick = onClick,
         )
         AnimatedVisibility(
@@ -367,6 +419,7 @@ private fun stageLabel(
     phase: Phase,
     peers: List<Peer>,
     chosen: Peer?,
+    focused: Boolean,
     progress: Float,
     sentCount: Int,
 ): String {
@@ -374,7 +427,7 @@ private fun stageLabel(
     return when (phase) {
         Phase.Searching -> stringResource(R.string.stage_searching)
         Phase.NotFound -> stringResource(R.string.stage_not_found)
-        Phase.Found -> if (peers.size > 1) stringResource(R.string.stage_pick_device) else name
+        Phase.Found -> if (focused) name else if (peers.size > 1) stringResource(R.string.stage_pick_device) else name
         Phase.Connecting -> stringResource(R.string.stage_connecting, name)
         Phase.Sending -> stringResource(R.string.stage_sending, name, (progress * 100).toInt())
         Phase.Done -> if (sentCount == 1) {
@@ -391,7 +444,7 @@ private fun PeerBadge(
     progress: Float,
     size: Dp,
     isWatch: Boolean,
-    reserveRingSpace: Boolean = mode != BadgeMode.Idle,
+    clickable: Boolean = mode == BadgeMode.Idle,
     onClick: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -428,29 +481,28 @@ private fun PeerBadge(
         label = "spin",
     )
     val cookie = MaterialShapes.Cookie9Sided.toShape()
-    val boxSize = if (reserveRingSpace) size * 1.35f else size
 
-    Box(Modifier.size(boxSize), contentAlignment = Alignment.Center) {
-        // Gönderim sırasında ikonun etrafında dalgalı yuvarlak ilerleme
+    // Dış kutu her zaman rozet boyutundadır; dalgalı halka requiredSize ile taşarak ortalanır (zıplama yapmaz)
+    Box(Modifier.size(size), contentAlignment = Alignment.Center) {
         AnimatedVisibility(
             visible = mode == BadgeMode.Connecting || mode == BadgeMode.Sending,
             enter = fadeIn() + scaleIn(initialScale = 0.8f),
             exit = fadeOut() + scaleOut(targetScale = 1.1f),
         ) {
             if (mode == BadgeMode.Sending) {
-                CircularWavyProgressIndicator(progress = { p }, modifier = Modifier.size(boxSize))
+                CircularWavyProgressIndicator(progress = { p }, modifier = Modifier.requiredSize(size * 1.35f))
             } else {
-                CircularWavyProgressIndicator(modifier = Modifier.size(boxSize))
+                CircularWavyProgressIndicator(modifier = Modifier.requiredSize(size * 1.35f))
             }
         }
         Box(
             Modifier
-                .size(size)
+                .fillMaxSize()
                 .graphicsLayer { scaleX = pop.value; scaleY = pop.value }
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
-                    enabled = mode == BadgeMode.Idle,
+                    enabled = clickable,
                     onClick = onClick,
                 ),
             contentAlignment = Alignment.Center,
