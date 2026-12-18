@@ -11,10 +11,15 @@ import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -27,6 +32,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -73,6 +79,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -80,9 +94,15 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.graphics.shapes.CornerRounding
+import androidx.graphics.shapes.Morph
+import androidx.graphics.shapes.RoundedPolygon
+import androidx.graphics.shapes.star
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kshare.core.FileActions
 import com.kshare.core.FileStore
@@ -101,6 +121,29 @@ import kotlinx.coroutines.launch
 
 private enum class TransferSegPos { Single, Top, Middle, Bottom }
 
+private val splashBadgePolygon: RoundedPolygon by lazy {
+    RoundedPolygon.star(numVerticesPerRadius = 8, innerRadius = 0.84f, rounding = CornerRounding(0.5f))
+}
+
+private class SplashPolygonShape(private val polygon: RoundedPolygon) : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
+        val path = Path()
+        val r = size.minDimension / 2f
+        val cx = size.width / 2f
+        val cy = size.height / 2f
+        Morph(polygon, polygon).asCubics(0f).forEachIndexed { i, c ->
+            if (i == 0) path.moveTo(cx + c.anchor0X * r, cy + c.anchor0Y * r)
+            path.cubicTo(
+                cx + c.control0X * r, cy + c.control0Y * r,
+                cx + c.control1X * r, cy + c.control1Y * r,
+                cx + c.anchor1X * r, cy + c.anchor1Y * r,
+            )
+        }
+        path.close()
+        return Outline.Generic(path)
+    }
+}
+
 @Composable
 fun PhoneApp(vm: KShareViewModel, settings: AppSettings) {
     val ctx = LocalContext.current
@@ -109,6 +152,12 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings) {
     val selected by vm.selected.collectAsStateWithLifecycle()
     val tab by vm.tab.collectAsStateWithLifecycle()
     val deviceName by vm.deviceNameFlow.collectAsStateWithLifecycle()
+
+    var showSplash by remember { mutableStateOf(true) }
+    LaunchedEffect(Unit) {
+        delay(1000)
+        showSplash = false
+    }
 
     // Gönder/Al ekranlarında ekran açık kalır; yoksa Wi-Fi uykuya geçebilir
     val view = LocalView.current
@@ -122,16 +171,18 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings) {
     val backProgress = remember { Animatable(0f) }
     var backEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
 
-    // Ayarlar ekranı için Android Predictive Back hareketi
+    // Ayarlar ekranı için erken tepki veren Android Predictive Back hareketi
     PredictiveBackHandler(enabled = showSettings && !showName) { progress ->
         try {
             progress.collect { event ->
                 backEdge = event.swipeEdge
-                backProgress.snapTo(event.progress)
+                val raw = event.progress.coerceIn(0f, 1f)
+                val eased = 1f - (1f - raw) * (1f - raw)
+                backProgress.snapTo(eased)
             }
             showSettings = false
         } catch (_: CancellationException) {
-            backProgress.animateTo(0f, spring(dampingRatio = 0.72f, stiffness = 480f))
+            backProgress.animateTo(0f, spring(dampingRatio = 0.72f, stiffness = 520f))
         }
     }
     LaunchedEffect(showSettings) {
@@ -242,216 +293,293 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings) {
     val barVisible = tab == Tab.Send && selected.isNotEmpty() &&
         (phase == Phase.Searching || phase == Phase.NotFound || phase == Phase.Found)
 
-    Scaffold(
-        topBar = {
-            // scrollBehavior yok: başlık hep büyük kalır
-            LargeFlexibleTopAppBar(
-                title = { Text("K-Share") },
-                subtitle = {
-                    Text(
-                        when (tab) {
-                            Tab.Send -> stringResource(R.string.subtitle_send)
-                            Tab.Receive -> stringResource(R.string.visible_as, deviceName)
-                            Tab.Files -> stringResource(R.string.subtitle_files)
-                        },
-                    )
-                },
-                actions = {
-                    FilledTonalIconButton(
-                        onClick = { showSettings = true },
-                        modifier = Modifier.padding(end = 8.dp),
+    Box(Modifier.fillMaxSize()) {
+        Scaffold(
+            topBar = {
+                // scrollBehavior yok: başlık hep büyük kalır
+                LargeFlexibleTopAppBar(
+                    title = { Text("K-Share") },
+                    subtitle = {
+                        Text(
+                            when (tab) {
+                                Tab.Send -> stringResource(R.string.subtitle_send)
+                                Tab.Receive -> stringResource(R.string.visible_as, deviceName)
+                                Tab.Files -> stringResource(R.string.subtitle_files)
+                            },
+                        )
+                    },
+                    actions = {
+                        FilledTonalIconButton(
+                            onClick = { showSettings = true },
+                            modifier = Modifier.padding(end = 8.dp),
+                        ) {
+                            Icon(Icons.Filled.Settings, contentDescription = stringResource(R.string.settings_title))
+                        }
+                    },
+                )
+            },
+            bottomBar = {
+                AnimatedVisibility(
+                    visible = barVisible,
+                    enter = slideInVertically { it } + fadeIn(),
+                    exit = slideOutVertically { it } + fadeOut(),
+                ) {
+                    SelectedBar(selected, onRemove = vm::remove, onClear = vm::clearSelected)
+                }
+            },
+            floatingActionButton = {
+                val pickVisible = tab == Tab.Send &&
+                    (phase == Phase.Searching || phase == Phase.NotFound || phase == Phase.Found)
+                val cancelVisible = (tab == Tab.Send && (phase == Phase.Connecting || phase == Phase.Sending)) ||
+                    (tab == Tab.Receive && state.stage == Stage.Transferring &&
+                        (state.transfers.isEmpty() || state.transfers.any { !it.finished }))
+                Box {
+                    AnimatedVisibility(
+                        visible = pickVisible,
+                        enter = scaleIn() + fadeIn(),
+                        exit = scaleOut() + fadeOut(),
                     ) {
-                        Icon(Icons.Filled.Settings, contentDescription = stringResource(R.string.settings_title))
+                        ExtendedFloatingActionButton(
+                            onClick = { launchPicker() },
+                            icon = { Icon(Icons.Filled.Add, contentDescription = null) },
+                            text = {
+                                Text(
+                                    stringResource(
+                                        if (selected.isEmpty()) R.string.action_pick_files else R.string.action_add_files,
+                                    ),
+                                )
+                            },
+                        )
                     }
-                },
-            )
-        },
-        bottomBar = {
-            AnimatedVisibility(
-                visible = barVisible,
-                enter = slideInVertically { it } + fadeIn(),
-                exit = slideOutVertically { it } + fadeOut(),
+                    AnimatedVisibility(
+                        visible = cancelVisible,
+                        enter = scaleIn() + fadeIn(),
+                        exit = scaleOut() + fadeOut(),
+                    ) {
+                        ExtendedFloatingActionButton(
+                            onClick = {
+                                chosen = null
+                                vm.cancel()
+                            },
+                            icon = { Icon(Icons.Filled.Close, contentDescription = null) },
+                            text = { Text(stringResource(R.string.action_cancel_transfer)) },
+                            containerColor = MaterialTheme.colorScheme.errorContainer,
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                        )
+                    }
+                }
+            },
+        ) { pad ->
+            PullToRefreshBox(
+                isRefreshing = refreshing,
+                onRefresh = { refresh() },
+                modifier = Modifier.padding(top = pad.calculateTopPadding()).fillMaxSize(),
             ) {
-                SelectedBar(selected, onRemove = vm::remove, onClear = vm::clearSelected)
-            }
-        },
-        floatingActionButton = {
-            val pickVisible = tab == Tab.Send &&
-                (phase == Phase.Searching || phase == Phase.NotFound || phase == Phase.Found)
-            val cancelVisible = (tab == Tab.Send && (phase == Phase.Connecting || phase == Phase.Sending)) ||
-                (tab == Tab.Receive && state.stage == Stage.Transferring &&
-                    (state.transfers.isEmpty() || state.transfers.any { !it.finished }))
-            Box {
-                AnimatedVisibility(
-                    visible = pickVisible,
-                    enter = scaleIn() + fadeIn(),
-                    exit = scaleOut() + fadeOut(),
-                ) {
-                    ExtendedFloatingActionButton(
-                        onClick = { launchPicker() },
-                        icon = { Icon(Icons.Filled.Add, contentDescription = null) },
-                        text = {
-                            Text(
-                                stringResource(
-                                    if (selected.isEmpty()) R.string.action_pick_files else R.string.action_add_files,
-                                ),
-                            )
-                        },
-                    )
-                }
-                AnimatedVisibility(
-                    visible = cancelVisible,
-                    enter = scaleIn() + fadeIn(),
-                    exit = scaleOut() + fadeOut(),
-                ) {
-                    ExtendedFloatingActionButton(
-                        onClick = {
-                            chosen = null
-                            vm.cancel()
-                        },
-                        icon = { Icon(Icons.Filled.Close, contentDescription = null) },
-                        text = { Text(stringResource(R.string.action_cancel_transfer)) },
-                        containerColor = MaterialTheme.colorScheme.errorContainer,
-                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                    )
-                }
-            }
-        },
-    ) { pad ->
-        PullToRefreshBox(
-            isRefreshing = refreshing,
-            onRefresh = { refresh() },
-            modifier = Modifier.padding(top = pad.calculateTopPadding()).fillMaxSize(),
-        ) {
-            if (tab == Tab.Files) {
-                FileManager(
-                    vm = vm,
-                    contentPadding = PaddingValues(
-                        start = 16.dp, end = 16.dp, top = 8.dp,
-                        bottom = pad.calculateBottomPadding() + 16.dp,
-                    ),
-                    refreshKey = filesRefresh,
-                ) { TabToggle(tab) { vm.setTab(it) } }
-            } else {
-                BoxWithConstraints(Modifier.fillMaxSize()) {
-                    val minStageHeight = maxHeight * 0.7f
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
+                if (tab == Tab.Files) {
+                    FileManager(
+                        vm = vm,
                         contentPadding = PaddingValues(
                             start = 16.dp, end = 16.dp, top = 8.dp,
-                            bottom = pad.calculateBottomPadding() + 96.dp,
+                            bottom = pad.calculateBottomPadding() + 16.dp,
                         ),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        item { TabToggle(tab) { vm.setTab(it) } }
+                        refreshKey = filesRefresh,
+                    ) { TabToggle(tab) { vm.setTab(it) } }
+                } else {
+                    BoxWithConstraints(Modifier.fillMaxSize()) {
+                        val minStageHeight = maxHeight * 0.7f
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(
+                                start = 16.dp, end = 16.dp, top = 8.dp,
+                                bottom = pad.calculateBottomPadding() + 96.dp,
+                            ),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            item { TabToggle(tab) { vm.setTab(it) } }
 
-                        if (!granted) {
-                            item {
-                                Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge) {
-                                    Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                        Text(
-                                            stringResource(R.string.permission_nearby_needed),
-                                            style = MaterialTheme.typography.titleMedium,
-                                        )
-                                        Button(onClick = { permLauncher.launch(KSharePermissions.required()) }) {
-                                            Text(stringResource(R.string.action_grant_permission))
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        if (tab == Tab.Send) {
-                            item {
-                                PeerStage(
-                                    phase = phase,
-                                    peers = state.peers,
-                                    chosen = chosen,
-                                    progress = state.overall,
-                                    sentCount = state.sentCount,
-                                    needsFiles = selected.isEmpty(),
-                                    error = state.error,
-                                    holdingError = holdingError,
-                                    onPeer = { p ->
-                                        if (selected.isEmpty()) {
-                                            pendingPeer = p
-                                            launchPicker()
-                                        } else {
-                                            chosen = p
-                                            vm.sendTo(p)
-                                        }
-                                    },
-                                    onRetry = { restartSearch() },
-                                    modifier = Modifier.fillMaxWidth().heightIn(min = minStageHeight),
-                                )
-                            }
-                            if (state.isSlow && (phase == Phase.Connecting || phase == Phase.Sending)) {
-                                item { SlowHint() }
-                            }
-                            if (phase == Phase.Done) {
+                            if (!granted) {
                                 item {
-                                    Button(onClick = { restartSearch() }, modifier = Modifier.fillMaxWidth()) {
-                                        Text(stringResource(R.string.action_new_transfer))
+                                    Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge) {
+                                        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                            Text(
+                                                stringResource(R.string.permission_nearby_needed),
+                                                style = MaterialTheme.typography.titleMedium,
+                                            )
+                                            Button(onClick = { permLauncher.launch(KSharePermissions.required()) }) {
+                                                Text(stringResource(R.string.action_grant_permission))
+                                            }
+                                        }
                                     }
                                 }
                             }
-                        } else {
-                            state.error?.let { err ->
-                                item { Text(err, color = MaterialTheme.colorScheme.error) }
+
+                            if (tab == Tab.Send) {
+                                item {
+                                    PeerStage(
+                                        phase = phase,
+                                        peers = state.peers,
+                                        chosen = chosen,
+                                        progress = state.overall,
+                                        sentCount = state.sentCount,
+                                        needsFiles = selected.isEmpty(),
+                                        error = state.error,
+                                        holdingError = holdingError,
+                                        onPeer = { p ->
+                                            if (selected.isEmpty()) {
+                                                pendingPeer = p
+                                                launchPicker()
+                                            } else {
+                                                chosen = p
+                                                vm.sendTo(p)
+                                            }
+                                        },
+                                        onRetry = { restartSearch() },
+                                        modifier = Modifier.fillMaxWidth().heightIn(min = minStageHeight),
+                                    )
+                                }
+                                if (state.isSlow && (phase == Phase.Connecting || phase == Phase.Sending)) {
+                                    item { SlowHint() }
+                                }
+                                if (phase == Phase.Done) {
+                                    item {
+                                        Button(onClick = { restartSearch() }, modifier = Modifier.fillMaxWidth()) {
+                                            Text(stringResource(R.string.action_new_transfer))
+                                        }
+                                    }
+                                }
+                            } else {
+                                state.error?.let { err ->
+                                    item { Text(err, color = MaterialTheme.colorScheme.error) }
+                                }
+                                receiveItems(state, deviceName)
                             }
-                            receiveItems(state, deviceName)
                         }
                     }
                 }
             }
         }
-    }
 
-    state.incoming?.let { req ->
-        IncomingSheet(
-            req = req,
-            onAccept = vm::accept,
-            onDecline = vm::decline,
-        )
-    }
-
-    // Ayarlar ve hakkında: Predictive Back önizlemeli tam ekran katman
-    AnimatedVisibility(
-        visible = showSettings,
-        enter = slideInHorizontally(initialOffsetX = { it }) + fadeIn(),
-        exit = slideOutHorizontally(targetOffsetX = { it }) + fadeOut(),
-    ) {
-        val p = backProgress.value
-        val dir = if (backEdge == BackEventCompat.EDGE_RIGHT) -1f else 1f
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    val sc = 1f - p * 0.085f
-                    scaleX = sc
-                    scaleY = sc
-                    translationX = dir * p * 44.dp.toPx()
-                    shape = RoundedCornerShape((p * 32f).dp)
-                    clip = p > 0.001f
-                },
-        ) {
-            SettingsScreen(
-                settings = settings,
-                deviceName = deviceName,
-                permissionsGranted = granted,
-                onEditName = { showName = true },
-                onBack = { showSettings = false },
+        state.incoming?.let { req ->
+            IncomingSheet(
+                req = req,
+                onAccept = vm::accept,
+                onDecline = vm::decline,
             )
         }
-    }
 
-    if (showName) {
-        NameSheet(
-            current = deviceName,
-            onSave = { vm.setDeviceName(it); showName = false },
-            onReset = { vm.resetDeviceName(); showName = false },
-            onDismiss = { showName = false },
+        // Ayarlar ve hakkında: Predictive Back önizlemeli tam ekran katman
+        AnimatedVisibility(
+            visible = showSettings,
+            enter = slideInHorizontally(initialOffsetX = { it }) + fadeIn(),
+            exit = slideOutHorizontally(targetOffsetX = { it }) + fadeOut(),
+        ) {
+            val p = backProgress.value
+            val dir = if (backEdge == BackEventCompat.EDGE_RIGHT) -1f else 1f
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val sc = 1f - p * 0.14f
+                        scaleX = sc
+                        scaleY = sc
+                        translationX = dir * p * 76.dp.toPx()
+                        shape = RoundedCornerShape((p * 36f).dp)
+                        clip = p > 0.001f
+                    },
+            ) {
+                SettingsScreen(
+                    settings = settings,
+                    deviceName = deviceName,
+                    permissionsGranted = granted,
+                    onEditName = { showName = true },
+                    onBack = { showSettings = false },
+                )
+            }
+        }
+
+        if (showName) {
+            NameSheet(
+                current = deviceName,
+                onSave = { vm.setDeviceName(it); showName = false },
+                onReset = { vm.resetDeviceName(); showName = false },
+                onDismiss = { showName = false },
+            )
+        }
+
+        // Dönen yıldız rozetli M3 Expressive splash ekranı
+        AnimatedVisibility(
+            visible = showSplash,
+            enter = EnterTransition.None,
+            exit = fadeOut(tween(340)) + scaleOut(tween(340), targetScale = 0.90f),
+        ) {
+            PhoneSplashOverlay()
+        }
+    }
+}
+
+@Composable
+private fun PhoneSplashOverlay() {
+    val scheme = MaterialTheme.colorScheme
+    val spinTransition = rememberInfiniteTransition(label = "phoneSplashSpin")
+    val spin by spinTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(durationMillis = 2200, easing = LinearEasing)),
+        label = "spin",
+    )
+    val pop = remember { Animatable(0.75f) }
+    LaunchedEffect(Unit) {
+        pop.animateTo(1f, spring(dampingRatio = 0.55f, stiffness = 340f))
+    }
+    val shape = remember { SplashPolygonShape(splashBadgePolygon) }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(scheme.background),
+    ) {
+        Box(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .size(136.dp)
+                .graphicsLayer { scaleX = pop.value; scaleY = pop.value },
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { rotationZ = spin }
+                    .clip(shape)
+                    .background(scheme.primaryContainer),
+            )
+            SplashLogoGlyph(70.dp, scheme.onPrimaryContainer)
+        }
+
+        Text(
+            text = "K-Share",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = scheme.onSurfaceVariant.copy(alpha = 0.72f),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = 32.dp),
         )
+    }
+}
+
+@Composable
+private fun SplashLogoGlyph(glyphSize: Dp, color: Color) {
+    Canvas(Modifier.size(glyphSize)) {
+        val w = size.width
+        val stroke = w * 0.14f
+        val inset = stroke / 2f + w * 0.1f
+        val d = w - inset * 2f
+        val tl = Offset(inset, inset)
+        val sz = Size(d, d)
+        drawArc(color, 200f, 100f, false, tl, sz, style = Stroke(stroke, cap = StrokeCap.Round))
+        drawArc(color, 20f, 100f, false, tl, sz, style = Stroke(stroke, cap = StrokeCap.Round))
+        drawCircle(color, radius = w * 0.09f, center = Offset(w / 2f, size.height / 2f))
     }
 }
 
