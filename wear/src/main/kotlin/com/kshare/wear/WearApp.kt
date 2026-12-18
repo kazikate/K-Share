@@ -729,16 +729,13 @@ private fun PeersScreen(
         else -> WPhase.Searching
     }
 
-    // Çoklu cihazdan seçilen cihaz reddederse 5 saniye tek cihaz uyarı ekranında bekle, sonra seçiciye dön
-    var errorExpired by remember(state.error, chosen) { mutableStateOf(false) }
-    LaunchedEffect(state.error, chosen, phase) {
-        if (state.error != null && chosen != null && phase == WPhase.Found && state.peers.size > 1) {
-            delay(5_000)
-            errorExpired = true
+    // Hata KShareEngine tarafından 5 sn sonra temizlenir; temizlenince seçiciye dönülür
+    LaunchedEffect(state.error, phase) {
+        if (state.error == null && phase == WPhase.Found && chosen != null) {
             chosen = null
         }
     }
-    val holdingError = state.error != null && chosen != null && !errorExpired
+    val holdingError = state.error != null && chosen != null && phase == WPhase.Found
     val isMultiFound = phase == WPhase.Found && state.peers.size > 1 && !holdingError
 
     var lastMultiPeers by remember { mutableStateOf(state.peers) }
