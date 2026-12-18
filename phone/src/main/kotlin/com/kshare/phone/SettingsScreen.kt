@@ -62,6 +62,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -102,10 +103,10 @@ fun SettingsScreen(
         modifier = Modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
             LargeTopAppBar(
-                title = { Text("Ayarlar") },
+                title = { Text(stringResource(R.string.settings_title)) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Geri")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.cd_back))
                     }
                 },
                 scrollBehavior = scrollBehavior,
@@ -122,13 +123,17 @@ fun SettingsScreen(
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             // ---------- Görünüm ----------
-            item { SectionTitle("Görünüm") }
+            item { SectionTitle(stringResource(R.string.settings_section_appearance)) }
             item {
                 Group {
                     Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                        Text("Tema", style = MaterialTheme.typography.bodyLarge)
+                        Text(stringResource(R.string.settings_theme), style = MaterialTheme.typography.bodyLarge)
                         Spacer(Modifier.height(8.dp))
-                        val labels = listOf("Sistem", "Açık", "Koyu")
+                        val labels = listOf(
+                            stringResource(R.string.settings_theme_system),
+                            stringResource(R.string.settings_theme_light),
+                            stringResource(R.string.settings_theme_dark),
+                        )
                         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                             labels.forEachIndexed { index, label ->
                                 SegmentedButton(
@@ -142,16 +147,16 @@ fun SettingsScreen(
                     if (Build.VERSION.SDK_INT >= 31) {
                         HorizontalDivider(Modifier.padding(horizontal = 16.dp))
                         SwitchRow(
-                            title = "Dinamik renk",
-                            summary = "Renkleri duvar kağıdından al",
+                            title = stringResource(R.string.settings_dynamic_color),
+                            summary = stringResource(R.string.settings_dynamic_color_summary),
                             checked = settings.dynamicColor,
                             onChange = settings::updateDynamicColor,
                         )
                     }
                     HorizontalDivider(Modifier.padding(horizontal = 16.dp))
                     SwitchRow(
-                        title = "Saf siyah (AMOLED)",
-                        summary = "Koyu temada arka planı tam siyah yap",
+                        title = stringResource(R.string.settings_amoled_black),
+                        summary = stringResource(R.string.settings_amoled_black_summary),
                         checked = settings.amoledBlack,
                         onChange = settings::updateAmoledBlack,
                     )
@@ -159,47 +164,48 @@ fun SettingsScreen(
             }
 
             // ---------- Aktarım ----------
-            item { SectionTitle("Aktarım") }
+            item { SectionTitle(stringResource(R.string.settings_section_transfer)) }
             item {
                 Group {
-                    SettingRow("Cihaz adı", deviceName, onClick = onEditName)
+                    SettingRow(stringResource(R.string.settings_device_name), deviceName, onClick = onEditName)
                     HorizontalDivider(Modifier.padding(horizontal = 16.dp))
                     SwitchRow(
-                        title = "Gelenleri otomatik kabul et",
-                        summary = "Yakındaki bir cihazdan gelen dosyalar sormadan kabul edilir. " +
-                            "Yalnızca güvendiğin ortamlarda aç.",
+                        title = stringResource(R.string.settings_auto_accept),
+                        summary = stringResource(R.string.settings_auto_accept_summary),
                         checked = settings.autoAccept,
                         onChange = settings::updateAutoAccept,
                     )
                     HorizontalDivider(Modifier.padding(horizontal = 16.dp))
                     SwitchRow(
-                        title = "Ekranı açık tut",
-                        summary = "Gönder ve Al ekranlarındayken ekran kapanmaz, aktarım yarıda kesilmez",
+                        title = stringResource(R.string.settings_keep_screen_on),
+                        summary = stringResource(R.string.settings_keep_screen_on_summary),
                         checked = settings.keepScreenOn,
                         onChange = settings::updateKeepScreenOn,
                     )
                     HorizontalDivider(Modifier.padding(horizontal = 16.dp))
                     SettingRow(
-                        title = "Wi-Fi ayarları",
-                        summary = "Hızlı aktarım için iki cihaz aynı Wi-Fi ağında olmalı",
+                        title = stringResource(R.string.settings_wifi),
+                        summary = stringResource(R.string.settings_wifi_summary),
                         onClick = { WifiHelper.openSettings(ctx) },
                     )
                     HorizontalDivider(Modifier.padding(horizontal = 16.dp))
                     SettingRow(
-                        title = "İzinler",
-                        summary = if (permissionsGranted) "Gerekli izinler verildi" else "Bazı izinler eksik, dokun ve ver",
+                        title = stringResource(R.string.settings_permissions),
+                        summary = stringResource(
+                            if (permissionsGranted) R.string.settings_permissions_granted else R.string.settings_permissions_missing,
+                        ),
                         onClick = { openAppDetails(ctx) },
                     )
                     HorizontalDivider(Modifier.padding(horizontal = 16.dp))
                     SettingRow(
-                        title = "Kayıt konumu",
-                        summary = "Alınan dosyalar İndirilenler/K-Share klasörüne kaydedilir",
+                        title = stringResource(R.string.settings_save_location),
+                        summary = stringResource(R.string.settings_save_location_summary),
                     )
                 }
             }
 
             // ---------- Hakkında ----------
-            item { SectionTitle("Hakkında") }
+            item { SectionTitle(stringResource(R.string.settings_section_about)) }
             item {
                 Column(
                     Modifier.fillMaxWidth().padding(vertical = 12.dp),
@@ -212,13 +218,13 @@ fun SettingsScreen(
                     Spacer(Modifier.height(12.dp))
                     Text("K-Share", style = MaterialTheme.typography.headlineMedium)
                     Text(
-                        "Sürüm $versionName ($versionCode)",
+                        stringResource(R.string.settings_version, versionName, versionCode),
                         style = MaterialTheme.typography.bodyMedium,
                         color = scheme.onSurfaceVariant,
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "Telefon ve Galaxy Watch arasında hızlı, internetsiz dosya aktarımı.",
+                        stringResource(R.string.settings_tagline),
                         style = MaterialTheme.typography.bodyMedium,
                         color = scheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
@@ -228,17 +234,36 @@ fun SettingsScreen(
             }
             item {
                 Group {
-                    SettingRow("Geliştirici", "kazikate", onClick = { openUrl(ctx, PROFILE_URL) })
+                    SettingRow(stringResource(R.string.settings_developer), "kazikate", onClick = { openUrl(ctx, PROFILE_URL) })
                     HorizontalDivider(Modifier.padding(horizontal = 16.dp))
-                    SettingRow("Kaynak kodu", "GitHub'da görüntüle", onClick = { openUrl(ctx, REPO_URL) })
+                    SettingRow(
+                        stringResource(R.string.settings_source_code),
+                        stringResource(R.string.settings_source_code_summary),
+                        onClick = { openUrl(ctx, REPO_URL) },
+                    )
                     HorizontalDivider(Modifier.padding(horizontal = 16.dp))
-                    SettingRow("Sorun bildir / öneri", "GitHub Issues", onClick = { openUrl(ctx, ISSUES_URL) })
+                    SettingRow(
+                        stringResource(R.string.settings_report_issue),
+                        "GitHub Issues",
+                        onClick = { openUrl(ctx, ISSUES_URL) },
+                    )
                     HorizontalDivider(Modifier.padding(horizontal = 16.dp))
-                    SettingRow("Gizlilik", "Verilerin nereye gittiği", onClick = { dialog = InfoDialog.Privacy })
+                    SettingRow(
+                        stringResource(R.string.settings_privacy),
+                        stringResource(R.string.settings_privacy_summary),
+                        onClick = { dialog = InfoDialog.Privacy },
+                    )
                     HorizontalDivider(Modifier.padding(horizontal = 16.dp))
-                    SettingRow("Açık kaynak lisansları", onClick = { dialog = InfoDialog.Licenses })
+                    SettingRow(
+                        stringResource(R.string.settings_open_source_licenses),
+                        onClick = { dialog = InfoDialog.Licenses },
+                    )
                     HorizontalDivider(Modifier.padding(horizontal = 16.dp))
-                    SettingRow("Lisans", "MIT Lisansı", onClick = { openUrl(ctx, LICENSE_URL) })
+                    SettingRow(
+                        stringResource(R.string.settings_license),
+                        stringResource(R.string.settings_license_name),
+                        onClick = { openUrl(ctx, LICENSE_URL) },
+                    )
                 }
             }
             item {
@@ -255,24 +280,13 @@ fun SettingsScreen(
 
     when (dialog) {
         InfoDialog.Privacy -> InfoAlert(
-            title = "Gizlilik",
-            text = "K-Share hesap, reklam, analiz ya da izleme içermez ve internet üzerinden hiçbir veri göndermez.\n\n" +
-                "Dosyalar iki cihaz arasında doğrudan aktarılır (Google Nearby Connections ve yerel Wi-Fi). " +
-                "Hiçbir sunucuya uğramaz, bulutta saklanmaz.\n\n" +
-                "Konum izni yalnızca Android'in yakındaki cihazları taramasına izin vermek için istenir; konumun " +
-                "kaydedilmez ya da paylaşılmaz.\n\n" +
-                "Alınan dosyalar İndirilenler/K-Share klasörüne kaydedilir.",
+            title = stringResource(R.string.settings_privacy),
+            text = stringResource(R.string.dialog_privacy_body),
             onDismiss = { dialog = null },
         )
         InfoDialog.Licenses -> InfoAlert(
-            title = "Açık kaynak lisansları",
-            text = "K-Share MIT lisanslıdır.\n\n" +
-                "Kullanılan bileşenler:\n\n" +
-                "• Jetpack Compose ve Material 3 (Apache 2.0)\n" +
-                "• Wear Compose (Apache 2.0)\n" +
-                "• AndroidX Core, Lifecycle, Activity, Graphics Shapes (Apache 2.0)\n" +
-                "• Kotlin ve Kotlin Coroutines (Apache 2.0)\n" +
-                "• Google Play Hizmetleri, Nearby Connections (Google Play Hizmetleri Şartları)",
+            title = stringResource(R.string.settings_open_source_licenses),
+            text = stringResource(R.string.dialog_licenses_body),
             onDismiss = { dialog = null },
         )
         null -> Unit
@@ -285,7 +299,7 @@ private fun InfoAlert(title: String, text: String, onDismiss: () -> Unit) {
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = { Column(Modifier.verticalScroll(rememberScrollState())) { Text(text) } },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Tamam") } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_ok)) } },
     )
 }
 
@@ -360,7 +374,7 @@ private fun openUrl(ctx: Context, url: String) {
     try {
         ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     } catch (_: Exception) {
-        Toast.makeText(ctx, "Bağlantı açılamadı", Toast.LENGTH_SHORT).show()
+        Toast.makeText(ctx, ctx.getString(R.string.error_open_link), Toast.LENGTH_SHORT).show()
     }
 }
 
@@ -371,6 +385,6 @@ private fun openAppDetails(ctx: Context) {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         )
     } catch (_: Exception) {
-        Toast.makeText(ctx, "Ayarlar açılamadı", Toast.LENGTH_SHORT).show()
+        Toast.makeText(ctx, ctx.getString(R.string.error_open_settings), Toast.LENGTH_SHORT).show()
     }
 }
