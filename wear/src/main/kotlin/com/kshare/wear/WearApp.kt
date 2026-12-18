@@ -3,6 +3,7 @@ package com.kshare.wear
 import android.graphics.Bitmap
 import android.net.Uri
 import android.view.HapticFeedbackConstants
+import android.view.KeyEvent
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -99,6 +100,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.rotary.onRotaryScrollEvent
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
@@ -236,6 +238,7 @@ fun WearApp(vm: KShareViewModel) {
                     onRetry = { vm.startSending() },
                     onDone = { vm.stop(); vm.clearSelected(); screen = Screen.Home },
                     onCancel = vm::cancel,
+                    onBack = { vm.stop(); screen = Screen.Home },
                 )
                 Screen.Receive -> ReceiveScreen(
                     state = state,
@@ -703,6 +706,7 @@ private fun PeersScreen(
     onRetry: () -> Unit,
     onDone: () -> Unit,
     onCancel: () -> Unit,
+    onBack: () -> Unit,
 ) {
     var chosen by remember { mutableStateOf<Peer?>(null) }
     var timedOut by remember { mutableStateOf(false) }
@@ -760,6 +764,7 @@ private fun PeersScreen(
             MultiPeerPager(
                 peers = if (state.peers.size > 1) state.peers else lastMultiPeers,
                 onPick = { p -> chosen = p; onPick(p) },
+                onBack = onBack,
             )
         } else {
             WearPeerStage(
@@ -787,6 +792,7 @@ private fun PeersScreen(
 private fun MultiPeerPager(
     peers: List<Peer>,
     onPick: (Peer) -> Unit,
+    onBack: () -> Unit,
 ) {
     val view = LocalView.current
     val scope = rememberCoroutineScope()
@@ -796,6 +802,8 @@ private fun MultiPeerPager(
     var rotaryAccum by remember { mutableFloatStateOf(0f) }
     var lastRotaryMs by remember { mutableLongStateOf(0L) }
 
+    BackHandler(onBack = onBack)
+
     LaunchedEffect(Unit) {
         runCatching { focusRequester.requestFocus() }
     }
@@ -803,6 +811,17 @@ private fun MultiPeerPager(
     Box(
         Modifier
             .fillMaxSize()
+            .onPreviewKeyEvent { ev ->
+                val native = ev.nativeKeyEvent
+                if (native.keyCode == KeyEvent.KEYCODE_BACK) {
+                    if (native.action == KeyEvent.ACTION_UP && !native.isCanceled) {
+                        onBack()
+                    }
+                    true
+                } else {
+                    false
+                }
+            }
             .onRotaryScrollEvent { ev ->
                 val now = System.currentTimeMillis()
                 if (now - lastRotaryMs > 280L ||
