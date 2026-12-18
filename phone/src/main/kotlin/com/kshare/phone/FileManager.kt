@@ -63,6 +63,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -88,7 +89,6 @@ fun FileManager(
 ) {
     val ctx = LocalContext.current
     val root = remember { FileBrowser.root }
-    // Şekil bir kez üretilir; her satırda yeniden hesaplanmaz (toShape() zaten remember kullanır)
     val cookie = MaterialShapes.Cookie9Sided.toShape()
     var access by remember { mutableStateOf(FileBrowser.hasAllFilesAccess()) }
     var dir by remember { mutableStateOf(root) }
@@ -98,7 +98,6 @@ fun FileManager(
     var selection by remember { mutableStateOf(setOf<String>()) }
     var menu by remember { mutableStateOf(false) }
 
-    // Başka uygulamaya ait dosyalar için sistemin silme onayı
     val consent = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
         selection = emptySet()
         tick++
@@ -110,7 +109,6 @@ fun FileManager(
         onPauseOrDispose { }
     }
     BackHandler(enabled = dir != root) { dir = dir.parentFile ?: root }
-    // Seçim modundayken geri: önce seçimi bırakır
     BackHandler(enabled = selection.isNotEmpty()) { selection = emptySet() }
 
     val entries by produceState<List<FileEntry>?>(initialValue = null, dir, tick, refreshKey) {
@@ -136,12 +134,15 @@ fun FileManager(
                 item {
                     Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge) {
                         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Text("Tüm dosyaları görmek için erişim izni gerekli", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                stringResource(R.string.files_access_needed),
+                                style = MaterialTheme.typography.titleMedium,
+                            )
                             Button(onClick = {
                                 if (!FileBrowser.requestAccess(ctx)) {
-                                    Toast.makeText(ctx, "Ayarlar açılamadı", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(ctx, ctx.getString(R.string.error_open_settings), Toast.LENGTH_SHORT).show()
                                 }
-                            }) { Text("Erişim ver") }
+                            }) { Text(stringResource(R.string.action_grant_access)) }
                         }
                     }
                 }
@@ -150,11 +151,11 @@ fun FileManager(
             item {
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(
-                        "Depolama" to root,
-                        "İndirilenler" to File(root, "Download"),
+                        stringResource(R.string.chip_storage) to root,
+                        stringResource(R.string.chip_downloads) to File(root, "Download"),
                         "K-Share" to File(root, "Download/K-Share"),
-                        "Kamera" to File(root, "DCIM"),
-                        "Belgeler" to File(root, "Documents"),
+                        stringResource(R.string.chip_camera) to File(root, "DCIM"),
+                        stringResource(R.string.chip_documents) to File(root, "Documents"),
                     ).forEach { (label, f) ->
                         FilterChip(selected = dir == f, onClick = { dir = f; selection = emptySet() }, label = { Text(label) })
                     }
@@ -163,7 +164,7 @@ fun FileManager(
             item {
                 Text(
                     if (selection.isNotEmpty()) {
-                        "${selection.size} seçili"
+                        stringResource(R.string.files_selected_count, selection.size)
                     } else {
                         dir.absolutePath.removePrefix(root.absolutePath).ifEmpty { "/" }
                     },
@@ -179,7 +180,7 @@ fun FileManager(
                         shape = MaterialTheme.shapes.large,
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                         modifier = Modifier.fillMaxWidth(),
-                    ) { Text("↑  Üst klasör", Modifier.padding(16.dp)) }
+                    ) { Text(stringResource(R.string.files_parent_folder), Modifier.padding(16.dp)) }
                 }
             }
 
@@ -187,7 +188,7 @@ fun FileManager(
             if (list == null) {
                 item { LoadingIndicator(Modifier.size(40.dp)) }
             } else if (list.isEmpty()) {
-                item { Text("Bu klasör boş ya da erişim yok.", style = MaterialTheme.typography.bodyMedium) }
+                item { Text(stringResource(R.string.files_empty_or_no_access), style = MaterialTheme.typography.bodyMedium) }
             } else {
                 items(list, key = { it.file.path }) { e ->
                     EntryRow(
@@ -203,11 +204,9 @@ fun FileManager(
                     )
                 }
             }
-            // Alttaki seçim butonlarının altında kalan satırlar da görünsün
             item { Spacer(Modifier.height(88.dp)) }
         }
 
-        // Çoklu seçim: iki yuvarlak buton yan yana (⋮ ve tümünü seç)
         SelectionBarPop(
             visible = selection.isNotEmpty(),
             modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 20.dp),
@@ -215,11 +214,11 @@ fun FileManager(
             Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 Box {
                     FilledIconButton(onClick = { menu = true }, modifier = Modifier.size(56.dp)) {
-                        Icon(Icons.Filled.MoreVert, contentDescription = "Seçenekler")
+                        Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.cd_options))
                     }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         DropdownMenuItem(
-                            text = { Text("K-Share ile gönder (${sendable.size})") },
+                            text = { Text(stringResource(R.string.action_send_kshare_count, sendable.size)) },
                             enabled = sendable.isNotEmpty(),
                             onClick = {
                                 menu = false
@@ -228,17 +227,17 @@ fun FileManager(
                             },
                         )
                         DropdownMenuItem(
-                            text = { Text("Sil (${picked.size})") },
+                            text = { Text(stringResource(R.string.action_delete_count, picked.size)) },
                             onClick = { menu = false; deleting = picked },
                         )
                         DropdownMenuItem(
-                            text = { Text("Seçimi bırak") },
+                            text = { Text(stringResource(R.string.action_clear_selection)) },
                             onClick = { menu = false; selection = emptySet() },
                         )
                     }
                 }
                 FilledTonalIconButton(onClick = { selectAllOrNone() }, modifier = Modifier.size(56.dp)) {
-                    Icon(Icons.Filled.CheckCircle, contentDescription = "Tümünü seç")
+                    Icon(Icons.Filled.CheckCircle, contentDescription = stringResource(R.string.cd_select_all))
                 }
             }
         }
@@ -247,8 +246,18 @@ fun FileManager(
     deleting?.let { items ->
         AlertDialog(
             onDismissRequest = { deleting = null },
-            title = { Text(if (items.size == 1) "Silinsin mi?" else "${items.size} öğe silinsin mi?") },
-            text = { Text(if (items.size == 1) items[0].name else "Seçili öğeler kalıcı olarak silinir.") },
+            title = {
+                Text(
+                    if (items.size == 1) stringResource(R.string.delete_confirm_single)
+                    else stringResource(R.string.delete_confirm_multi, items.size),
+                )
+            },
+            text = {
+                Text(
+                    if (items.size == 1) items[0].name
+                    else stringResource(R.string.delete_confirm_multi_body),
+                )
+            },
             confirmButton = {
                 Button(onClick = {
                     when (val r = FileBrowser.deleteMany(ctx, items.map { it.file })) {
@@ -257,14 +266,16 @@ fun FileManager(
                             tick++
                         }
                         DeleteResult.Failed ->
-                            Toast.makeText(ctx, "Silinemedi", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(ctx, ctx.getString(R.string.error_delete_failed), Toast.LENGTH_SHORT).show()
                         is DeleteResult.NeedsConsent ->
                             consent.launch(IntentSenderRequest.Builder(r.sender).build())
                     }
                     deleting = null
-                }) { Text("Sil") }
+                }) { Text(stringResource(R.string.action_delete)) }
             },
-            dismissButton = { TextButton(onClick = { deleting = null }) { Text("İptal") } },
+            dismissButton = {
+                TextButton(onClick = { deleting = null }) { Text(stringResource(R.string.action_cancel)) }
+            },
         )
     }
 
@@ -272,18 +283,20 @@ fun FileManager(
         var text by remember(e) { mutableStateOf(e.name) }
         AlertDialog(
             onDismissRequest = { renaming = null },
-            title = { Text("Yeniden adlandır") },
+            title = { Text(stringResource(R.string.action_rename)) },
             text = { OutlinedTextField(value = text, onValueChange = { text = it }, singleLine = true) },
             confirmButton = {
                 Button(onClick = {
                     if (!FileBrowser.rename(e.file, text.trim())) {
-                        Toast.makeText(ctx, "Ad değiştirilemedi", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(ctx, ctx.getString(R.string.error_rename_failed), Toast.LENGTH_SHORT).show()
                     }
                     renaming = null
                     tick++
-                }) { Text("Kaydet") }
+                }) { Text(stringResource(R.string.action_save)) }
             },
-            dismissButton = { TextButton(onClick = { renaming = null }) { Text("İptal") } },
+            dismissButton = {
+                TextButton(onClick = { renaming = null }) { Text(stringResource(R.string.action_cancel)) }
+            },
         )
     }
 }
@@ -310,7 +323,6 @@ private fun EntryRow(
     }
 
     val rowShape = MaterialTheme.shapes.large
-    // Gölgesiz düz satır: uzun listede çok daha akıcı. Dokun: aç / seç. Basılı tut: çoklu seçim.
     Surface(
         shape = rowShape,
         color = if (selected) scheme.secondaryContainer else scheme.surfaceContainer,
@@ -332,28 +344,44 @@ private fun EntryRow(
             FileAvatar(e, shape, selected)
             Column(Modifier.weight(1f)) {
                 Text(e.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(if (e.isDir) "Klasör" else FileStore.sizeText(e.size), style = MaterialTheme.typography.bodySmall)
+                Text(
+                    if (e.isDir) stringResource(R.string.file_folder) else FileStore.sizeText(e.size),
+                    style = MaterialTheme.typography.bodySmall,
+                )
             }
             if (!selecting) {
                 Box {
-                    IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "Menü") }
+                    IconButton(onClick = { menu = true }) {
+                        Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.cd_menu))
+                    }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         if (!e.isDir) {
                             DropdownMenuItem(
-                                text = { Text(if (isApk) "Yükle" else "Aç") },
+                                text = {
+                                    Text(stringResource(if (isApk) R.string.action_install else R.string.action_open))
+                                },
                                 onClick = { menu = false; open() },
                             )
                             DropdownMenuItem(
-                                text = { Text("Paylaş") },
+                                text = { Text(stringResource(R.string.action_share)) },
                                 onClick = {
                                     menu = false
                                     FileActions.share(ctx, e.file)?.let { Toast.makeText(ctx, it, Toast.LENGTH_SHORT).show() }
                                 },
                             )
-                            DropdownMenuItem(text = { Text("K-Share ile gönder") }, onClick = { menu = false; onSend() })
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.action_send_kshare)) },
+                                onClick = { menu = false; onSend() },
+                            )
                         }
-                        DropdownMenuItem(text = { Text("Yeniden adlandır") }, onClick = { menu = false; onRename() })
-                        DropdownMenuItem(text = { Text("Sil") }, onClick = { menu = false; onDelete() })
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.action_rename)) },
+                            onClick = { menu = false; onRename() },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.action_delete)) },
+                            onClick = { menu = false; onDelete() },
+                        )
                     }
                 }
             } else {
@@ -373,11 +401,10 @@ private fun FileAvatar(e: FileEntry, shape: Shape, selected: Boolean) {
         e.file.path,
     ) {
         if (!e.isDir && value == null) {
-            delay(120) // hızlı kaydırmada bu satır ekrandan çıkarsa iş hiç başlamaz
+            delay(120)
             value = Thumbs.loadAsync(ctx, uri, e.name, 128)
         }
     }
-    // Klasörler M3 tonal paletinin üçüncül rengini kullanır, dosyalar birincil rengini
     val container = when {
         selected -> scheme.primary
         e.isDir -> scheme.tertiaryContainer
@@ -408,7 +435,6 @@ private fun FileAvatar(e: FileEntry, shape: Shape, selected: Boolean) {
     }
 }
 
-/** Klasör simgesi (emoji yerine, tema rengiyle). */
 @Composable
 private fun FolderGlyph(glyphSize: Dp, color: Color) {
     Canvas(Modifier.size(glyphSize)) {
@@ -420,7 +446,6 @@ private fun FolderGlyph(glyphSize: Dp, color: Color) {
     }
 }
 
-/** AnimatedVisibility'yi dış kapsamdan bağımsız çağırır ("implicit receiver" hatasını önler). */
 @Composable
 private fun SelectionBarPop(
     visible: Boolean,
