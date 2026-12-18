@@ -17,7 +17,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         handleShare(intent)
-        setContent { KShareTheme { PhoneApp(vm) } }
+        val settings = AppSettings(this)
+        setContent { KShareTheme(settings) { PhoneApp(vm, settings) } }
     }
 
     override fun onNewIntent(intent: Intent) {
