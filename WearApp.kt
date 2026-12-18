@@ -1,0 +1,1678 @@
+package com.kshare.wear
+
+import android.graphics.Bitmap
+import android.net.Uri
+import android.view.HapticFeedbackConstants
+import android.view.KeyEvent
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.rotary.onRotaryScrollEvent
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.wear.compose.foundation.BasicSwipeToDismissBox
+import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
+import androidx.wear.compose.foundation.lazy.TransformingLazyColumnItemScope
+import androidx.wear.compose.foundation.lazy.TransformingLazyColumnScope
+import androidx.wear.compose.foundation.lazy.TransformingLazyColumnState
+import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
+import androidx.wear.compose.material3.*
+import androidx.wear.compose.material3.lazy.TransformationSpec
+import androidx.wear.compose.material3.lazy.rememberTransformationSpec
+import androidx.wear.compose.material3.lazy.transformedHeight
+import com.kshare.core.DeleteResult
+import com.kshare.core.FileActions
+import com.kshare.core.FileBrowser
+import com.kshare.core.FileEntry
+import com.kshare.core.FileStore
+import com.kshare.core.IncomingRequest
+import com.kshare.core.InstallSource
+import com.kshare.core.KSharePermissions
+import com.kshare.core.KShareViewModel
+import com.kshare.core.Peer
+import com.kshare.core.ShareState
+import com.kshare.core.Stage
+import com.kshare.core.Thumbs
+import com.kshare.core.TransferItem
+import com.kshare.core.WifiHelper
+import java.io.File
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private enum class Screen { Home, Pick, Peers, Receive, Files, Name }
+
+/** M3'ün vurgulu (emphasized) yavaşlama eğrisi. */
+private val Emphasized = CubicBezierEasing(0.2f, 0f, 0f, 1f)
+
+@Composable
+fun WearApp(vm: KShareViewModel, onReady: () -> Unit = {}) {
+    val ctx = LocalContext.current
+    val state by vm.state.collectAsStateWithLifecycle()
+    val selected by vm.selected.collectAsStateWithLifecycle()
+    val name by vm.deviceNameFlow.collectAsStateWithLifecycle()
+    var screen by remember { mutableStateOf(Screen.Home) }
+    var granted by remember { mutableStateOf(KSharePermissions.granted(ctx)) }
+    var resumeTick by remember { mutableIntStateOf(0) }
+    var installSource by remember { mutableStateOf<InstallSource?>(null) }
+
+    val permLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { granted = KSharePermissions.granted(ctx) }
+
+    // İlk kompozisyon tamamlandı: sistem splash ekranı kalkabilir
+    LaunchedEffect(Unit) { onReady() }
+
+    LaunchedEffect(Unit) {
+        if (!granted) permLauncher.launch(KSharePermissions.required() + mediaPermissions())
+    }
+
+    // Wi-Fi ayarlarından dönünce bağlantıyı yeniden başlat
+    LifecycleResumeEffect(Unit) {
+        resumeTick++
+        onPauseOrDispose { }
+    }
+    LaunchedEffect(screen, granted, resumeTick) {
+        if (!granted) return@LaunchedEffect
+        val s = vm.state.value.stage
+        val idle = s == Stage.Idle || s == Stage.Advertising || s == Stage.Discovering
+        if (idle && screen == Screen.Peers) vm.startSending()
+        if (idle && screen == Screen.Receive) vm.startReceiving()
+    }
+
+    BackHandler(enabled = screen != Screen.Home && installSource == null) {
+        vm.stop()
+        screen = Screen.Home
+    }
+
+    // timeText = {} → üstteki saat/durum çubuğu kalkar
+    AppScaffold(timeText = {}) {
+        Box(Modifier.fillMaxSize()) {
+            if (screen == Screen.Home) {
+                HomeScreen(
+                    name = name,
+                    onSend = { vm.clearSelected(); screen = Screen.Pick },
+                    onReceive = { screen = Screen.Receive },
+                    onFiles = { screen = Screen.Files },
+                    onName = { screen = Screen.Name },
+                )
+            } else {
+                key(screen) {
+                    BasicSwipeToDismissBox(
+                        onDismissed = {
+                            vm.stop()
+                            screen = Screen.Home
+                        },
+                        userSwipeEnabled = installSource == null,
+                    ) { isBackground ->
+                        if (isBackground) {
+                            HomeScreen(
+                                name = name,
+                                onSend = {},
+                                onReceive = {},
+                                onFiles = {},
+                                onName = {},
+                            )
+                        } else {
+                            when (screen) {
+                                Screen.Pick -> PickScreen(
+                                    selected = selected,
+                                    onToggle = vm::toggle,
+                                    onNext = { screen = Screen.Peers },
+                                )
+                                Screen.Peers -> PeersScreen(
+                                    state = state,
+                                    onPick = vm::sendTo,
+                                    onRetry = { vm.startSending() },
+                                    onDone = { vm.stop(); vm.clearSelected(); screen = Screen.Home },
+                                    onCancel = vm::cancel,
+                                    onBack = { vm.stop(); screen = Screen.Home },
+                                )
+                                Screen.Receive -> ReceiveScreen(
+                                    state = state,
+                                    name = name,
+                                    onAccept = vm::accept,
+                                    onDecline = vm::decline,
+                                    onCancel = vm::cancel,
+                                    onInstall = { installSource = it },
+                                )
+                                Screen.Files -> FilesScreen(
+                                    onSendUris = { uris -> vm.setSelected(uris); screen = Screen.Peers },
+                                    onInstall = { installSource = it },
+                                )
+                                Screen.Name -> NameScreen(
+                                    current = name,
+                                    onSave = { vm.setDeviceName(it); screen = Screen.Home },
+                                    onReset = { vm.resetDeviceName(); screen = Screen.Home },
+                                )
+                                Screen.Home -> Unit
+                            }
+                        }
+                    }
+                }
+            }
+
+            // M3 Expressive dahili APK/APKS/XAPK/APKM yükleyici katmanı
+            AnimatedVisibility(
+                visible = installSource != null,
+                enter = fadeIn(tween(240)) + scaleIn(
+                    animationSpec = spring(dampingRatio = 0.65f, stiffness = 320f),
+                    initialScale = 0.86f,
+                ),
+                exit = fadeOut(tween(180)) + scaleOut(targetScale = 0.88f),
+            ) {
+                installSource?.let { src ->
+                    BasicSwipeToDismissBox(
+                        onDismissed = { installSource = null },
+                    ) { isBackground ->
+                        if (!isBackground) {
+                            WearInstallerScreen(
+                                source = src,
+                                onDismiss = { installSource = null },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+internal fun openWifi(ctx: android.content.Context) {
+    if (!WifiHelper.openSettings(ctx)) {
+        Toast.makeText(ctx, ctx.getString(R.string.error_open_wifi), Toast.LENGTH_SHORT).show()
+    }
+}
+
+// ---------- ortak parçalar ----------
+
+@Composable
+private fun <T> rememberThrottled(value: T, periodMs: Long): T {
+    var shown by remember { mutableStateOf(value) }
+    val latest by rememberUpdatedState(value)
+    LaunchedEffect(periodMs) {
+        snapshotFlow { latest }.collect { v ->
+            shown = v
+            delay(periodMs)
+        }
+    }
+    return shown
+}
+
+@Composable
+private fun ListScreen(
+    edgeButton: (@Composable BoxScope.() -> Unit)? = null,
+    listState: TransformingLazyColumnState = rememberTransformingLazyColumnState(),
+    trailingSpace: Dp? = null,
+    topPadding: Dp? = null,
+    content: TransformingLazyColumnScope.(TransformationSpec) -> Unit,
+) {
+    val spec = rememberTransformationSpec()
+    val trailing = trailingSpace ?: (LocalConfiguration.current.screenHeightDp * 0.38f).dp
+    val body: @Composable (PaddingValues) -> Unit = { scaffoldPadding ->
+        val padding = if (topPadding == null) {
+            scaffoldPadding
+        } else {
+            PaddingValues(
+                start = scaffoldPadding.calculateLeftPadding(LayoutDirection.Ltr),
+                top = topPadding,
+                end = scaffoldPadding.calculateRightPadding(LayoutDirection.Ltr),
+                bottom = scaffoldPadding.calculateBottomPadding(),
+            )
+        }
+        TransformingLazyColumn(state = listState, contentPadding = padding) {
+            content(this, spec)
+            if (trailing > 0.dp) item { Spacer(Modifier.height(trailing)) }
+        }
+    }
+    if (edgeButton != null) {
+        ScreenScaffold(scrollState = listState, scrollIndicator = {}, edgeButton = edgeButton) { body(it) }
+    } else {
+        ScreenScaffold(scrollState = listState, scrollIndicator = {}) { body(it) }
+    }
+}
+
+@Composable
+private fun TransformingLazyColumnItemScope.KHeader(spec: TransformationSpec, text: String) {
+    ListHeader(
+        modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+        transformation = SurfaceTransformation(spec),
+    ) { Text(text, color = MaterialTheme.colorScheme.primary) }
+}
+
+private val HomeTopGap = 17.dp
+private val TitleBottomGap = 3.dp
+
+@Composable
+private fun TransformingLazyColumnItemScope.KTitle(@Suppress("UNUSED_PARAMETER") spec: TransformationSpec) {
+    val scheme = MaterialTheme.colorScheme
+    val ctx = LocalContext.current
+    val ver = remember {
+        try {
+            ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: ""
+        } catch (_: Exception) {
+            ""
+        }
+    }
+    val spin = remember { Animatable(-120f) }
+    val pop = remember { Animatable(0.6f) }
+    LaunchedEffect(Unit) {
+        launch { spin.animateTo(0f, spring(dampingRatio = 0.5f, stiffness = 120f)) }
+        pop.animateTo(1f, spring(dampingRatio = 0.45f, stiffness = 300f))
+    }
+    Box(
+        Modifier.fillMaxWidth().padding(bottom = TitleBottomGap),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        Row(
+            Modifier
+                .graphicsLayer { scaleX = pop.value; scaleY = pop.value }
+                .clip(RoundedCornerShape(50))
+                .background(scheme.primaryContainer)
+                .padding(start = 7.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier
+                    .size(32.dp)
+                    .graphicsLayer { rotationZ = spin.value }
+                    .clip(PolygonShape(badgePolygon))
+                    .background(scheme.primary),
+                contentAlignment = Alignment.Center,
+            ) { AppGlyph(22.dp, scheme.onPrimary) }
+            Spacer(Modifier.size(8.dp))
+            Column {
+                Text("K-Share", style = MaterialTheme.typography.titleLarge, color = scheme.onPrimaryContainer)
+                Text(
+                    "v$ver",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = scheme.onPrimaryContainer.copy(alpha = 0.7f),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TransformingLazyColumnItemScope.KButton(
+    spec: TransformationSpec,
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
+    tonal: Boolean = false,
+    icon: (@Composable BoxScope.() -> Unit)? = null,
+    secondary: (@Composable RowScope.() -> Unit)? = null,
+    label: @Composable RowScope.() -> Unit,
+) {
+    Button(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+        onLongClick = onLongClick,
+        onLongClickLabel = if (onLongClick != null) stringResource(R.string.action_select) else null,
+        colors = if (tonal) ButtonDefaults.filledTonalButtonColors() else ButtonDefaults.buttonColors(),
+        transformation = SurfaceTransformation(spec),
+        icon = icon,
+        secondaryLabel = secondary,
+        label = label,
+    )
+}
+
+@Composable
+internal fun RoundIconButton(
+    icon: ImageVector,
+    desc: String,
+    container: Color,
+    content: Color,
+    onClick: () -> Unit,
+    size: Dp = 54.dp,
+) {
+    Box(
+        Modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(container)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, contentDescription = desc, tint = content, modifier = Modifier.size(size * 0.5f))
+    }
+}
+
+@Composable
+private fun TransformingLazyColumnItemScope.FilePill(
+    spec: TransformationSpec,
+    t: TransferItem,
+    onInstall: (InstallSource) -> Unit,
+) {
+    val ctx = LocalContext.current
+    val thumb by produceState<Bitmap?>(initialValue = null, t.uri) {
+        val u = t.uri
+        value = if (u == null) null else withContext(Dispatchers.IO) {
+            Thumbs.load(ctx, Uri.parse(u), t.name, 96)
+        }
+    }
+    val pct = (t.fraction * 100).toInt()
+    val sizeLine = when {
+        t.total <= 0 -> "…"
+        t.finished -> FileStore.sizeText(t.total)
+        else -> "${FileStore.sizeText(t.done)} / ${FileStore.sizeText(t.total)}"
+    }
+
+    Button(
+        onClick = {
+            val u = t.uri
+            if (t.finished && !t.sending && u != null) {
+                val parsedUri = Uri.parse(u)
+                if (FileActions.isInstallable(t.name)) {
+                    onInstall(InstallSource(name = t.name, uri = parsedUri))
+                } else {
+                    FileActions.openUri(ctx, parsedUri, t.name)?.let {
+                        Toast.makeText(ctx, it, Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+        },
+        modifier = Modifier
+            .fillMaxWidth()
+            .transformedHeight(this, spec)
+            .padding(horizontal = 12.dp),
+        shape = CircleShape,
+        colors = ButtonDefaults.filledTonalButtonColors(),
+        transformation = SurfaceTransformation(spec),
+        contentPadding = PaddingValues(start = 8.dp, top = 8.dp, bottom = 8.dp, end = 16.dp),
+        icon = {
+            Box(Modifier.size(44.dp).clip(CircleShape), contentAlignment = Alignment.Center) {
+                val bmp = thumb
+                if (bmp != null) {
+                    Image(
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Box(
+                        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.primaryContainer),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            t.name.substringAfterLast('.', "?").take(4).uppercase(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            maxLines = 1,
+                        )
+                    }
+                }
+                Box(
+                    Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (t.finished) {
+                        Icon(Icons.Filled.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
+                    } else {
+                        Text(
+                            stringResource(R.string.percent_format, pct),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        },
+        secondaryLabel = { Text(sizeLine, maxLines = 1) },
+        label = { Text(t.name, maxLines = 1) },
+    )
+}
+
+@Composable
+private fun TransferView(
+    live: ShareState,
+    onCancel: () -> Unit,
+    onInstall: (InstallSource) -> Unit,
+) {
+    val ctx = LocalContext.current
+    val state = rememberThrottled(live, 200L)
+    val listState = rememberTransformingLazyColumnState()
+    val active = state.stage == Stage.Transferring && state.transfers.any { !it.finished }
+    val allDone = state.transfers.isNotEmpty() && state.transfers.all { it.finished }
+
+    val slowActive = state.isSlow && active
+    val wifi = remember(ctx, slowActive) { wifiEdge(ctx, slowActive) }
+    val screenPx = ctx.resources.displayMetrics.heightPixels.toFloat()
+    LaunchedEffect(slowActive) {
+        if (slowActive) {
+            delay(500)
+            listState.animateScrollBy(screenPx * 0.8f, tween(durationMillis = 700, easing = LinearEasing))
+        }
+    }
+
+    val progress = animateFloatAsState(
+        targetValue = if (allDone) 1f else state.overall,
+        animationSpec = tween(250),
+        label = "overall",
+    )
+    var showBar by remember { mutableStateOf(true) }
+    LaunchedEffect(active) {
+        if (active) {
+            showBar = true
+        } else {
+            delay(900)
+            showBar = false
+        }
+    }
+
+    val pct = (state.overall * 100).toInt()
+    val receiving = state.transfers.firstOrNull()?.sending == false
+    val headerText = when {
+        active -> stringResource(R.string.receiving_progress, pct)
+        allDone && receiving -> stringResource(R.string.done_tap_open)
+        else -> stringResource(R.string.done)
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().padding(9.dp)) {
+            ListScreen(edgeButton = wifi, listState = listState, trailingSpace = 0.dp) { spec ->
+                item { KHeader(spec, headerText) }
+                for (t in state.transfers) {
+                    item(key = t.id) { FilePill(spec, t, onInstall) }
+                }
+                if (state.isSlow && active) {
+                    item {
+                        Text(
+                            stringResource(R.string.slow_transfer_hint),
+                            textAlign = TextAlign.Center,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
+                        )
+                    }
+                }
+            }
+        }
+        Pop(visible = showBar, enter = fadeIn(), exit = fadeOut()) {
+            BezelProgress(progress = { progress.value }, modifier = Modifier.fillMaxSize())
+        }
+        Pop(
+            visible = active && !slowActive,
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp),
+            enter = fadeIn() + scaleIn(animationSpec = spring(dampingRatio = 0.5f, stiffness = 400f), initialScale = 0.3f),
+            exit = fadeOut() + scaleOut(targetScale = 0.3f),
+        ) { CancelFab(onClick = onCancel) }
+    }
+}
+
+@Composable
+private fun SendFab(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val scheme = MaterialTheme.colorScheme
+    val scope = rememberCoroutineScope()
+    val arrowX = remember { Animatable(0f) }
+    val arrowA = remember { Animatable(1f) }
+    Box(
+        modifier
+            .size(52.dp)
+            .clip(CircleShape)
+            .background(scheme.primary)
+            .clickable {
+                scope.launch {
+                    launch { arrowA.animateTo(0f, tween(170)) }
+                    arrowX.animateTo(18f, tween(190, easing = Emphasized))
+                    onClick()
+                    arrowX.snapTo(0f)
+                    arrowA.snapTo(1f)
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            Icons.AutoMirrored.Filled.ArrowForward,
+            contentDescription = stringResource(R.string.cd_next),
+            tint = scheme.onPrimary,
+            modifier = Modifier
+                .size(26.dp)
+                .offset { IntOffset(arrowX.value.dp.roundToPx(), 0) }
+                .graphicsLayer { alpha = arrowA.value },
+        )
+    }
+}
+
+// ---------- ekranlar ----------
+
+@Composable
+private fun HomeScreen(
+    name: String,
+    onSend: () -> Unit,
+    onReceive: () -> Unit,
+    onFiles: () -> Unit,
+    onName: () -> Unit,
+) {
+    ListScreen(topPadding = HomeTopGap) { spec ->
+        item { KTitle(spec) }
+        item {
+            KButton(
+                spec, onClick = onSend,
+                icon = { SendGlyph() },
+                secondary = { Text(stringResource(R.string.home_send_sub)) },
+                label = { Text(stringResource(R.string.home_send)) },
+            )
+        }
+        item {
+            KButton(
+                spec, onClick = onReceive, tonal = true,
+                icon = { ReceiveGlyph() },
+                secondary = { Text(stringResource(R.string.home_receive_sub)) },
+                label = { Text(stringResource(R.string.home_receive)) },
+            )
+        }
+        item {
+            KButton(
+                spec, onClick = onFiles, tonal = true,
+                icon = { FolderGlyph() },
+                secondary = { Text(stringResource(R.string.home_files_sub)) },
+                label = { Text(stringResource(R.string.home_files)) },
+            )
+        }
+        item {
+            KButton(
+                spec, onClick = onName, tonal = true,
+                icon = { Icon(Icons.Filled.Settings, contentDescription = null) },
+                secondary = { Text(name, maxLines = 1) },
+                label = { Text(stringResource(R.string.device_name)) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun PickScreen(
+    selected: List<Uri>,
+    onToggle: (Uri) -> Unit,
+    onNext: () -> Unit,
+) {
+    val ctx = LocalContext.current
+    val files = remember { loadRecentFiles(ctx) }
+    Box(Modifier.fillMaxSize()) {
+        ListScreen { spec ->
+            item {
+                KHeader(
+                    spec,
+                    when (selected.size) {
+                        0 -> stringResource(R.string.pick_files)
+                        1 -> stringResource(R.string.selected_count_one)
+                        else -> stringResource(R.string.selected_count_many, selected.size)
+                    },
+                )
+            }
+            if (files.isEmpty()) {
+                item {
+                    Text(
+                        stringResource(R.string.pick_empty),
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+            for (f in files) {
+                item {
+                    val sel = f.uri in selected
+                    KButton(
+                        spec, onClick = { onToggle(f.uri) }, tonal = !sel,
+                        icon = { if (sel) Icon(Icons.Filled.Check, contentDescription = null) },
+                        secondary = { Text(formatSize(f.size)) },
+                        label = { Text(f.name, maxLines = 1) },
+                    )
+                }
+            }
+        }
+        Pop(
+            visible = selected.isNotEmpty(),
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp),
+            enter = fadeIn() + scaleIn(animationSpec = spring(dampingRatio = 0.5f, stiffness = 400f), initialScale = 0.3f),
+            exit = fadeOut() + scaleOut(targetScale = 0.3f),
+        ) { SendFab(onClick = onNext) }
+    }
+}
+
+@Composable
+private fun PeersScreen(
+    state: ShareState,
+    onPick: (Peer) -> Unit,
+    onRetry: () -> Unit,
+    onDone: () -> Unit,
+    onCancel: () -> Unit,
+    onBack: () -> Unit,
+) {
+    var chosen by remember { mutableStateOf<Peer?>(null) }
+    var timedOut by remember { mutableStateOf(false) }
+    var searchKey by remember { mutableIntStateOf(0) }
+    val latest by rememberUpdatedState(state)
+
+    LaunchedEffect(searchKey) {
+        timedOut = false
+        delay(10_000)
+        if (latest.peers.isEmpty()) timedOut = true
+    }
+
+    val phase = when {
+        state.stage == Stage.Done -> WPhase.Done
+        state.stage == Stage.Connecting -> WPhase.Connecting
+        state.stage == Stage.Transferring ->
+            if (state.transfers.isEmpty()) WPhase.Connecting else WPhase.Sending
+        state.peers.isNotEmpty() -> WPhase.Found
+        timedOut -> WPhase.NotFound
+        else -> WPhase.Searching
+    }
+
+    // Hata KShareEngine tarafından 5 sn sonra temizlenir; temizlenince seçiciye dönülür
+    LaunchedEffect(state.error, phase) {
+        if (state.error == null && phase == WPhase.Found && chosen != null) {
+            chosen = null
+        }
+    }
+    val holdingError = state.error != null && chosen != null && phase == WPhase.Found
+    val isMultiFound = phase == WPhase.Found && state.peers.size > 1 && !holdingError
+
+    var lastMultiPeers by remember { mutableStateOf(state.peers) }
+    if (state.peers.size > 1) lastMultiPeers = state.peers
+
+    AnimatedContent(
+        targetState = isMultiFound,
+        transitionSpec = {
+            (fadeIn(tween(240, delayMillis = 80)) +
+                scaleIn(
+                    animationSpec = spring(dampingRatio = 0.58f, stiffness = 360f),
+                    initialScale = 0.72f,
+                )) togetherWith
+                (fadeOut(tween(150)) +
+                    scaleOut(
+                        animationSpec = spring(dampingRatio = 0.8f, stiffness = 420f),
+                        targetScale = 0.65f,
+                    ))
+        },
+        label = "peersSwitch",
+    ) { multi ->
+        if (multi) {
+            MultiPeerPager(
+                peers = if (state.peers.size > 1) state.peers else lastMultiPeers,
+                onPick = { p -> chosen = p; onPick(p) },
+                onBack = onBack,
+            )
+        } else {
+            WearPeerStage(
+                phase = phase,
+                peerName = (chosen ?: state.peers.firstOrNull())?.name,
+                progress = state.overall,
+                slow = state.isSlow && phase == WPhase.Sending,
+                error = state.error,
+                onTap = { (chosen ?: state.peers.firstOrNull())?.let { chosen = it; onPick(it) } },
+                onRetry = { chosen = null; searchKey++; onRetry() },
+                onDone = onDone,
+                onCancel = { chosen = null; searchKey++; onCancel() },
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun MultiPeerPager(
+    peers: List<Peer>,
+    onPick: (Peer) -> Unit,
+    onBack: () -> Unit,
+) {
+    val view = LocalView.current
+    val scope = rememberCoroutineScope()
+    val focusRequester = remember { FocusRequester() }
+    val pagerState = rememberPagerState(pageCount = { peers.size })
+    val stepPx = with(LocalDensity.current) { 32.dp.toPx() }
+    var rotaryAccum by remember { mutableFloatStateOf(0f) }
+    var lastRotaryMs by remember { mutableLongStateOf(0L) }
+
+    BackHandler(onBack = onBack)
+
+    LaunchedEffect(Unit) {
+        runCatching { focusRequester.requestFocus() }
+    }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .onPreviewKeyEvent { ev ->
+                val native = ev.nativeKeyEvent
+                if (native.keyCode == KeyEvent.KEYCODE_BACK) {
+                    if (native.action == KeyEvent.ACTION_UP && !native.isCanceled) {
+                        onBack()
+                    }
+                    true
+                } else {
+                    false
+                }
+            }
+            .onRotaryScrollEvent { ev ->
+                val now = System.currentTimeMillis()
+                if (now - lastRotaryMs > 280L ||
+                    (rotaryAccum != 0f && ev.verticalScrollPixels * rotaryAccum < 0f)
+                ) {
+                    rotaryAccum = 0f
+                }
+                lastRotaryMs = now
+                rotaryAccum += ev.verticalScrollPixels
+                if (abs(rotaryAccum) >= stepPx) {
+                    val dir = if (rotaryAccum > 0f) 1 else -1
+                    rotaryAccum = 0f
+                    val target = (pagerState.targetPage + dir)
+                        .coerceIn(0, (peers.size - 1).coerceAtLeast(0))
+                    if (target != pagerState.targetPage) {
+                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        scope.launch {
+                            pagerState.animateScrollToPage(
+                                page = target,
+                                animationSpec = spring(dampingRatio = 0.75f, stiffness = 380f),
+                            )
+                        }
+                    }
+                }
+                true
+            }
+            .focusRequester(focusRequester)
+            .focusable(),
+    ) {
+        HorizontalPager(
+            state = pagerState,
+            modifier = Modifier.fillMaxSize(),
+            key = { idx -> peers.getOrNull(idx)?.id ?: idx },
+        ) { page ->
+            val peer = peers.getOrNull(page) ?: return@HorizontalPager
+            val pageOffset = (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
+            val dist = abs(pageOffset).coerceIn(0f, 1f)
+            val scale = 1f - dist * 0.24f
+            val alpha = 1f - dist * 0.55f
+
+            PeerPagerTile(
+                peer = peer,
+                modifier = Modifier.graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                    this.alpha = alpha
+                },
+                onClick = { onPick(peer) },
+            )
+        }
+
+        Text(
+            text = stringResource(R.string.pick_device),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.primary,
+            maxLines = 1,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 18.dp),
+        )
+
+        CurvedPageIndicator(
+            count = peers.size,
+            currentPosition = { pagerState.currentPage + pagerState.currentPageOffsetFraction },
+        )
+    }
+}
+
+@Composable
+private fun PeerPagerTile(
+    peer: Peer,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val spinTransition = rememberInfiniteTransition(label = "peerBadgeSpin")
+    val spin by spinTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(durationMillis = 20_000, easing = LinearEasing)),
+        label = "spin",
+    )
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 22.dp, bottom = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Box(Modifier.size(96.dp), contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { rotationZ = spin }
+                        .clip(PolygonShape(badgePolygon))
+                        .background(scheme.primaryContainer),
+                )
+                if (peer.isWatch) {
+                    PeerWatchGlyph(74.dp, scheme.onPrimaryContainer, scheme.primaryContainer)
+                } else {
+                    PeerPhoneGlyph(60.dp, scheme.onPrimaryContainer, scheme.primaryContainer)
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = peer.name,
+                style = MaterialTheme.typography.bodyMedium,
+                color = scheme.onSurface,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun CurvedPageIndicator(
+    count: Int,
+    currentPosition: () -> Float,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val activeColor = scheme.primary
+    val inactiveColor = scheme.onSurface.copy(alpha = 0.28f)
+
+    Canvas(modifier.fillMaxSize()) {
+        if (count <= 1) return@Canvas
+        val cx = size.width / 2f
+        val cy = size.height / 2f
+        val r = size.minDimension / 2f - 7.dp.toPx()
+        val pos = currentPosition().coerceIn(0f, (count - 1).toFloat())
+
+        if (count <= 6) {
+            val stepDeg = 10f
+            val startDeg = -((count - 1) * stepDeg) / 2f
+            val dotRadius = 2.4.dp.toPx()
+            val activeRadius = 3.2.dp.toPx()
+
+            for (i in 0 until count) {
+                val rad = (startDeg + i * stepDeg) * (PI / 180.0)
+                val x = cx + (r * cos(rad)).toFloat()
+                val y = cy + (r * sin(rad)).toFloat()
+                drawCircle(color = inactiveColor, radius = dotRadius, center = Offset(x, y))
+            }
+
+            val activeRad = (startDeg + pos * stepDeg) * (PI / 180.0)
+            val ax = cx + (r * cos(activeRad)).toFloat()
+            val ay = cy + (r * sin(activeRad)).toFloat()
+            drawCircle(color = activeColor, radius = activeRadius, center = Offset(ax, ay))
+        } else {
+            val trackSpan = 56f
+            val startDeg = -trackSpan / 2f
+            val strokeW = 4.dp.toPx()
+            val tl = Offset(cx - r, cy - r)
+            val sz = Size(r * 2f, r * 2f)
+            drawArc(
+                color = inactiveColor,
+                startAngle = startDeg,
+                sweepAngle = trackSpan,
+                useCenter = false,
+                topLeft = tl,
+                size = sz,
+                style = Stroke(width = strokeW, cap = StrokeCap.Round),
+            )
+            val thumbSpan = (trackSpan / count).coerceAtLeast(10f)
+            val thumbStart = startDeg + (pos / (count - 1)) * (trackSpan - thumbSpan)
+            drawArc(
+                color = activeColor,
+                startAngle = thumbStart,
+                sweepAngle = thumbSpan,
+                useCenter = false,
+                topLeft = tl,
+                size = sz,
+                style = Stroke(width = strokeW, cap = StrokeCap.Round),
+            )
+        }
+    }
+}
+
+@Composable
+private fun PeerWatchGlyph(glyphSize: Dp, color: Color, bg: Color) {
+    Canvas(Modifier.size(glyphSize)) {
+        val s = size.minDimension
+        fun x(v: Float) = v / 512f * s
+        fun o(a: Float, b: Float) = Offset(x(a), x(b))
+
+        drawRoundRect(
+            color.copy(alpha = 0.85f),
+            topLeft = o(378f, 226f),
+            size = Size(x(28f), x(60f)),
+            cornerRadius = CornerRadius(x(10f)),
+        )
+
+        val strap = Brush.verticalGradient(
+            0f to color,
+            0.6f to color,
+            1f to color.copy(alpha = 0.55f),
+            startY = x(63f),
+            endY = x(449f),
+        )
+        val top = Path().apply {
+            moveTo(x(166f), x(196f))
+            cubicTo(x(172f), x(150f), x(186f), x(124f), x(190f), x(100f))
+            cubicTo(x(192f), x(78f), x(206f), x(63f), x(232f), x(63f))
+            lineTo(x(280f), x(63f))
+            cubicTo(x(306f), x(63f), x(320f), x(78f), x(322f), x(100f))
+            cubicTo(x(326f), x(124f), x(340f), x(150f), x(346f), x(196f))
+            close()
+        }
+        val bottom = Path().apply {
+            moveTo(x(166f), x(316f))
+            cubicTo(x(172f), x(362f), x(186f), x(388f), x(190f), x(412f))
+            cubicTo(x(192f), x(434f), x(206f), x(449f), x(232f), x(449f))
+            lineTo(x(280f), x(449f))
+            cubicTo(x(306f), x(449f), x(320f), x(434f), x(322f), x(412f))
+            cubicTo(x(326f), x(388f), x(340f), x(362f), x(346f), x(316f))
+            close()
+        }
+        drawPath(top, strap)
+        drawPath(bottom, strap)
+
+        val c = o(256f, 256f)
+        val r = x(131f)
+        val edge = color.copy(alpha = 0.30f).compositeOver(bg)
+        drawCircle(
+            Brush.radialGradient(0f to bg, 0.6f to bg, 1f to edge, center = c, radius = r),
+            radius = r,
+            center = c,
+        )
+        clipPath(Path().apply { addOval(Rect(center = c, radius = r)) }) {
+            val g = o(256f, 372f)
+            drawCircle(
+                Brush.radialGradient(
+                    listOf(color.copy(alpha = 0.5f), color.copy(alpha = 0f)),
+                    center = g,
+                    radius = x(95f),
+                ),
+                radius = x(95f),
+                center = g,
+            )
+        }
+
+        drawLine(color.copy(alpha = 0.8f), o(262f, 254f), o(324f, 219f), strokeWidth = x(17f), cap = StrokeCap.Round)
+        drawLine(color, o(198f, 220f), o(258f, 256f), strokeWidth = x(44f), cap = StrokeCap.Round)
+        val m = o(260f, 254f)
+        drawCircle(
+            Brush.radialGradient(
+                listOf(color.copy(alpha = 0.9f), color.copy(alpha = 0f)),
+                center = m,
+                radius = x(20f),
+            ),
+            radius = x(20f),
+            center = m,
+        )
+    }
+}
+
+@Composable
+private fun PeerPhoneGlyph(glyphSize: Dp, color: Color, bg: Color) {
+    Canvas(Modifier.size(glyphSize)) {
+        val w = size.width
+        val h = size.height
+        val bodyH = h * 0.94f
+        val bodyW = bodyH * 0.465f
+        val left = (w - bodyW) / 2f
+        val top = (h - bodyH) / 2f
+        val r = bodyW * 0.13f
+
+        val bw = bodyW * 0.05f
+        val bx = left + bodyW - bw * 0.45f
+        val br = CornerRadius(bw / 2f)
+        drawRoundRect(color.copy(alpha = 0.85f), Offset(bx, top + bodyH * 0.19f), Size(bw, bodyH * 0.13f), br)
+        drawRoundRect(color.copy(alpha = 0.85f), Offset(bx, top + bodyH * 0.37f), Size(bw, bodyH * 0.07f), br)
+
+        drawRoundRect(color, Offset(left, top), Size(bodyW, bodyH), CornerRadius(r))
+
+        val inset = bodyW * 0.05f
+        val sl = left + inset
+        val st = top + inset
+        val sw = bodyW - inset * 2f
+        val sh = bodyH - inset * 2f
+        val sr = CornerRadius(r - inset * 0.7f)
+        drawRoundRect(bg, Offset(sl, st), Size(sw, sh), sr)
+        clipPath(Path().apply { addRoundRect(RoundRect(sl, st, sl + sw, st + sh, sr)) }) {
+            val wave = Path().apply {
+                moveTo(sl, st + sh * 0.40f)
+                cubicTo(sl + sw * 0.30f, st + sh * 0.20f, sl + sw * 0.62f, st + sh * 0.58f, sl + sw, st + sh * 0.34f)
+                lineTo(sl + sw, st + sh)
+                lineTo(sl, st + sh)
+                close()
+            }
+            drawPath(wave, color.copy(alpha = 0.22f))
+            val cell = sw * 0.17f
+            val gap = (sw - cell * 4f) / 5f
+            for (i in 0 until 4) {
+                val cx = sl + gap + i * (cell + gap)
+                drawRoundRect(
+                    color.copy(alpha = 0.55f), Offset(cx, st + sh * 0.72f), Size(cell, cell), CornerRadius(cell * 0.3f),
+                )
+                drawRoundRect(
+                    color.copy(alpha = 0.40f), Offset(cx, st + sh * 0.86f), Size(cell, cell), CornerRadius(cell * 0.3f),
+                )
+            }
+        }
+        drawCircle(color, radius = bodyW * 0.032f, center = Offset(left + bodyW / 2f, st + bodyW * 0.07f))
+    }
+}
+
+@Composable
+private fun ReceiveScreen(
+    state: ShareState,
+    name: String,
+    onAccept: () -> Unit,
+    onDecline: () -> Unit,
+    onCancel: () -> Unit,
+    onInstall: (InstallSource) -> Unit,
+) {
+    val inc = state.incoming
+    val hasTransfers = state.transfers.isNotEmpty()
+    val connecting = state.stage == Stage.Transferring && !hasTransfers && inc == null
+    Box(Modifier.fillMaxSize()) {
+        Pop(
+            visible = !hasTransfers,
+            enter = fadeIn(),
+            exit = fadeOut(tween(250)) + scaleOut(animationSpec = tween(350), targetScale = 0.3f),
+        ) {
+            HeroListScreen(
+                icon = {
+                    Box(Modifier.size(150.dp), contentAlignment = Alignment.Center) {
+                        ExpressiveLoader(Modifier.size(120.dp))
+                    }
+                },
+                text = { ReceiveText(name, inc, connecting, state.error) },
+                wifiEnabled = !connecting,
+                dock = inc != null,
+                compact = connecting || (state.error != null && inc == null),
+                onCancel = if (connecting) onCancel else null,
+                overlay = { IncomingButtons(inc, onAccept, onDecline) },
+            )
+        }
+        Pop(
+            visible = hasTransfers,
+            enter = fadeIn(tween(350, delayMillis = 150)) +
+                scaleIn(animationSpec = tween(350, delayMillis = 150), initialScale = 0.85f),
+            exit = fadeOut(),
+        ) { TransferView(live = state, onCancel = onCancel, onInstall = onInstall) }
+    }
+}
+
+@Composable
+private fun ReceiveText(name: String, inc: IncomingRequest?, connecting: Boolean, error: String?) {
+    AnimatedContent(
+        targetState = inc,
+        transitionSpec = {
+            (fadeIn(tween(260, delayMillis = 120)) + slideInVertically(tween(300)) { it / 4 }) togetherWith
+                (fadeOut(tween(140)) + slideOutVertically(tween(200)) { -it / 4 })
+        },
+        label = "recvText",
+    ) { i ->
+        if (i == null) {
+            Column(
+                Modifier.padding(horizontal = 28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    if (connecting) stringResource(R.string.connecting) else stringResource(R.string.visible_as, name),
+                    textAlign = TextAlign.Center,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (error != null && !connecting) {
+                    Text(
+                        error,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                    )
+                }
+            }
+        } else {
+            Column(
+                Modifier.padding(horizontal = 26.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    stringResource(R.string.incoming_title, i.name),
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Text(stringResource(R.string.incoming_code, i.code), style = MaterialTheme.typography.labelMedium)
+            }
+        }
+    }
+}
+
+@Composable
+private fun BoxScope.IncomingButtons(inc: IncomingRequest?, onAccept: () -> Unit, onDecline: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    Pop(
+        visible = inc != null,
+        enter = fadeIn(tween(260, delayMillis = 160)) + slideInVertically(tween(320, delayMillis = 160)) { it / 2 },
+        exit = fadeOut(tween(120)),
+        modifier = Modifier.align(Alignment.BottomCenter),
+    ) {
+        Row(
+            Modifier.padding(bottom = 30.dp),
+            horizontalArrangement = Arrangement.spacedBy(22.dp),
+        ) {
+            RoundIconButton(
+                Icons.Filled.Close,
+                stringResource(R.string.action_decline),
+                scheme.errorContainer,
+                scheme.onErrorContainer,
+                onDecline,
+                56.dp,
+            )
+            RoundIconButton(
+                Icons.Filled.Check,
+                stringResource(R.string.action_accept),
+                scheme.primary,
+                scheme.onPrimary,
+                onAccept,
+                56.dp,
+            )
+        }
+    }
+}
+
+private data class FNav(val dir: File, val detail: File?, val actions: Boolean = false)
+
+@Composable
+private fun FilesScreen(
+    onSendUris: (List<Uri>) -> Unit,
+    onInstall: (InstallSource) -> Unit,
+) {
+    val ctx = LocalContext.current
+    val scheme = MaterialTheme.colorScheme
+    val root = remember { FileBrowser.root }
+    var access by remember { mutableStateOf(FileBrowser.hasAllFilesAccess()) }
+    var nav by remember { mutableStateOf(FNav(root, null)) }
+    var tick by remember { mutableIntStateOf(0) }
+    var selection by remember { mutableStateOf(setOf<String>()) }
+
+    val consent = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
+        selection = emptySet()
+        nav = FNav(nav.dir, null)
+        tick++
+    }
+
+    LifecycleResumeEffect(Unit) {
+        access = FileBrowser.hasAllFilesAccess()
+        tick++
+        onPauseOrDispose { }
+    }
+    BackHandler(enabled = nav.actions || nav.detail != null || nav.dir != root) {
+        nav = when {
+            nav.actions -> nav.copy(actions = false)
+            nav.detail != null -> nav.copy(detail = null)
+            else -> FNav(nav.dir.parentFile ?: root, null)
+        }
+    }
+    BackHandler(enabled = selection.isNotEmpty() && !nav.actions) { selection = emptySet() }
+
+    val entries by produceState<List<FileEntry>?>(initialValue = null, nav.dir, tick) {
+        value = withContext(Dispatchers.IO) { FileBrowser.list(nav.dir) }
+    }
+    val picked = entries.orEmpty().filter { it.file.path in selection }
+    val sendable = picked.filter { !it.isDir }
+
+    fun toggle(path: String) {
+        selection = if (path in selection) selection - path else selection + path
+    }
+
+    fun selectAllOrNone() {
+        val all = entries.orEmpty().map { it.file.path }.toSet()
+        selection = if (all.isNotEmpty() && selection.containsAll(all)) emptySet() else all
+    }
+
+    fun deleteSelected() {
+        when (val r = FileBrowser.deleteMany(ctx, picked.map { it.file })) {
+            DeleteResult.Done -> {
+                selection = emptySet()
+                nav = FNav(nav.dir, null)
+                tick++
+            }
+            DeleteResult.Failed ->
+                Toast.makeText(ctx, ctx.getString(R.string.error_delete_failed), Toast.LENGTH_SHORT).show()
+            is DeleteResult.NeedsConsent -> consent.launch(IntentSenderRequest.Builder(r.sender).build())
+        }
+    }
+
+    val d = nav.detail
+    Box(Modifier.fillMaxSize()) {
+        when {
+            nav.actions -> ListScreen { spec ->
+                item { KHeader(spec, stringResource(R.string.files_selected_count, picked.size)) }
+                item {
+                    KButton(
+                        spec,
+                        onClick = {
+                            if (sendable.isEmpty()) {
+                                Toast.makeText(
+                                    ctx,
+                                    ctx.getString(R.string.error_cannot_send_folder),
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            } else {
+                                onSendUris(sendable.map { Uri.fromFile(it.file) })
+                            }
+                        },
+                        icon = { Icon(Icons.Filled.Share, contentDescription = null) },
+                        secondary = {
+                            Text(
+                                if (sendable.size == 1) stringResource(R.string.file_count_one)
+                                else stringResource(R.string.file_count_many, sendable.size),
+                            )
+                        },
+                        label = { Text(stringResource(R.string.action_send_to_phone)) },
+                    )
+                }
+                item {
+                    KButton(
+                        spec, onClick = { deleteSelected() }, tonal = true,
+                        icon = { Icon(Icons.Filled.Delete, contentDescription = null) },
+                        label = { Text(stringResource(R.string.action_delete)) },
+                    )
+                }
+                item {
+                    KButton(
+                        spec,
+                        onClick = { selection = emptySet(); nav = nav.copy(actions = false) },
+                        tonal = true,
+                        label = { Text(stringResource(R.string.action_clear_selection)) },
+                    )
+                }
+            }
+            d != null -> {
+                val isPkg = FileActions.isInstallable(d.name)
+                ListScreen { spec ->
+                    item { KHeader(spec, stringResource(R.string.header_file)) }
+                    item {
+                        Text(d.name, textAlign = TextAlign.Center, maxLines = 3, modifier = Modifier.fillMaxWidth())
+                    }
+                    item {
+                        KButton(
+                            spec,
+                            onClick = {
+                                if (isPkg) {
+                                    onInstall(InstallSource(name = d.name, file = d))
+                                } else {
+                                    FileActions.open(ctx, d)?.let { Toast.makeText(ctx, it, Toast.LENGTH_LONG).show() }
+                                }
+                            },
+                            icon = { Icon(Icons.Filled.Check, contentDescription = null) },
+                            label = { Text(stringResource(if (isPkg) R.string.action_install else R.string.action_open)) },
+                        )
+                    }
+                    item {
+                        KButton(
+                            spec, onClick = { onSendUris(listOf(Uri.fromFile(d))) }, tonal = true,
+                            icon = { Icon(Icons.Filled.Share, contentDescription = null) },
+                            label = { Text(stringResource(R.string.action_send_to_phone)) },
+                        )
+                    }
+                    item {
+                        KButton(
+                            spec,
+                            onClick = {
+                                when (val r = FileBrowser.deleteOrRequest(ctx, d)) {
+                                    DeleteResult.Done -> {
+                                        nav = FNav(nav.dir, null)
+                                        tick++
+                                    }
+                                    DeleteResult.Failed ->
+                                        Toast.makeText(
+                                            ctx,
+                                            ctx.getString(R.string.error_delete_failed),
+                                            Toast.LENGTH_SHORT,
+                                        ).show()
+                                    is DeleteResult.NeedsConsent ->
+                                        consent.launch(IntentSenderRequest.Builder(r.sender).build())
+                                }
+                            },
+                            tonal = true,
+                            icon = { Icon(Icons.Filled.Delete, contentDescription = null) },
+                            label = { Text(stringResource(R.string.action_delete)) },
+                        )
+                    }
+                }
+            }
+            else -> ListScreen { spec ->
+                item {
+                    KHeader(spec, if (nav.dir == root) stringResource(R.string.header_storage) else nav.dir.name)
+                }
+                if (!access) {
+                    item {
+                        KButton(
+                            spec,
+                            onClick = {
+                                if (!FileBrowser.requestAccess(ctx)) {
+                                    Toast.makeText(
+                                        ctx,
+                                        ctx.getString(R.string.error_no_access_screen),
+                                        Toast.LENGTH_LONG,
+                                    ).show()
+                                }
+                            },
+                            tonal = true,
+                            icon = { Icon(Icons.Filled.Settings, contentDescription = null) },
+                            secondary = { Text(stringResource(R.string.action_grant_access_sub)) },
+                            label = { Text(stringResource(R.string.action_grant_access)) },
+                        )
+                    }
+                }
+                if (nav.dir == root) {
+                    item {
+                        KButton(
+                            spec,
+                            onClick = { nav = FNav(File(root, "Download/K-Share"), null) },
+                            icon = { FolderGlyph() },
+                            secondary = { Text(stringResource(R.string.kshare_folder_sub)) },
+                            label = { Text(stringResource(R.string.kshare_folder)) },
+                        )
+                    }
+                }
+                val list = entries
+                if (list == null) {
+                    item {
+                        Text(
+                            stringResource(R.string.loading),
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                } else if (list.isEmpty()) {
+                    item {
+                        Text(
+                            stringResource(R.string.empty_or_no_access),
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                } else {
+                    for (e in list) {
+                        item(key = e.file.path) {
+                            val sel = e.file.path in selection
+                            KButton(
+                                spec,
+                                onClick = {
+                                    if (selection.isNotEmpty()) {
+                                        toggle(e.file.path)
+                                    } else {
+                                        nav = if (e.isDir) FNav(e.file, null) else FNav(nav.dir, e.file)
+                                    }
+                                },
+                                onLongClick = { toggle(e.file.path) },
+                                tonal = !sel,
+                                icon = { if (sel) Icon(Icons.Filled.Check, contentDescription = null) },
+                                secondary = {
+                                    Text(
+                                        if (e.isDir) stringResource(R.string.file_folder) else FileStore.sizeText(e.size),
+                                        maxLines = 1,
+                                    )
+                                },
+                                label = { Text(e.name, maxLines = 1) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        Pop(
+            visible = selection.isNotEmpty() && nav.detail == null && !nav.actions,
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp),
+            enter = fadeIn() + scaleIn(animationSpec = spring(dampingRatio = 0.5f, stiffness = 400f), initialScale = 0.3f),
+            exit = fadeOut() + scaleOut(targetScale = 0.3f),
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                RoundIconButton(
+                    Icons.Filled.MoreVert,
+                    stringResource(R.string.cd_options),
+                    scheme.primary,
+                    scheme.onPrimary,
+                    onClick = { nav = nav.copy(actions = true) },
+                    size = 52.dp,
+                )
+                RoundIconButton(
+                    Icons.Filled.CheckCircle,
+                    stringResource(R.string.cd_select_all),
+                    scheme.secondaryContainer,
+                    scheme.onSecondaryContainer,
+                    onClick = { selectAllOrNone() },
+                    size = 52.dp,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun NameScreen(current: String, onSave: (String) -> Unit, onReset: () -> Unit) {
+    var text by remember { mutableStateOf(current) }
+    ListScreen(
+        edgeButton = { EdgeButton(onClick = { onSave(text) }) { Text(stringResource(R.string.action_save)) } },
+    ) { spec ->
+        item { KHeader(spec, stringResource(R.string.device_name)) }
+        item {
+            BasicTextField(
+                value = text,
+                onValueChange = { text = it.take(32) },
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodyLarge.copy(
+                    color = MaterialTheme.colorScheme.onSurface,
+                    textAlign = TextAlign.Center,
+                ),
+                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(50))
+                    .background(MaterialTheme.colorScheme.surfaceContainer)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+            )
+        }
+        item {
+            KButton(spec, onClick = onReset, tonal = true, label = { Text(stringResource(R.string.action_reset)) })
+        }
+    }
+}
+
+// ---------- özel M3 vektör ikonları ----------
+
+@Composable
+private fun SendGlyph(size: Dp = 22.dp, color: Color = LocalContentColor.current) {
+    Canvas(Modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val stroke = w * 0.105f
+        val st = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        drawLine(color, Offset(w * 0.5f, h * 0.64f), Offset(w * 0.5f, h * 0.16f), strokeWidth = stroke, cap = StrokeCap.Round)
+        val head = Path().apply {
+            moveTo(w * 0.27f, h * 0.39f)
+            lineTo(w * 0.50f, h * 0.16f)
+            lineTo(w * 0.73f, h * 0.39f)
+        }
+        drawPath(head, color, style = st)
+        val tray = Path().apply {
+            moveTo(w * 0.18f, h * 0.64f)
+            lineTo(w * 0.18f, h * 0.78f)
+            quadraticTo(w * 0.18f, h * 0.84f, w * 0.25f, h * 0.84f)
+            lineTo(w * 0.75f, h * 0.84f)
+            quadraticTo(w * 0.82f, h * 0.84f, w * 0.82f, h * 0.78f)
+            lineTo(w * 0.82f, h * 0.64f)
+        }
+        drawPath(tray, color, style = st)
+    }
+}
+
+@Composable
+private fun ReceiveGlyph(size: Dp = 22.dp, color: Color = LocalContentColor.current) {
+    Canvas(Modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val stroke = w * 0.105f
+        val st = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        drawLine(color, Offset(w * 0.5f, h * 0.16f), Offset(w * 0.5f, h * 0.62f), strokeWidth = stroke, cap = StrokeCap.Round)
+        val head = Path().apply {
+            moveTo(w * 0.27f, h * 0.40f)
+            lineTo(w * 0.50f, h * 0.63f)
+            lineTo(w * 0.73f, h * 0.40f)
+        }
+        drawPath(head, color, style = st)
+        val tray = Path().apply {
+            moveTo(w * 0.18f, h * 0.64f)
+            lineTo(w * 0.18f, h * 0.78f)
+            quadraticTo(w * 0.18f, h * 0.84f, w * 0.25f, h * 0.84f)
+            lineTo(w * 0.75f, h * 0.84f)
+            quadraticTo(w * 0.82f, h * 0.84f, w * 0.82f, h * 0.78f)
+            lineTo(w * 0.82f, h * 0.64f)
+        }
+        drawPath(tray, color, style = st)
+    }
+}
+
+@Composable
+private fun FolderGlyph(size: Dp = 22.dp, color: Color = LocalContentColor.current) {
+    Canvas(Modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val path = Path().apply {
+            moveTo(w * 0.12f, h * 0.26f)
+            quadraticTo(w * 0.12f, h * 0.18f, w * 0.20f, h * 0.18f)
+            lineTo(w * 0.40f, h * 0.18f)
+            quadraticTo(w * 0.44f, h * 0.18f, w * 0.47f, h * 0.22f)
+            lineTo(w * 0.52f, h * 0.28f)
+            lineTo(w * 0.80f, h * 0.28f)
+            quadraticTo(w * 0.88f, h * 0.28f, w * 0.88f, h * 0.36f)
+            lineTo(w * 0.88f, h * 0.74f)
+            quadraticTo(w * 0.88f, h * 0.82f, w * 0.80f, h * 0.82f)
+            lineTo(w * 0.20f, h * 0.82f)
+            quadraticTo(w * 0.12f, h * 0.82f, w * 0.12f, h * 0.74f)
+            close()
+        }
+        drawPath(path, color)
+    }
+}

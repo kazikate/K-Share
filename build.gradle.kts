@@ -1,6 +1,20 @@
 plugins {
-    alias(libs.plugins.android.application) apply false
-    alias(libs.plugins.android.library) apply false
-    alias(libs.plugins.kotlin.android) apply false
-    alias(libs.plugins.kotlin.compose) apply false
+    alias(libs.plugins.android.library)
+    alias(libs.plugins.kotlin.android)
+}
+
+android {
+    namespace = "com.kshare.core"
+    compileSdk = 37
+    defaultConfig { minSdk = 29 }
+}
+
+kotlin { jvmToolchain(17) }
+
+dependencies {
+    implementation(libs.androidx.core.ktx)
+    api(libs.androidx.core.splashscreen)
+    api(libs.play.services.nearby)
+    api(libs.androidx.lifecycle.viewmodel)
+    api(libs.kotlinx.coroutines.android)
 }
