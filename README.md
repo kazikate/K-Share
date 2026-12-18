@@ -94,3 +94,92 @@ Download both APKs from the [Releases](https://github.com/kazikate/K-Share/relea
 adb pair <watch-ip>:<pairing-port>      # enter the pairing code shown on watch
 adb connect <watch-ip>:<connect-port>
 adb install K-Share-watch-<version>.apk
+```
+
+> [!NOTE]
+> No PC? You can also sideload the watch APK directly from your phone using any third-party wireless ADB installer app.
+
+---
+
+## 🚀 Usage
+
+* **Phone to Watch:** Open K-Share on your watch (it waits on the *"Visible"* screen). On your phone, tap your watch in the **Send** tab, pick your files, and accept on the watch.
+* **Watch to Phone:** Open the **Receive** tab on your phone. On your watch, tap **Send → Send to phone**, select your files, and pick your phone.
+* **From Other Apps:** Select files in Gallery, Files, or any other app and choose **Share → K-Share**.
+
+All received files are saved to **`Downloads/K-Share`**.
+
+---
+
+## ⚙️ How It Works & Privacy
+
+1. **Discovery:** Devices discover and connect to each other over Bluetooth/BLE using Google **Nearby Connections**.
+2. **Transfer:** The receiver opens a temporary local TCP socket and shares its local address over Nearby. If both devices share the same Wi-Fi network, files stream directly over Wi-Fi; otherwise, transfer falls back to Bluetooth.
+3. **Privacy:** K-Share has **no accounts, no ads, no analytics, and no tracking.** Files never touch any external server—they go straight from one device to the other.
+
+<details>
+<summary><b>🔒 Permissions Explained</b></summary>
+<br>
+
+| Permission | Purpose |
+| :--- | :--- |
+| **Bluetooth, Nearby Devices, Location** | Required by Android to scan for nearby devices. Your location is never logged or shared. |
+| **Wi-Fi State / Change Wi-Fi** | Detects local IP address and keeps Wi-Fi active during transfers. |
+| **Internet** | Used strictly for local network TCP sockets; no data is sent to the internet. |
+| **Media / All Files** | Enables the file picker and built-in file manager. |
+| **Install Unknown Apps** | Allows opening APK files directly from the built-in file manager. |
+| **Wake Lock (Watch)** | Keeps the watch app alive in Ambient (AOD) mode during transfers. |
+
+</details>
+
+<details>
+<summary><b>🛠️ Troubleshooting</b></summary>
+<br>
+
+* **Devices can't find each other:** Make sure Bluetooth, Wi-Fi, and K-Share are open on both devices (the watch must be on the *"Visible"* screen). Check *Nearby devices* and *Location* permissions on your phone, and disable battery saver.
+* **Transfer is very slow:** The connection likely fell back to Bluetooth. Connect both devices to the same Wi-Fi network (use the *Wi-Fi Settings* button on the watch).
+* **Watch app closes when lowering wrist:** Ambient (AOD) mode is supported starting in `v1.0.0`—make sure you're on the latest release.
+* **"App not installed" / signature mismatch:** Uninstall any older pre-v1.0 dev build first, then install `v1.0.0` cleanly.
+
+</details>
+
+---
+
+## 👨‍💻 For Developers
+
+**Requirements:** JDK 17 and Gradle 9.3.1
+
+### Project Structure
+
+```text
+K-Share/
+├── core/                  # Shared engine: Nearby, TCP transfer, file ops, ViewModel
+├── phone/                 # Phone app (Jetpack Compose, Material 3 Expressive)
+├── wear/                  # Watch app (Wear Compose Material 3)
+└── .github/workflows/
+    ├── build.yml          # Builds debug APKs on every push/PR
+    └── release.yml        # Builds & publishes signed release APKs on v* tags
+```
+
+### Building from Source
+
+```bash
+# Build Debug APKs
+gradle :phone:assembleDebug :wear:assembleDebug
+
+# Build Release APKs (requires signing key)
+gradle :phone:assembleRelease :wear:assembleRelease
+```
+
+> [!NOTE]
+> No local setup? Fork the repo and run **Actions → Build K-Share → Run workflow** to build in the cloud and download APKs from **Artifacts**.
+
+---
+
+## 🤝 Contributing & License
+
+Found a bug or have a feature request? Open an issue on the [Issues](https://github.com/kazikate/K-Share/issues) page *(include your device models, Android/Wear OS versions, and K-Share version)*.
+
+* **Developer:** [@kazikate](https://github.com/kazikate)
+* **Built with:** [Google Nearby Connections](https://developers.google.com/nearby/connections/overview) · [Jetpack Compose](https://developer.android.com/jetpack/compose) · [Material 3](https://m3.material.io/) · [Wear Compose](https://developer.android.com/training/wearables/compose) · [AndroidX Graphics Shapes](https://developer.android.com/jetpack/androidx/releases/graphics)
+* **License:** [MIT](LICENSE) © 2026 kazikate
