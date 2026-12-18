@@ -56,6 +56,7 @@ private data class FastAddr(val ip: String, val port: Int, val token: String)
 class KShareEngine(context: Context, var deviceName: String) {
 
     private val app = context.applicationContext
+    private val prefs = app.getSharedPreferences("kshare", 0)
     private val client: ConnectionsClient = Nearby.getConnectionsClient(app)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val saver = FileSaver(app)
@@ -63,6 +64,12 @@ class KShareEngine(context: Context, var deviceName: String) {
 
     private val myType: String =
         if (app.packageManager.hasSystemFeature(PackageManager.FEATURE_WATCH)) "W" else "P"
+
+    /** Kurulum başına sabit kısa cihaz kimliği: aynı cihaz tekrar yayın açtığında çift görünmeyi engeller. */
+    private val myUid: String = prefs.getString("uid", null)?.takeIf { it.isNotBlank() }
+        ?: (1..6).map { TOKEN_CHARS.random() }.joinToString("").also {
+            prefs.edit().putString("uid", it).apply()
+        }
 
     private val _state = MutableStateFlow(ShareState())
     val state: StateFlow<ShareState> = _state.asStateFlow()
@@ -75,6 +82,7 @@ class KShareEngine(context: Context, var deviceName: String) {
     private val names = HashMap<Long, String>()
     private val incomingFiles = HashMap<Long, Payload>()
     private val outgoing = HashSet<Long>()
+    private val peerKeys = HashMap<String, String>()
 
     // Wi-Fi (doğrudan TCP) yolu
     private var fastAddr: CompletableDeferred<FastAddr>? = null
@@ -86,16 +94,24 @@ class KShareEngine(context: Context, var deviceName: String) {
     /** Son iptalin zamanı: iptalin yol açtığı (soket kapandı, payload iptal edildi) hatalar gösterilmez. */
     @Volatile private var cancelAt = 0L
 
-    /** Eşleşme adına cihaz tipi eklenir ("~k:W" saat, "~k:P" telefon). */
-    private fun advName() = "$deviceName$TYPE_TAG$myType"
+    /** Eşleşme adına cihaz tipi ve sabit kimlik eklenir ("~k:W:abc123" saat, "~k:P:xyz789" telefon). */
+    private fun advName() = "$deviceName$TYPE_TAG$myType:$myUid"
 
-    private fun parseName(raw: String): Pair<String, Boolean> {
+    private fun parseName(raw: String): Triple<String, Boolean, String> {
         val i = raw.lastIndexOf(TYPE_TAG)
-        return if (i >= 0 && raw.length == i + TYPE_TAG.length + 1) {
-            raw.substring(0, i) to (raw.last() == 'W')
-        } else {
-            raw to false
+        if (i >= 0) {
+            val name = raw.substring(0, i)
+            val tail = raw.substring(i + TYPE_TAG.length)
+            if (tail.length >= 3 && tail[1] == ':') {
+                val type = tail[0]
+                val uid = tail.substring(2)
+                return Triple(name, type == 'W', "$type:$uid")
+            }
+            if (tail.length == 1) {
+                return Triple(name, tail[0] == 'W', "legacy:${tail[0]}:$name")
+            }
         }
+        return Triple(raw, false, "legacy:$raw")
     }
 
     // ---------- genel API ----------
@@ -157,10 +173,6 @@ class KShareEngine(context: Context, var deviceName: String) {
         client.rejectConnection(req.endpointId)
     }
 
-    /**
-     * Süren aktarımı bu taraftan iptal eder. Karşı tarafa haber verilir; gönderen taraf cihaz aramaya,
-     * alan taraf tekrar görünür moda döner. Seçili dosyalara dokunulmaz.
-     */
     fun cancelTransfer() {
         val ep = activeEndpoint
         if (ep != null) {
@@ -169,7 +181,6 @@ class KShareEngine(context: Context, var deviceName: String) {
         endTransfer(ep, remote = false)
     }
 
-    /** Karşı taraf iptal etti. */
     private fun onRemoteCancel() {
         endTransfer(activeEndpoint, remote = true)
     }
@@ -196,13 +207,11 @@ class KShareEngine(context: Context, var deviceName: String) {
         }
     }
 
-    /** Her şeyi durdurur ve Wi-Fi kilitlerini bırakır. */
     fun stopAll() {
         reset()
         wifi.stop()
     }
 
-    /** Wi-Fi kilitlerine dokunmadan bağlantı durumunu sıfırlar (yeniden başlatmalarda kullanılır). */
     private fun reset() {
         closeFast()
         fastAddr = null
@@ -212,6 +221,7 @@ class KShareEngine(context: Context, var deviceName: String) {
         names.clear()
         incomingFiles.clear()
         outgoing.clear()
+        peerKeys.clear()
         outgoingTotal = 0
         activeEndpoint = null
         _state.update { ShareState(received = it.received, transfers = it.transfers) }
@@ -221,13 +231,35 @@ class KShareEngine(context: Context, var deviceName: String) {
 
     private val discoveryCallback = object : EndpointDiscoveryCallback() {
         override fun onEndpointFound(id: String, info: DiscoveredEndpointInfo) {
-            val (n, isWatch) = parseName(info.endpointName)
+            val (n, isWatch, key) = parseName(info.endpointName)
+            val staleIds = peerKeys.entries.filter { it.value == key }.map { it.key }.toSet()
+            staleIds.forEach { peerKeys.remove(it) }
+            peerKeys[id] = key
+
             _state.update { s ->
-                s.copy(peers = s.peers.filterNot { it.id == id } + Peer(id, n, isWatch))
+                val hasStale = s.peers.any { it.id in staleIds }
+                val nextPeers = if (hasStale) {
+                    var replaced = false
+                    s.peers.mapNotNull { p ->
+                        when {
+                            p.id == id -> null
+                            p.id in staleIds && !replaced -> {
+                                replaced = true
+                                Peer(id, n, isWatch)
+                            }
+                            p.id in staleIds -> null
+                            else -> p
+                        }
+                    }
+                } else {
+                    s.peers.filterNot { it.id == id } + Peer(id, n, isWatch)
+                }
+                s.copy(peers = nextPeers)
             }
         }
 
         override fun onEndpointLost(id: String) {
+            peerKeys.remove(id)
             _state.update { s -> s.copy(peers = s.peers.filterNot { it.id == id }) }
         }
     }
