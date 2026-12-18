@@ -8,15 +8,15 @@
 **Fast, offline file transfer between phone and watch.**
 
 [![Latest Release](https://img.shields.io/github/v/release/kazikate/K-Share?style=for-the-badge&logo=github&label=Release&color=7c5cff)](https://github.com/kazikate/K-Share/releases/latest)
-[![License](https://img.shields.io/github/license/kazikate/K-Share?style=for-the-badge&color=7c5cff)](LICENSE)
+[![License](https://img.shields.io/badge/License-GPLv3-7c5cff?style=for-the-badge)](LICENSE)
 ![Android](https://img.shields.io/badge/Android-10%2B-3DDC84?style=for-the-badge&logo=android&logoColor=white)
 ![Wear OS](https://img.shields.io/badge/Wear%20OS-3%2B-4285F4?style=for-the-badge&logo=wearos&logoColor=white)
 
 [Download](https://github.com/kazikate/K-Share/releases/latest) •
-[Features](#-features) •
-[Installation](#-installation) •
-[Usage](#-usage) •
-[Developers](#-for-developers)
+[Features](#features) •
+[Installation](#installation) •
+[Usage](#usage) •
+[Developers](#developers)
 
 </div>
 
@@ -39,6 +39,7 @@ Built with **Material 3 Expressive**, it brings dynamic colors and pure AMOLED b
 
 ---
 
+<a id="features"></a>
 ## ✨ Features
 
 ### 🔄 Fast Two-Way Transfer
@@ -70,6 +71,7 @@ Built with **Material 3 Expressive**, it brings dynamic colors and pure AMOLED b
 
 ---
 
+<a id="installation"></a>
 ## 📥 Installation
 
 Download both APKs from the [Releases](https://github.com/kazikate/K-Share/releases/latest) page:
@@ -101,6 +103,7 @@ adb install K-Share-watch-<version>.apk
 
 ---
 
+<a id="usage"></a>
 ## 🚀 Usage
 
 * **Phone to Watch:** Open K-Share on your watch (it waits on the *"Visible"* screen). On your phone, tap your watch in the **Send** tab, pick your files, and accept on the watch.
@@ -145,6 +148,7 @@ All received files are saved to **`Downloads/K-Share`**.
 
 ---
 
+<a id="developers"></a>
 ## 👨‍💻 For Developers
 
 **Requirements:** JDK 17 and Gradle 9.3.1
@@ -183,4 +187,3 @@ Found a bug or have a feature request? Open an issue on the [Issues](https://git
 * **Developer:** [@kazikate](https://github.com/kazikate)
 * **Built with:** [Google Nearby Connections](https://developers.google.com/nearby/connections/overview) · [Jetpack Compose](https://developer.android.com/jetpack/compose) · [Material 3](https://m3.material.io/) · [Wear Compose](https://developer.android.com/training/wearables/compose) · [AndroidX Graphics Shapes](https://developer.android.com/jetpack/androidx/releases/graphics)
 * **License:** [GNU GPLv3](LICENSE) © 2026 kazikate
-
