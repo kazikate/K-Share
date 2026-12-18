@@ -53,6 +53,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.kshare.core.FileStore
@@ -75,11 +76,12 @@ fun SelectedBar(uris: List<Uri>, onRemove: (Uri) -> Unit, onClear: () -> Unit) {
         Column(Modifier.padding(vertical = 12.dp)) {
             Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "${uris.size} dosya seçildi",
+                    if (uris.size == 1) stringResource(R.string.selected_count_one)
+                    else stringResource(R.string.selected_count_many, uris.size),
                     style = MaterialTheme.typography.titleSmall,
                     modifier = Modifier.weight(1f),
                 )
-                TextButton(onClick = onClear) { Text("Temizle") }
+                TextButton(onClick = onClear) { Text(stringResource(R.string.action_clear)) }
             }
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 16.dp),
@@ -90,7 +92,7 @@ fun SelectedBar(uris: List<Uri>, onRemove: (Uri) -> Unit, onClear: () -> Unit) {
                 }
             }
             Text(
-                "Dokun: önizle  •  Basılı tut: kaldır",
+                stringResource(R.string.selected_bar_hint),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(start = 16.dp, top = 8.dp),
@@ -143,7 +145,10 @@ private fun Tile(index: Int, uri: Uri, onPreview: () -> Unit, onRemove: () -> Un
             }
         }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            DropdownMenuItem(text = { Text("Kaldır") }, onClick = { menu = false; onRemove() })
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.action_remove)) },
+                onClick = { menu = false; onRemove() },
+            )
         }
     }
 }
@@ -187,7 +192,7 @@ private fun PreviewDialog(uri: Uri, onDismiss: () -> Unit, onRemove: () -> Unit)
                 if (info.size >= 0) Text(FileStore.sizeText(info.size), style = MaterialTheme.typography.bodyMedium)
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Kapat") } },
-        dismissButton = { TextButton(onClick = onRemove) { Text("Kaldır") } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_close)) } },
+        dismissButton = { TextButton(onClick = onRemove) { Text(stringResource(R.string.action_remove)) } },
     )
 }
