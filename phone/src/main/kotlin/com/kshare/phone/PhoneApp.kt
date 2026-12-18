@@ -53,6 +53,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -132,7 +133,7 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings) {
             addCategory(Intent.CATEGORY_OPENABLE)
             putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
         }
-        picker.launch(Intent.createChooser(get, "Dosya seç"))
+        picker.launch(Intent.createChooser(get, ctx.getString(R.string.action_pick_files)))
     }
 
     LaunchedEffect(Unit) { if (!granted) permLauncher.launch(KSharePermissions.required()) }
@@ -192,15 +193,15 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings) {
                 subtitle = {
                     Text(
                         when (tab) {
-                            Tab.Send -> "Yakındaki cihaza gönder"
-                            Tab.Receive -> "Görünürsün: $deviceName"
-                            Tab.Files -> "Dosya yöneticisi"
+                            Tab.Send -> stringResource(R.string.subtitle_send)
+                            Tab.Receive -> stringResource(R.string.visible_as, deviceName)
+                            Tab.Files -> stringResource(R.string.subtitle_files)
                         },
                     )
                 },
                 actions = {
                     IconButton(onClick = { showSettings = true }) {
-                        Icon(Icons.Filled.Settings, contentDescription = "Ayarlar")
+                        Icon(Icons.Filled.Settings, contentDescription = stringResource(R.string.settings_title))
                     }
                 },
             )
@@ -229,7 +230,13 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings) {
                     ExtendedFloatingActionButton(
                         onClick = { launchPicker() },
                         icon = { Icon(Icons.Filled.Add, contentDescription = null) },
-                        text = { Text(if (selected.isEmpty()) "Dosya seç" else "Dosya ekle") },
+                        text = {
+                            Text(
+                                stringResource(
+                                    if (selected.isEmpty()) R.string.action_pick_files else R.string.action_add_files,
+                                ),
+                            )
+                        },
                     )
                 }
                 AnimatedVisibility(
@@ -243,7 +250,7 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings) {
                             vm.cancel()
                         },
                         icon = { Icon(Icons.Filled.Close, contentDescription = null) },
-                        text = { Text("İptal et") },
+                        text = { Text(stringResource(R.string.action_cancel_transfer)) },
                         containerColor = MaterialTheme.colorScheme.errorContainer,
                         contentColor = MaterialTheme.colorScheme.onErrorContainer,
                     )
@@ -279,8 +286,13 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings) {
                         item {
                             Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge) {
                                 Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    Text("Yakındaki cihazları bulmak için izin gerekli", style = MaterialTheme.typography.titleMedium)
-                                    Button(onClick = { permLauncher.launch(KSharePermissions.required()) }) { Text("İzin ver") }
+                                    Text(
+                                        stringResource(R.string.permission_nearby_needed),
+                                        style = MaterialTheme.typography.titleMedium,
+                                    )
+                                    Button(onClick = { permLauncher.launch(KSharePermissions.required()) }) {
+                                        Text(stringResource(R.string.action_grant_permission))
+                                    }
                                 }
                             }
                         }
@@ -317,7 +329,7 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings) {
                         if (phase == Phase.Done) {
                             item {
                                 Button(onClick = { restartSearch() }, modifier = Modifier.fillMaxWidth()) {
-                                    Text("Yeni gönderim")
+                                    Text(stringResource(R.string.action_new_transfer))
                                 }
                             }
                         }
@@ -335,10 +347,10 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings) {
     state.incoming?.let { req ->
         AlertDialog(
             onDismissRequest = vm::decline,
-            title = { Text("${req.name} dosya göndermek istiyor") },
-            text = { Text("Eşleşme kodu: ${req.code}") },
-            confirmButton = { Button(onClick = vm::accept) { Text("Kabul et") } },
-            dismissButton = { TextButton(onClick = vm::decline) { Text("Reddet") } },
+            title = { Text(stringResource(R.string.incoming_title, req.name)) },
+            text = { Text(stringResource(R.string.incoming_code, req.code)) },
+            confirmButton = { Button(onClick = vm::accept) { Text(stringResource(R.string.action_accept)) } },
+            dismissButton = { TextButton(onClick = vm::decline) { Text(stringResource(R.string.action_decline)) } },
         )
     }
 
@@ -378,13 +390,13 @@ private fun LazyListScope.receiveItems(state: ShareState, deviceName: String) {
     item {
         Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge) {
             Column(Modifier.padding(20.dp)) {
-                Searching("Görünürsün: $deviceName")
+                Searching(stringResource(R.string.visible_as, deviceName))
             }
         }
     }
     if (state.isSlow && state.transfers.any { !it.finished }) item { SlowHint() }
     if (state.transfers.isNotEmpty()) {
-        item { Text("Alınanlar", style = MaterialTheme.typography.titleMedium) }
+        item { Text(stringResource(R.string.section_received), style = MaterialTheme.typography.titleMedium) }
         items(state.transfers, key = { it.id }) { TransferRow(it) }
     }
 }
@@ -411,9 +423,14 @@ private fun TransferRow(t: TransferItem) {
             LinearWavyProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
             Text(
                 when {
-                    t.total <= 0 -> "Bekleniyor…"
-                    canOpen -> "${FileStore.sizeText(t.total)}  •  Tamamlandı  •  Dokun: aç"
-                    else -> "${FileStore.sizeText(if (t.finished) t.total else t.done)} / ${FileStore.sizeText(t.total)}  •  %${(t.fraction * 100).toInt()}"
+                    t.total <= 0 -> stringResource(R.string.transfer_waiting)
+                    canOpen -> stringResource(R.string.transfer_done_open, FileStore.sizeText(t.total))
+                    else -> stringResource(
+                        R.string.transfer_progress,
+                        FileStore.sizeText(if (t.finished) t.total else t.done),
+                        FileStore.sizeText(t.total),
+                        (t.fraction * 100).toInt(),
+                    )
                 },
                 style = MaterialTheme.typography.bodySmall,
             )
@@ -431,19 +448,19 @@ private fun NameDialog(
     var text by remember { mutableStateOf(current) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Cihaz adı") },
+        title = { Text(stringResource(R.string.settings_device_name)) },
         text = {
             Column {
-                Text("Diğer cihazlarda bu adla görünürsün.", style = MaterialTheme.typography.bodyMedium)
+                Text(stringResource(R.string.device_name_hint), style = MaterialTheme.typography.bodyMedium)
                 Spacer(Modifier.height(12.dp))
                 OutlinedTextField(value = text, onValueChange = { text = it.take(32) }, singleLine = true)
             }
         },
-        confirmButton = { Button(onClick = { onSave(text) }) { Text("Kaydet") } },
+        confirmButton = { Button(onClick = { onSave(text) }) { Text(stringResource(R.string.action_save)) } },
         dismissButton = {
             Row {
-                TextButton(onClick = onReset) { Text("Sıfırla") }
-                TextButton(onClick = onDismiss) { Text("İptal") }
+                TextButton(onClick = onReset) { Text(stringResource(R.string.action_reset)) }
+                TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
             }
         },
     )
@@ -452,7 +469,11 @@ private fun NameDialog(
 @Composable
 private fun TabToggle(tab: Tab, onChange: (Tab) -> Unit) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf(Tab.Send to "Gönder", Tab.Receive to "Al", Tab.Files to "Dosyalar").forEach { (t, label) ->
+        listOf(
+            Tab.Send to stringResource(R.string.tab_send),
+            Tab.Receive to stringResource(R.string.tab_receive),
+            Tab.Files to stringResource(R.string.tab_files),
+        ).forEach { (t, label) ->
             ToggleButton(
                 checked = tab == t,
                 onCheckedChange = { onChange(t) },
@@ -475,11 +496,10 @@ private fun SlowHint() {
     val ctx = LocalContext.current
     Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
-                "Bluetooth ile gidiyor, yavaş. İki cihazda da Wi-Fi'yi kapatıp tekrar aç ve aynı ağa bağla.",
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            Button(onClick = { WifiHelper.openSettings(ctx) }) { Text("Wi-Fi ayarlarını aç") }
+            Text(stringResource(R.string.slow_transfer_hint), style = MaterialTheme.typography.bodyMedium)
+            Button(onClick = { WifiHelper.openSettings(ctx) }) {
+                Text(stringResource(R.string.action_open_wifi_settings))
+            }
         }
     }
 }
