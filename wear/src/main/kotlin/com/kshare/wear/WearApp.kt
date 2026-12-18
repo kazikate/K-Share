@@ -116,6 +116,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.wear.compose.foundation.BasicSwipeToDismissBox
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumnItemScope
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumnScope
@@ -222,44 +223,66 @@ fun WearApp(vm: KShareViewModel) {
     AppScaffold(timeText = {}) {
         Box(Modifier.fillMaxSize()) {
             SlideSwitch(target = screen, depth = { depthOf(it) }) { s ->
-                when (s) {
-                    Screen.Home -> HomeScreen(
+                if (s == Screen.Home) {
+                    HomeScreen(
                         name = name,
                         onSend = { vm.clearSelected(); screen = Screen.Pick },
                         onReceive = { screen = Screen.Receive },
                         onFiles = { screen = Screen.Files },
                         onName = { screen = Screen.Name },
                     )
-                    Screen.Pick -> PickScreen(
-                        selected = selected,
-                        onToggle = vm::toggle,
-                        onNext = { screen = Screen.Peers },
-                    )
-                    Screen.Peers -> PeersScreen(
-                        state = state,
-                        onPick = vm::sendTo,
-                        onRetry = { vm.startSending() },
-                        onDone = { vm.stop(); vm.clearSelected(); screen = Screen.Home },
-                        onCancel = vm::cancel,
-                        onBack = { vm.stop(); screen = Screen.Home },
-                    )
-                    Screen.Receive -> ReceiveScreen(
-                        state = state,
-                        name = name,
-                        onAccept = vm::accept,
-                        onDecline = vm::decline,
-                        onCancel = vm::cancel,
-                        onInstall = { installSource = it },
-                    )
-                    Screen.Files -> FilesScreen(
-                        onSendUris = { uris -> vm.setSelected(uris); screen = Screen.Peers },
-                        onInstall = { installSource = it },
-                    )
-                    Screen.Name -> NameScreen(
-                        current = name,
-                        onSave = { vm.setDeviceName(it); screen = Screen.Home },
-                        onReset = { vm.resetDeviceName(); screen = Screen.Home },
-                    )
+                } else {
+                    BasicSwipeToDismissBox(
+                        onDismissed = {
+                            vm.stop()
+                            screen = Screen.Home
+                        },
+                        userSwipeEnabled = installSource == null,
+                    ) { isBackground ->
+                        if (isBackground) {
+                            HomeScreen(
+                                name = name,
+                                onSend = {},
+                                onReceive = {},
+                                onFiles = {},
+                                onName = {},
+                            )
+                        } else {
+                            when (s) {
+                                Screen.Pick -> PickScreen(
+                                    selected = selected,
+                                    onToggle = vm::toggle,
+                                    onNext = { screen = Screen.Peers },
+                                )
+                                Screen.Peers -> PeersScreen(
+                                    state = state,
+                                    onPick = vm::sendTo,
+                                    onRetry = { vm.startSending() },
+                                    onDone = { vm.stop(); vm.clearSelected(); screen = Screen.Home },
+                                    onCancel = vm::cancel,
+                                    onBack = { vm.stop(); screen = Screen.Home },
+                                )
+                                Screen.Receive -> ReceiveScreen(
+                                    state = state,
+                                    name = name,
+                                    onAccept = vm::accept,
+                                    onDecline = vm::decline,
+                                    onCancel = vm::cancel,
+                                    onInstall = { installSource = it },
+                                )
+                                Screen.Files -> FilesScreen(
+                                    onSendUris = { uris -> vm.setSelected(uris); screen = Screen.Peers },
+                                    onInstall = { installSource = it },
+                                )
+                                Screen.Name -> NameScreen(
+                                    current = name,
+                                    onSave = { vm.setDeviceName(it); screen = Screen.Home },
+                                    onReset = { vm.resetDeviceName(); screen = Screen.Home },
+                                )
+                                Screen.Home -> Unit
+                            }
+                        }
+                    }
                 }
             }
 
@@ -273,10 +296,16 @@ fun WearApp(vm: KShareViewModel) {
                 exit = fadeOut(tween(180)) + scaleOut(targetScale = 0.88f),
             ) {
                 installSource?.let { src ->
-                    WearInstallerScreen(
-                        source = src,
-                        onDismiss = { installSource = null },
-                    )
+                    BasicSwipeToDismissBox(
+                        onDismissed = { installSource = null },
+                    ) { isBackground ->
+                        if (!isBackground) {
+                            WearInstallerScreen(
+                                source = src,
+                                onDismiss = { installSource = null },
+                            )
+                        }
+                    }
                 }
             }
         }
