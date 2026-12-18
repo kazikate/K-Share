@@ -1,34 +1,96 @@
 <resources>
-    <!-- Common -->
-    <string name="cd_back">Geri</string>
-    <string name="cd_menu">Menü</string>
-    <string name="cd_options">Seçenekler</string>
-    <string name="cd_select_all">Tümünü seç</string>
+    <!-- Ortak -->
     <string name="action_ok">Tamam</string>
-    <string name="action_cancel">İptal</string>
     <string name="action_save">Kaydet</string>
     <string name="action_reset">Sıfırla</string>
+    <string name="action_cancel">İptal</string>
     <string name="action_close">Kapat</string>
     <string name="action_clear">Temizle</string>
     <string name="action_remove">Kaldır</string>
     <string name="action_delete">Sil</string>
     <string name="action_rename">Yeniden adlandır</string>
     <string name="action_retry">Yeniden dene</string>
+    <string name="cd_back">Geri</string>
+    <string name="cd_menu">Menü</string>
+    <string name="cd_options">Seçenekler</string>
+    <string name="cd_select_all">Tümünü seç</string>
     <string name="error_open_link">Bağlantı açılamadı</string>
     <string name="error_open_settings">Ayarlar açılamadı</string>
 
-    <!-- Settings & About -->
+    <!-- Ana Ekran / Sekmeler -->
+    <string name="tab_send">Gönder</string>
+    <string name="tab_receive">Al</string>
+    <string name="tab_files">Dosyalar</string>
+    <string name="subtitle_send">Yakındaki cihaza gönder</string>
+    <string name="visible_as">Görünürsün: %1$s</string>
+    <string name="subtitle_files">Dosya yöneticisi</string>
+    <string name="action_pick_files">Dosya seç</string>
+    <string name="action_add_files">Dosya ekle</string>
+    <string name="action_cancel_transfer">İptal et</string>
+    <string name="action_new_transfer">Yeni gönderim</string>
+    <string name="permission_nearby_needed">Yakındaki cihazları bulmak için izin gerekli</string>
+    <string name="action_grant_permission">İzin ver</string>
+    <string name="incoming_title">%1$s dosya göndermek istiyor</string>
+    <string name="incoming_code">Eşleşme kodu: %1$s</string>
+    <string name="action_accept">Kabul et</string>
+    <string name="action_decline">Reddet</string>
+    <string name="section_received">Alınanlar</string>
+    <string name="transfer_waiting">Bekleniyor…</string>
+    <string name="transfer_done_open">%1$s  •  Tamamlandı  •  Dokun: aç</string>
+    <string name="transfer_progress">%1$s / %2$s  •  %%%3$d</string>
+    <string name="device_name_hint">Diğer cihazlarda bu adla görünürsün.</string>
+    <string name="slow_transfer_hint">Bluetooth ile gidiyor, yavaş. İki cihazda da Wi-Fi\'yi kapatıp tekrar aç ve aynı ağa bağla.</string>
+    <string name="action_open_wifi_settings">Wi-Fi ayarlarını aç</string>
+
+    <!-- Cihaz Sahnesi -->
+    <string name="stage_searching">Cihaz aranıyor…</string>
+    <string name="stage_not_found">Cihaz bulunamadı</string>
+    <string name="stage_pick_device">Bir cihaz seç</string>
+    <string name="stage_connecting">%1$s\nBağlanıyor…</string>
+    <string name="stage_sending">%1$s\nGönderiliyor %%%2$d</string>
+    <string name="stage_done_one">%1$s\nGönderildi (1 dosya)</string>
+    <string name="stage_done_many">%1$s\nGönderildi (%2$d dosya)</string>
+
+    <!-- Seçili Dosyalar Çubuğu -->
+    <string name="selected_count_one">1 dosya seçildi</string>
+    <string name="selected_count_many">%1$d dosya seçildi</string>
+    <string name="selected_bar_hint">Dokun: önizle  •  Basılı tut: kaldır</string>
+
+    <!-- Dosya Yöneticisi -->
+    <string name="files_access_needed">Tüm dosyaları görmek için erişim izni gerekli</string>
+    <string name="action_grant_access">Erişim ver</string>
+    <string name="chip_storage">Depolama</string>
+    <string name="chip_downloads">İndirilenler</string>
+    <string name="chip_camera">Kamera</string>
+    <string name="chip_documents">Belgeler</string>
+    <string name="files_selected_count">%1$d seçili</string>
+    <string name="files_parent_folder">↑  Üst klasör</string>
+    <string name="files_empty_or_no_access">Bu klasör boş ya da erişim yok.</string>
+    <string name="action_send_kshare">K-Share ile gönder</string>
+    <string name="action_send_kshare_count">K-Share ile gönder (%1$d)</string>
+    <string name="action_delete_count">Sil (%1$d)</string>
+    <string name="action_clear_selection">Seçimi bırak</string>
+    <string name="delete_confirm_single">Silinsin mi?</string>
+    <string name="delete_confirm_multi">%1$d öğe silinsin mi?</string>
+    <string name="delete_confirm_multi_body">Seçili öğeler kalıcı olarak silinir.</string>
+    <string name="error_delete_failed">Silinemedi</string>
+    <string name="error_rename_failed">Ad değiştirilemedi</string>
+    <string name="file_folder">Klasör</string>
+    <string name="action_install">Yükle</string>
+    <string name="action_open">Aç</string>
+    <string name="action_share">Paylaş</string>
+
+    <!-- Ayarlar ve Hakkında -->
     <string name="settings_title">Ayarlar</string>
     <string name="settings_section_appearance">Görünüm</string>
     <string name="settings_theme">Tema</string>
-    <string name="settings_theme_system">Sistem</string>
-    <string name="settings_theme_light">Açık</string>
-    <string name="settings_theme_dark">Koyu</string>
+    <string name="theme_system">Sistem</string>
+    <string name="theme_light">Açık</string>
+    <string name="theme_dark">Koyu</string>
     <string name="settings_dynamic_color">Dinamik renk</string>
     <string name="settings_dynamic_color_summary">Renkleri duvar kağıdından al</string>
     <string name="settings_amoled_black">Saf siyah (AMOLED)</string>
     <string name="settings_amoled_black_summary">Koyu temada arka planı tam siyah yap</string>
-
     <string name="settings_section_transfer">Aktarım</string>
     <string name="settings_device_name">Cihaz adı</string>
     <string name="settings_auto_accept">Gelenleri otomatik kabul et</string>
@@ -42,83 +104,18 @@
     <string name="settings_permissions_missing">Bazı izinler eksik, dokun ve ver</string>
     <string name="settings_save_location">Kayıt konumu</string>
     <string name="settings_save_location_summary">Alınan dosyalar İndirilenler/K-Share klasörüne kaydedilir</string>
-
     <string name="settings_section_about">Hakkında</string>
-    <string name="settings_version">Sürüm %1$s (\%2$d)</string>
-    <string name="settings_tagline">Telefon ve saat arasında hızlı, internetsiz dosya aktarımı.</string>
-    <string name="settings_developer">Geliştirici</string>
-    <string name="settings_source_code">Kaynak kodu</string>
-    <string name="settings_source_code_summary">GitHub\'da görüntüle</string>
-    <string name="settings_report_issue">Sorun bildir / öneri</string>
-    <string name="settings_privacy">Gizlilik</string>
-    <string name="settings_privacy_summary">Verilerin nereye gittiği</string>
-    <string name="settings_open_source_licenses">Açık kaynak lisansları</string>
-    <string name="settings_license">Lisans</string>
-    <string name="settings_license_name">GNU GPLv3</string>
-
-    <string name="dialog_privacy_body">K-Share hesap, reklam, analiz ya da izleme içermez ve internet üzerinden hiçbir veri göndermez.\n\nDosyalar iki cihaz arasında doğrudan aktarılır (Google Nearby Connections ve yerel Wi-Fi). Hiçbir sunucuya uğramaz, bulutta saklanmaz.\n\nKonum izni yalnızca Android\'in yakındaki cihazları taramasına izin vermek için istenir; konumun kaydedilmez ya da paylaşılmaz.\n\nAlınan dosyalar İndirilenler/K-Share klasörüne kaydedilir.</string>
-    <string name="dialog_licenses_body">K-Share GNU GPLv3 lisanslıdır.\n\nKullanılan bileşenler:\n\n• Jetpack Compose ve Material 3 (Apache 2.0)\n• Wear Compose (Apache 2.0)\n• AndroidX Core, Lifecycle, Activity, Graphics Shapes (Apache 2.0)\n• Kotlin ve Kotlin Coroutines (Apache 2.0)\n• Google Play Hizmetleri, Nearby Connections (Google Play Hizmetleri Şartları)</string>
-
-    <!-- PhoneApp -->
-    <string name="subtitle_send">Yakındaki cihaza gönder</string>
-    <string name="subtitle_visible">Görünürsün: %1$s</string>
-    <string name="subtitle_files">Dosya yöneticisi</string>
-    <string name="tab_send">Gönder</string>
-    <string name="tab_receive">Al</string>
-    <string name="tab_files">Dosyalar</string>
-    <string name="action_pick_files">Dosya seç</string>
-    <string name="action_add_files">Dosya ekle</string>
-    <string name="action_cancel_transfer">İptal et</string>
-    <string name="perm_nearby_rationale">Yakındaki cihazları bulmak için izin gerekli</string>
-    <string name="action_grant_permission">İzin ver</string>
-    <string name="action_new_transfer">Yeni gönderim</string>
-    <string name="incoming_title">%1$s dosya göndermek istiyor</string>
-    <string name="incoming_code">Eşleşme kodu: %1$s</string>
-    <string name="action_accept">Kabul et</string>
-    <string name="action_decline">Reddet</string>
-    <string name="received_header">Alınanlar</string>
-    <string name="transfer_waiting">Bekleniyor…</string>
-    <string name="transfer_done_open">%1$s  •  Tamamlandı  •  Dokun: aç</string>
-    <string name="transfer_progress">%1$s / %2$s  •  \%\%\%3$d</string>
-    <string name="dialog_device_name_hint">Diğer cihazlarda bu adla görünürsün.</string>
-    <string name="slow_hint_body">Bluetooth ile gidiyor, yavaş. İki cihazda da Wi-Fi\'yi kapatıp tekrar aç ve aynı ağa bağla.</string>
-    <string name="action_open_wifi_settings">Wi-Fi ayarlarını aç</string>
-
-    <!-- PeerStage -->
-    <string name="stage_searching">Cihaz aranıyor…</string>
-    <string name="stage_not_found">Cihaz bulunamadı</string>
-    <string name="stage_pick_device">Bir cihaz seç</string>
-    <string name="stage_connecting">%1$s\nBağlanıyor…</string>
-    <string name="stage_sending">%1$s\nGönderiliyor \%\%\%2$d</string>
-    <string name="stage_done_one">%1$s\nGönderildi (1 dosya)</string>
-    <string name="stage_done_many">%1$s\nGönderildi (\%2$d dosya)</string>
-
-    <!-- FileManager -->
-    <string name="files_access_rationale">Tüm dosyaları görmek için erişim izni gerekli</string>
-    <string name="action_grant_access">Erişim ver</string>
-    <string name="chip_storage">Depolama</string>
-    <string name="chip_downloads">İndirilenler</string>
-    <string name="chip_camera">Kamera</string>
-    <string name="chip_documents">Belgeler</string>
-    <string name="files_selected_count">%1$d seçili</string>
-    <string name="files_parent_folder">↑  Üst klasör</string>
-    <string name="files_empty_or_no_access">Bu klasör boş ya da erişim yok.</string>
-    <string name="action_send_with_kshare">K-Share ile gönder</string>
-    <string name="action_send_with_kshare_count">K-Share ile gönder (%1$d)</string>
-    <string name="action_delete_count">Sil (%1$d)</string>
-    <string name="action_clear_selection">Seçimi bırak</string>
-    <string name="dialog_delete_one_title">Silinsin mi?</string>
-    <string name="dialog_delete_many_title">%1$d öğe silinsin mi?</string>
-    <string name="dialog_delete_many_body">Seçili öğeler kalıcı olarak silinir.</string>
-    <string name="error_delete_failed">Silinemedi</string>
-    <string name="error_rename_failed">Ad değiştirilemedi</string>
-    <string name="label_folder">Klasör</string>
-    <string name="action_install">Yükle</string>
-    <string name="action_open">Aç</string>
-    <string name="action_share">Paylaş</string>
-
-    <!-- SelectedBar -->
-    <string name="selected_one_file">1 dosya seçildi</string>
-    <string name="selected_many_files">%1$d dosya seçildi</string>
-    <string name="selected_bar_hint">Dokun: önizle  •  Basılı tut: kaldır</string>
+    <string name="about_version">Sürüm %1$s (%2$d)</string>
+    <string name="about_tagline">Telefon ve saat arasında hızlı, internetsiz dosya aktarımı.</string>
+    <string name="about_developer">Geliştirici</string>
+    <string name="about_source_code">Kaynak kodu</string>
+    <string name="about_view_github">GitHub\'da görüntüle</string>
+    <string name="about_issues">Sorun bildir / öneri</string>
+    <string name="about_privacy">Gizlilik</string>
+    <string name="about_privacy_summary">Verilerin nereye gittiği</string>
+    <string name="about_open_source_licenses">Açık kaynak lisansları</string>
+    <string name="about_license">Lisans</string>
+    <string name="about_license_value">GNU GPLv3</string>
+    <string name="privacy_dialog_text">K-Share hesap, reklam, analiz ya da izleme içermez ve internet üzerinden hiçbir veri göndermez.\n\nDosyalar iki cihaz arasında doğrudan aktarılır (Google Nearby Connections ve yerel Wi-Fi). Hiçbir sunucuya uğramaz, bulutta saklanmaz.\n\nKonum izni yalnızca Android\'in yakındaki cihazları taramasına izin vermek için istenir; konumun kaydedilmez ya da paylaşılmaz.\n\nAlınan dosyalar İndirilenler/K-Share klasörüne kaydedilir.</string>
+    <string name="licenses_dialog_text">K-Share, GNU GPLv3 lisanslıdır.\n\nKullanılan bileşenler:\n\n• Jetpack Compose ve Material 3 (Apache 2.0)\n• Wear Compose (Apache 2.0)\n• AndroidX Core, Lifecycle, Activity, Graphics Shapes (Apache 2.0)\n• Kotlin ve Kotlin Coroutines (Apache 2.0)\n• Google Play Hizmetleri, Nearby Connections (Google Play Hizmetleri Şartları)</string>
 </resources>
