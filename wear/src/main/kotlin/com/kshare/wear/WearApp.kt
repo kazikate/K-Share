@@ -10,6 +10,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
@@ -131,6 +132,7 @@ import com.kshare.core.FileBrowser
 import com.kshare.core.FileEntry
 import com.kshare.core.FileStore
 import com.kshare.core.IncomingRequest
+import com.kshare.core.InstallSource
 import com.kshare.core.KSharePermissions
 import com.kshare.core.KShareViewModel
 import com.kshare.core.Peer
@@ -189,6 +191,7 @@ fun WearApp(vm: KShareViewModel) {
     var screen by remember { mutableStateOf(Screen.Home) }
     var granted by remember { mutableStateOf(KSharePermissions.granted(ctx)) }
     var resumeTick by remember { mutableIntStateOf(0) }
+    var installSource by remember { mutableStateOf<InstallSource?>(null) }
 
     val permLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
@@ -211,50 +214,71 @@ fun WearApp(vm: KShareViewModel) {
         if (idle && screen == Screen.Receive) vm.startReceiving()
     }
 
-    BackHandler(enabled = screen != Screen.Home) {
+    BackHandler(enabled = screen != Screen.Home && installSource == null) {
         vm.stop()
         screen = Screen.Home
     }
 
     // timeText = {} → üstteki saat/durum çubuğu kalkar
     AppScaffold(timeText = {}) {
-        SlideSwitch(target = screen, depth = { depthOf(it) }) { s ->
-            when (s) {
-                Screen.Home -> HomeScreen(
-                    name = name,
-                    onSend = { vm.clearSelected(); screen = Screen.Pick },
-                    onReceive = { screen = Screen.Receive },
-                    onFiles = { screen = Screen.Files },
-                    onName = { screen = Screen.Name },
-                )
-                Screen.Pick -> PickScreen(
-                    selected = selected,
-                    onToggle = vm::toggle,
-                    onNext = { screen = Screen.Peers },
-                )
-                Screen.Peers -> PeersScreen(
-                    state = state,
-                    onPick = vm::sendTo,
-                    onRetry = { vm.startSending() },
-                    onDone = { vm.stop(); vm.clearSelected(); screen = Screen.Home },
-                    onCancel = vm::cancel,
-                    onBack = { vm.stop(); screen = Screen.Home },
-                )
-                Screen.Receive -> ReceiveScreen(
-                    state = state,
-                    name = name,
-                    onAccept = vm::accept,
-                    onDecline = vm::decline,
-                    onCancel = vm::cancel,
-                )
-                Screen.Files -> FilesScreen(
-                    onSendUris = { uris -> vm.setSelected(uris); screen = Screen.Peers },
-                )
-                Screen.Name -> NameScreen(
-                    current = name,
-                    onSave = { vm.setDeviceName(it); screen = Screen.Home },
-                    onReset = { vm.resetDeviceName(); screen = Screen.Home },
-                )
+        Box(Modifier.fillMaxSize()) {
+            SlideSwitch(target = screen, depth = { depthOf(it) }) { s ->
+                when (s) {
+                    Screen.Home -> HomeScreen(
+                        name = name,
+                        onSend = { vm.clearSelected(); screen = Screen.Pick },
+                        onReceive = { screen = Screen.Receive },
+                        onFiles = { screen = Screen.Files },
+                        onName = { screen = Screen.Name },
+                    )
+                    Screen.Pick -> PickScreen(
+                        selected = selected,
+                        onToggle = vm::toggle,
+                        onNext = { screen = Screen.Peers },
+                    )
+                    Screen.Peers -> PeersScreen(
+                        state = state,
+                        onPick = vm::sendTo,
+                        onRetry = { vm.startSending() },
+                        onDone = { vm.stop(); vm.clearSelected(); screen = Screen.Home },
+                        onCancel = vm::cancel,
+                        onBack = { vm.stop(); screen = Screen.Home },
+                    )
+                    Screen.Receive -> ReceiveScreen(
+                        state = state,
+                        name = name,
+                        onAccept = vm::accept,
+                        onDecline = vm::decline,
+                        onCancel = vm::cancel,
+                        onInstall = { installSource = it },
+                    )
+                    Screen.Files -> FilesScreen(
+                        onSendUris = { uris -> vm.setSelected(uris); screen = Screen.Peers },
+                        onInstall = { installSource = it },
+                    )
+                    Screen.Name -> NameScreen(
+                        current = name,
+                        onSave = { vm.setDeviceName(it); screen = Screen.Home },
+                        onReset = { vm.resetDeviceName(); screen = Screen.Home },
+                    )
+                }
+            }
+
+            // M3 Expressive dahili APK/APKS/XAPK/APKM yükleyici katmanı
+            AnimatedVisibility(
+                visible = installSource != null,
+                enter = fadeIn(tween(240)) + scaleIn(
+                    animationSpec = spring(dampingRatio = 0.65f, stiffness = 320f),
+                    initialScale = 0.86f,
+                ),
+                exit = fadeOut(tween(180)) + scaleOut(targetScale = 0.88f),
+            ) {
+                installSource?.let { src ->
+                    WearInstallerScreen(
+                        source = src,
+                        onDismiss = { installSource = null },
+                    )
+                }
             }
         }
     }
@@ -399,7 +423,7 @@ private fun TransformingLazyColumnItemScope.KButton(
 }
 
 @Composable
-private fun RoundIconButton(
+internal fun RoundIconButton(
     icon: ImageVector,
     desc: String,
     container: Color,
@@ -420,7 +444,11 @@ private fun RoundIconButton(
 }
 
 @Composable
-private fun TransformingLazyColumnItemScope.FilePill(spec: TransformationSpec, t: TransferItem) {
+private fun TransformingLazyColumnItemScope.FilePill(
+    spec: TransformationSpec,
+    t: TransferItem,
+    onInstall: (InstallSource) -> Unit,
+) {
     val ctx = LocalContext.current
     val thumb by produceState<Bitmap?>(initialValue = null, t.uri) {
         val u = t.uri
@@ -439,8 +467,13 @@ private fun TransformingLazyColumnItemScope.FilePill(spec: TransformationSpec, t
         onClick = {
             val u = t.uri
             if (t.finished && !t.sending && u != null) {
-                FileActions.openUri(ctx, Uri.parse(u), t.name)?.let {
-                    Toast.makeText(ctx, it, Toast.LENGTH_LONG).show()
+                val parsedUri = Uri.parse(u)
+                if (FileActions.isInstallable(t.name)) {
+                    onInstall(InstallSource(name = t.name, uri = parsedUri))
+                } else {
+                    FileActions.openUri(ctx, parsedUri, t.name)?.let {
+                        Toast.makeText(ctx, it, Toast.LENGTH_LONG).show()
+                    }
                 }
             }
         },
@@ -497,7 +530,11 @@ private fun TransformingLazyColumnItemScope.FilePill(spec: TransformationSpec, t
 }
 
 @Composable
-private fun TransferView(live: ShareState, onCancel: () -> Unit) {
+private fun TransferView(
+    live: ShareState,
+    onCancel: () -> Unit,
+    onInstall: (InstallSource) -> Unit,
+) {
     val ctx = LocalContext.current
     val state = rememberThrottled(live, 200L)
     val listState = rememberTransformingLazyColumnState()
@@ -542,7 +579,7 @@ private fun TransferView(live: ShareState, onCancel: () -> Unit) {
             ListScreen(edgeButton = wifi, listState = listState, trailingSpace = 0.dp) { spec ->
                 item { KHeader(spec, headerText) }
                 for (t in state.transfers) {
-                    item(key = t.id) { FilePill(spec, t) }
+                    item(key = t.id) { FilePill(spec, t, onInstall) }
                 }
                 if (state.isSlow && active) {
                     item {
@@ -779,11 +816,6 @@ private fun PeersScreen(
     }
 }
 
-/**
- * Birden fazla cihaz bulunduğunda ikonlu yatay sayfa görünümü.
- * Üstte sabit "Cihaz seç" başlığı, sağ kenarda kavisli gösterge bulunur;
- * parmakla kaydırmaya ek olarak Samsung saatlerde kenar/bezel çevirmeyi destekler.
- */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MultiPeerPager(
@@ -870,7 +902,6 @@ private fun MultiPeerPager(
             )
         }
 
-        // Üstte sabit başlık: sayfalar kayarken yerinden kıpırdamaz
         Text(
             text = stringResource(R.string.pick_device),
             style = MaterialTheme.typography.labelMedium,
@@ -945,7 +976,6 @@ private fun PeerPagerTile(
     }
 }
 
-/** Sağ kenarda kavisli sayfa göstergesi: 6 cihaza kadar noktalar, sonrasında kaydırma çubuğu. */
 @Composable
 private fun CurvedPageIndicator(
     count: Int,
@@ -1146,6 +1176,7 @@ private fun ReceiveScreen(
     onAccept: () -> Unit,
     onDecline: () -> Unit,
     onCancel: () -> Unit,
+    onInstall: (InstallSource) -> Unit,
 ) {
     val inc = state.incoming
     val hasTransfers = state.transfers.isNotEmpty()
@@ -1175,7 +1206,7 @@ private fun ReceiveScreen(
             enter = fadeIn(tween(350, delayMillis = 150)) +
                 scaleIn(animationSpec = tween(350, delayMillis = 150), initialScale = 0.85f),
             exit = fadeOut(),
-        ) { TransferView(live = state, onCancel = onCancel) }
+        ) { TransferView(live = state, onCancel = onCancel, onInstall = onInstall) }
     }
 }
 
@@ -1264,7 +1295,10 @@ private fun BoxScope.IncomingButtons(inc: IncomingRequest?, onAccept: () -> Unit
 private data class FNav(val dir: File, val detail: File?, val actions: Boolean = false)
 
 @Composable
-private fun FilesScreen(onSendUris: (List<Uri>) -> Unit) {
+private fun FilesScreen(
+    onSendUris: (List<Uri>) -> Unit,
+    onInstall: (InstallSource) -> Unit,
+) {
     val ctx = LocalContext.current
     val scheme = MaterialTheme.colorScheme
     val root = remember { FileBrowser.root }
@@ -1374,7 +1408,7 @@ private fun FilesScreen(onSendUris: (List<Uri>) -> Unit) {
                     }
                 }
                 d != null -> {
-                    val isApk = d.name.endsWith(".apk", ignoreCase = true)
+                    val isPkg = FileActions.isInstallable(d.name)
                     ListScreen { spec ->
                         item { KHeader(spec, stringResource(R.string.header_file)) }
                         item {
@@ -1384,10 +1418,14 @@ private fun FilesScreen(onSendUris: (List<Uri>) -> Unit) {
                             KButton(
                                 spec,
                                 onClick = {
-                                    FileActions.open(ctx, d)?.let { Toast.makeText(ctx, it, Toast.LENGTH_LONG).show() }
+                                    if (isPkg) {
+                                        onInstall(InstallSource(name = d.name, file = d))
+                                    } else {
+                                        FileActions.open(ctx, d)?.let { Toast.makeText(ctx, it, Toast.LENGTH_LONG).show() }
+                                    }
                                 },
                                 icon = { Icon(Icons.Filled.Check, contentDescription = null) },
-                                label = { Text(stringResource(if (isApk) R.string.action_install else R.string.action_open)) },
+                                label = { Text(stringResource(if (isPkg) R.string.action_install else R.string.action_open)) },
                             )
                         }
                         item {
