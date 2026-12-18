@@ -164,6 +164,8 @@ fun WearApp(vm: KShareViewModel) {
     val name by vm.deviceNameFlow.collectAsStateWithLifecycle()
     var screen by remember { mutableStateOf(Screen.Home) }
     var showSplash by remember { mutableStateOf(true) }
+    // Başlığın giriş animasyonu uygulama açılışında yalnızca bir kez oynar (geri dönüşlerde/kaydırmada oynamaz)
+    var homeIntroDone by remember { mutableStateOf(false) }
     var granted by remember { mutableStateOf(KSharePermissions.granted(ctx)) }
     var resumeTick by remember { mutableIntStateOf(0) }
     var installSource by remember { mutableStateOf<InstallSource?>(null) }
@@ -173,7 +175,7 @@ fun WearApp(vm: KShareViewModel) {
     ) { granted = KSharePermissions.granted(ctx) }
 
     LaunchedEffect(Unit) {
-        delay(950)
+        delay(1150)
         showSplash = false
     }
 
@@ -209,6 +211,9 @@ fun WearApp(vm: KShareViewModel) {
                     onReceive = { screen = Screen.Receive },
                     onFiles = { screen = Screen.Files },
                     onName = { screen = Screen.Name },
+                    playIntro = !homeIntroDone,
+                    introStarted = !showSplash,
+                    onIntroStarted = { homeIntroDone = true },
                 )
             } else {
                 key(screen) {
@@ -289,54 +294,14 @@ fun WearApp(vm: KShareViewModel) {
                 }
             }
 
-            // Dönen yıldız rozetli M3 Expressive splash ekranı
+            // Sistem splash'i görünmez; uygulamanın kendi splash'i ilk kareden itibaren gösterilir
             AnimatedVisibility(
                 visible = showSplash,
                 enter = EnterTransition.None,
-                exit = fadeOut(tween(340)) + scaleOut(tween(340), targetScale = 0.90f),
+                exit = fadeOut(tween(320)),
             ) {
-                WearSplashOverlay()
+                KShareSplash()
             }
-        }
-    }
-}
-
-@Composable
-private fun WearSplashOverlay() {
-    val scheme = MaterialTheme.colorScheme
-    val spinTransition = rememberInfiniteTransition(label = "wearSplashSpin")
-    val spin by spinTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(durationMillis = 2200, easing = LinearEasing)),
-        label = "spin",
-    )
-    val pop = remember { Animatable(0.75f) }
-    LaunchedEffect(Unit) {
-        pop.animateTo(1f, spring(dampingRatio = 0.55f, stiffness = 340f))
-    }
-    val shape = remember { PolygonShape(badgePolygon) }
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(scheme.background),
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(
-            modifier = Modifier
-                .size(104.dp)
-                .graphicsLayer { scaleX = pop.value; scaleY = pop.value },
-            contentAlignment = Alignment.Center,
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer { rotationZ = spin }
-                    .clip(shape)
-                    .background(scheme.primaryContainer),
-            )
-            AppGlyph(54.dp, scheme.onPrimaryContainer)
         }
     }
 }
@@ -407,7 +372,12 @@ private val HomeTopGap = 17.dp
 private val TitleBottomGap = 3.dp
 
 @Composable
-private fun TransformingLazyColumnItemScope.KTitle(@Suppress("UNUSED_PARAMETER") spec: TransformationSpec) {
+private fun TransformingLazyColumnItemScope.KTitle(
+    @Suppress("UNUSED_PARAMETER") spec: TransformationSpec,
+    playIntro: Boolean,
+    start: Boolean,
+    onStarted: () -> Unit,
+) {
     val scheme = MaterialTheme.colorScheme
     val ctx = LocalContext.current
     val ver = remember {
@@ -417,11 +387,16 @@ private fun TransformingLazyColumnItemScope.KTitle(@Suppress("UNUSED_PARAMETER")
             ""
         }
     }
-    val spin = remember { Animatable(-120f) }
-    val pop = remember { Animatable(0.6f) }
-    LaunchedEffect(Unit) {
-        launch { spin.animateTo(0f, spring(dampingRatio = 0.5f, stiffness = 120f)) }
-        pop.animateTo(1f, spring(dampingRatio = 0.45f, stiffness = 300f))
+    // İlk kompozisyondaki karar sabitlenir: arka plandaki/yeniden kurulan ana ekranlar animasyonsuz, son halinde çizilir
+    val willPlay = remember { playIntro }
+    val spin = remember { Animatable(if (willPlay) -120f else 0f) }
+    val pop = remember { Animatable(if (willPlay) 0.6f else 1f) }
+    LaunchedEffect(start) {
+        if (willPlay && start) {
+            onStarted()
+            launch { spin.animateTo(0f, spring(dampingRatio = 0.5f, stiffness = 120f)) }
+            pop.animateTo(1f, spring(dampingRatio = 0.45f, stiffness = 300f))
+        }
     }
     Box(
         Modifier.fillMaxWidth().padding(bottom = TitleBottomGap),
@@ -706,9 +681,12 @@ private fun HomeScreen(
     onReceive: () -> Unit,
     onFiles: () -> Unit,
     onName: () -> Unit,
+    playIntro: Boolean = false,
+    introStarted: Boolean = true,
+    onIntroStarted: () -> Unit = {},
 ) {
     ListScreen(topPadding = HomeTopGap) { spec ->
-        item { KTitle(spec) }
+        item { KTitle(spec, playIntro, introStarted, onIntroStarted) }
         item {
             KButton(
                 spec, onClick = onSend,
