@@ -164,6 +164,18 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings) {
         else -> Phase.Searching
     }
 
+    // Reddedilme veya bağlantı hatasında seçili cihaz merkezde 5 sn hata metniyle bekler, sonra yerine oturur
+    var errorExpired by remember(state.error, chosen) { mutableStateOf(false) }
+    LaunchedEffect(state.error, chosen, phase, tab) {
+        if (tab == Tab.Send && state.error != null && chosen != null && phase == Phase.Found) {
+            delay(5_000)
+            errorExpired = true
+            chosen = null
+        }
+    }
+    val holdingError = state.error != null && chosen != null && !errorExpired
+    val stageError = if (errorExpired) null else state.error
+
     fun restartSearch() {
         chosen = null
         vm.startSending()
@@ -312,6 +324,8 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings) {
                                     progress = state.overall,
                                     sentCount = state.sentCount,
                                     needsFiles = selected.isEmpty(),
+                                    error = stageError,
+                                    holdingError = holdingError,
                                     onPeer = { p ->
                                         if (selected.isEmpty()) {
                                             pendingPeer = p
@@ -324,9 +338,6 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings) {
                                     onRetry = { restartSearch() },
                                     modifier = Modifier.fillMaxWidth().heightIn(min = minStageHeight),
                                 )
-                            }
-                            state.error?.let { err ->
-                                item { Text(err, color = MaterialTheme.colorScheme.error) }
                             }
                             if (state.isSlow && (phase == Phase.Connecting || phase == Phase.Sending)) {
                                 item { SlowHint() }
