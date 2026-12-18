@@ -182,4 +182,5 @@ Found a bug or have a feature request? Open an issue on the [Issues](https://git
 
 * **Developer:** [@kazikate](https://github.com/kazikate)
 * **Built with:** [Google Nearby Connections](https://developers.google.com/nearby/connections/overview) · [Jetpack Compose](https://developer.android.com/jetpack/compose) · [Material 3](https://m3.material.io/) · [Wear Compose](https://developer.android.com/training/wearables/compose) · [AndroidX Graphics Shapes](https://developer.android.com/jetpack/androidx/releases/graphics)
-* **License:** [MIT](LICENSE) © 2026 kazikate
+* **License:** [GNU GPLv3](LICENSE) © 2026 kazikate
+
