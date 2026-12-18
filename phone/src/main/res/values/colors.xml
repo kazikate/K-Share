@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Pencere/splash zemini: Compose temasının arka planıyla aynı olmalı (geçişte renk atlaması olmasın) -->
-    <color name="splash_bg">#FFFBFE</color>
+    <color name="splash_background">#FFFFFBFE</color>
+    <color name="splash_badge">#FFEADDFF</color>
+    <color name="splash_glyph">#FF21005D</color>
 </resources>

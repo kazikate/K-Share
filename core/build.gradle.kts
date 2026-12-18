@@ -13,6 +13,7 @@ kotlin { jvmToolchain(17) }
 
 dependencies {
     implementation(libs.androidx.core.ktx)
+    api(libs.androidx.core.splashscreen)
     api(libs.play.services.nearby)
     api(libs.androidx.lifecycle.viewmodel)
     api(libs.kotlinx.coroutines.android)

@@ -157,15 +157,12 @@ private enum class Screen { Home, Pick, Peers, Receive, Files, Name }
 private val Emphasized = CubicBezierEasing(0.2f, 0f, 0f, 1f)
 
 @Composable
-fun WearApp(vm: KShareViewModel) {
+fun WearApp(vm: KShareViewModel, onReady: () -> Unit = {}) {
     val ctx = LocalContext.current
     val state by vm.state.collectAsStateWithLifecycle()
     val selected by vm.selected.collectAsStateWithLifecycle()
     val name by vm.deviceNameFlow.collectAsStateWithLifecycle()
     var screen by remember { mutableStateOf(Screen.Home) }
-    var showSplash by remember { mutableStateOf(true) }
-    // Başlığın giriş animasyonu uygulama açılışında yalnızca bir kez oynar (geri dönüşlerde/kaydırmada oynamaz)
-    var homeIntroDone by remember { mutableStateOf(false) }
     var granted by remember { mutableStateOf(KSharePermissions.granted(ctx)) }
     var resumeTick by remember { mutableIntStateOf(0) }
     var installSource by remember { mutableStateOf<InstallSource?>(null) }
@@ -174,10 +171,8 @@ fun WearApp(vm: KShareViewModel) {
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { granted = KSharePermissions.granted(ctx) }
 
-    LaunchedEffect(Unit) {
-        delay(1150)
-        showSplash = false
-    }
+    // İlk kompozisyon tamamlandı: sistem splash ekranı kalkabilir
+    LaunchedEffect(Unit) { onReady() }
 
     LaunchedEffect(Unit) {
         if (!granted) permLauncher.launch(KSharePermissions.required() + mediaPermissions())
@@ -211,9 +206,6 @@ fun WearApp(vm: KShareViewModel) {
                     onReceive = { screen = Screen.Receive },
                     onFiles = { screen = Screen.Files },
                     onName = { screen = Screen.Name },
-                    playIntro = !homeIntroDone,
-                    introStarted = !showSplash,
-                    onIntroStarted = { homeIntroDone = true },
                 )
             } else {
                 key(screen) {
@@ -293,15 +285,6 @@ fun WearApp(vm: KShareViewModel) {
                     }
                 }
             }
-
-            // Sistem splash'i görünmez; uygulamanın kendi splash'i ilk kareden itibaren gösterilir
-            AnimatedVisibility(
-                visible = showSplash,
-                enter = EnterTransition.None,
-                exit = fadeOut(tween(320)),
-            ) {
-                KShareSplash()
-            }
         }
     }
 }
@@ -372,12 +355,7 @@ private val HomeTopGap = 17.dp
 private val TitleBottomGap = 3.dp
 
 @Composable
-private fun TransformingLazyColumnItemScope.KTitle(
-    @Suppress("UNUSED_PARAMETER") spec: TransformationSpec,
-    playIntro: Boolean,
-    start: Boolean,
-    onStarted: () -> Unit,
-) {
+private fun TransformingLazyColumnItemScope.KTitle(@Suppress("UNUSED_PARAMETER") spec: TransformationSpec) {
     val scheme = MaterialTheme.colorScheme
     val ctx = LocalContext.current
     val ver = remember {
@@ -387,16 +365,11 @@ private fun TransformingLazyColumnItemScope.KTitle(
             ""
         }
     }
-    // İlk kompozisyondaki karar sabitlenir: arka plandaki/yeniden kurulan ana ekranlar animasyonsuz, son halinde çizilir
-    val willPlay = remember { playIntro }
-    val spin = remember { Animatable(if (willPlay) -120f else 0f) }
-    val pop = remember { Animatable(if (willPlay) 0.6f else 1f) }
-    LaunchedEffect(start) {
-        if (willPlay && start) {
-            onStarted()
-            launch { spin.animateTo(0f, spring(dampingRatio = 0.5f, stiffness = 120f)) }
-            pop.animateTo(1f, spring(dampingRatio = 0.45f, stiffness = 300f))
-        }
+    val spin = remember { Animatable(-120f) }
+    val pop = remember { Animatable(0.6f) }
+    LaunchedEffect(Unit) {
+        launch { spin.animateTo(0f, spring(dampingRatio = 0.5f, stiffness = 120f)) }
+        pop.animateTo(1f, spring(dampingRatio = 0.45f, stiffness = 300f))
     }
     Box(
         Modifier.fillMaxWidth().padding(bottom = TitleBottomGap),
@@ -681,12 +654,9 @@ private fun HomeScreen(
     onReceive: () -> Unit,
     onFiles: () -> Unit,
     onName: () -> Unit,
-    playIntro: Boolean = false,
-    introStarted: Boolean = true,
-    onIntroStarted: () -> Unit = {},
 ) {
     ListScreen(topPadding = HomeTopGap) { spec ->
-        item { KTitle(spec, playIntro, introStarted, onIntroStarted) }
+        item { KTitle(spec) }
         item {
             KButton(
                 spec, onClick = onSend,

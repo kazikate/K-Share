@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Dinamik renkli açık temanın arka planı -->
-    <color name="splash_bg">@android:color/system_neutral1_10</color>
+    <color name="splash_background">@android:color/system_neutral1_10</color>
+    <color name="splash_badge">@android:color/system_accent1_100</color>
+    <color name="splash_glyph">@android:color/system_accent1_900</color>
 </resources>

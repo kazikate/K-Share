@@ -47,13 +47,16 @@ import androidx.wear.compose.material3.Text
 import com.kshare.core.KSharePermissions
 import com.kshare.core.KShareViewModel
 import com.kshare.core.ShareState
+import com.kshare.core.SplashGate
 import com.kshare.core.Stage
+import com.kshare.core.installKShareSplash
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 class MainActivity : ComponentActivity() {
     private val vm: KShareViewModel by viewModels()
+    private val splashGate = SplashGate()
 
     /** Saat kısık (AOD / ambient) moddayken true. */
     private var ambient by mutableStateOf(false)
@@ -80,6 +83,8 @@ class MainActivity : ComponentActivity() {
     private val ambientObserver = AmbientLifecycleObserver(this, ambientCallback)
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Sistem splash ekranı: ilk kare hazır olana kadar görünür kalır
+        installKShareSplash(splashGate)
         super.onCreate(savedInstanceState)
         lifecycle.addObserver(ambientObserver)
 
@@ -108,7 +113,7 @@ class MainActivity : ComponentActivity() {
                 }
 
                 Box(Modifier.fillMaxSize()) {
-                    WearApp(vm)
+                    WearApp(vm, onReady = splashGate::release)
                     if (ambient) {
                         AmbientScreen(
                             state = state,
