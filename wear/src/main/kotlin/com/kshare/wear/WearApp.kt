@@ -12,6 +12,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
@@ -25,7 +26,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
@@ -67,7 +70,6 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -153,8 +155,49 @@ import kotlinx.coroutines.withContext
 
 private enum class Screen { Home, Pick, Peers, Receive, Files, Name }
 
+private fun depthOf(s: Screen): Int = when (s) {
+    Screen.Home -> 0
+    Screen.Peers -> 2
+    else -> 1
+}
+
+private class TransitionFlag(var skip: Boolean = false)
+
 /** M3'ün vurgulu (emphasized) yavaşlama eğrisi. */
 private val Emphasized = CubicBezierEasing(0.2f, 0f, 0f, 1f)
+
+/**
+ * İleri giderken sağdan, geri tuşuyla çıkarken soldan kayan geçiş.
+ * SwipeToDismiss ile çıkıldığında bayrağı aynı karede okuyup ikinci animasyonu tamamen atlar.
+ */
+@Composable
+private fun <T> SlideSwitch(
+    target: T,
+    depth: (T) -> Int,
+    flag: TransitionFlag? = null,
+    content: @Composable (T) -> Unit,
+) {
+    AnimatedContent(
+        targetState = target,
+        transitionSpec = {
+            if (flag?.skip == true) {
+                flag.skip = false
+                EnterTransition.None togetherWith ExitTransition.None
+            } else {
+                val forward = depth(targetState) >= depth(initialState)
+                val slide = tween<IntOffset>(durationMillis = 320, easing = Emphasized)
+                if (forward) {
+                    (slideInHorizontally(slide) { it / 3 } + fadeIn(tween(220))) togetherWith
+                        (slideOutHorizontally(slide) { -it / 3 } + fadeOut(tween(150)))
+                } else {
+                    (slideInHorizontally(slide) { -it / 3 } + fadeIn(tween(220))) togetherWith
+                        (slideOutHorizontally(slide) { it / 3 } + fadeOut(tween(150)))
+                }
+            }
+        },
+        label = "slideSwitch",
+    ) { content(it) }
+}
 
 @Composable
 fun WearApp(vm: KShareViewModel, onReady: () -> Unit = {}) {
@@ -163,6 +206,7 @@ fun WearApp(vm: KShareViewModel, onReady: () -> Unit = {}) {
     val selected by vm.selected.collectAsStateWithLifecycle()
     val name by vm.deviceNameFlow.collectAsStateWithLifecycle()
     var screen by remember { mutableStateOf(Screen.Home) }
+    val transitionFlag = remember { TransitionFlag() }
     var granted by remember { mutableStateOf(KSharePermissions.granted(ctx)) }
     var resumeTick by remember { mutableIntStateOf(0) }
     var installSource by remember { mutableStateOf<InstallSource?>(null) }
@@ -193,25 +237,44 @@ fun WearApp(vm: KShareViewModel, onReady: () -> Unit = {}) {
 
     BackHandler(enabled = screen != Screen.Home && installSource == null) {
         vm.stop()
+        transitionFlag.skip = false
         screen = Screen.Home
     }
 
     // timeText = {} → üstteki saat/durum çubuğu kalkar
     AppScaffold(timeText = {}) {
         Box(Modifier.fillMaxSize()) {
-            if (screen == Screen.Home) {
-                HomeScreen(
-                    name = name,
-                    onSend = { vm.clearSelected(); screen = Screen.Pick },
-                    onReceive = { screen = Screen.Receive },
-                    onFiles = { screen = Screen.Files },
-                    onName = { screen = Screen.Name },
-                )
-            } else {
-                key(screen) {
+            SlideSwitch(
+                target = screen,
+                depth = { depthOf(it) },
+                flag = transitionFlag,
+            ) { s ->
+                if (s == Screen.Home) {
+                    HomeScreen(
+                        name = name,
+                        onSend = {
+                            vm.clearSelected()
+                            transitionFlag.skip = false
+                            screen = Screen.Pick
+                        },
+                        onReceive = {
+                            transitionFlag.skip = false
+                            screen = Screen.Receive
+                        },
+                        onFiles = {
+                            transitionFlag.skip = false
+                            screen = Screen.Files
+                        },
+                        onName = {
+                            transitionFlag.skip = false
+                            screen = Screen.Name
+                        },
+                    )
+                } else {
                     BasicSwipeToDismissBox(
                         onDismissed = {
                             vm.stop()
+                            transitionFlag.skip = true
                             screen = Screen.Home
                         },
                         userSwipeEnabled = installSource == null,
@@ -225,19 +288,31 @@ fun WearApp(vm: KShareViewModel, onReady: () -> Unit = {}) {
                                 onName = {},
                             )
                         } else {
-                            when (screen) {
+                            when (s) {
                                 Screen.Pick -> PickScreen(
                                     selected = selected,
                                     onToggle = vm::toggle,
-                                    onNext = { screen = Screen.Peers },
+                                    onNext = {
+                                        transitionFlag.skip = false
+                                        screen = Screen.Peers
+                                    },
                                 )
                                 Screen.Peers -> PeersScreen(
                                     state = state,
                                     onPick = vm::sendTo,
                                     onRetry = { vm.startSending() },
-                                    onDone = { vm.stop(); vm.clearSelected(); screen = Screen.Home },
+                                    onDone = {
+                                        vm.stop()
+                                        vm.clearSelected()
+                                        transitionFlag.skip = false
+                                        screen = Screen.Home
+                                    },
                                     onCancel = vm::cancel,
-                                    onBack = { vm.stop(); screen = Screen.Home },
+                                    onBack = {
+                                        vm.stop()
+                                        transitionFlag.skip = false
+                                        screen = Screen.Home
+                                    },
                                 )
                                 Screen.Receive -> ReceiveScreen(
                                     state = state,
@@ -248,13 +323,25 @@ fun WearApp(vm: KShareViewModel, onReady: () -> Unit = {}) {
                                     onInstall = { installSource = it },
                                 )
                                 Screen.Files -> FilesScreen(
-                                    onSendUris = { uris -> vm.setSelected(uris); screen = Screen.Peers },
+                                    onSendUris = { uris ->
+                                        vm.setSelected(uris)
+                                        transitionFlag.skip = false
+                                        screen = Screen.Peers
+                                    },
                                     onInstall = { installSource = it },
                                 )
                                 Screen.Name -> NameScreen(
                                     current = name,
-                                    onSave = { vm.setDeviceName(it); screen = Screen.Home },
-                                    onReset = { vm.resetDeviceName(); screen = Screen.Home },
+                                    onSave = {
+                                        vm.setDeviceName(it)
+                                        transitionFlag.skip = false
+                                        screen = Screen.Home
+                                    },
+                                    onReset = {
+                                        vm.resetDeviceName()
+                                        transitionFlag.skip = false
+                                        screen = Screen.Home
+                                    },
                                 )
                                 Screen.Home -> Unit
                             }
@@ -1361,181 +1448,189 @@ private fun FilesScreen(
         }
     }
 
-    val d = nav.detail
     Box(Modifier.fillMaxSize()) {
-        when {
-            nav.actions -> ListScreen { spec ->
-                item { KHeader(spec, stringResource(R.string.files_selected_count, picked.size)) }
-                item {
-                    KButton(
-                        spec,
-                        onClick = {
-                            if (sendable.isEmpty()) {
-                                Toast.makeText(
-                                    ctx,
-                                    ctx.getString(R.string.error_cannot_send_folder),
-                                    Toast.LENGTH_SHORT,
-                                ).show()
-                            } else {
-                                onSendUris(sendable.map { Uri.fromFile(it.file) })
-                            }
-                        },
-                        icon = { Icon(Icons.Filled.Share, contentDescription = null) },
-                        secondary = {
-                            Text(
-                                if (sendable.size == 1) stringResource(R.string.file_count_one)
-                                else stringResource(R.string.file_count_many, sendable.size),
-                            )
-                        },
-                        label = { Text(stringResource(R.string.action_send_to_phone)) },
-                    )
-                }
-                item {
-                    KButton(
-                        spec, onClick = { deleteSelected() }, tonal = true,
-                        icon = { Icon(Icons.Filled.Delete, contentDescription = null) },
-                        label = { Text(stringResource(R.string.action_delete)) },
-                    )
-                }
-                item {
-                    KButton(
-                        spec,
-                        onClick = { selection = emptySet(); nav = nav.copy(actions = false) },
-                        tonal = true,
-                        label = { Text(stringResource(R.string.action_clear_selection)) },
-                    )
-                }
-            }
-            d != null -> {
-                val isPkg = FileActions.isInstallable(d.name)
-                ListScreen { spec ->
-                    item { KHeader(spec, stringResource(R.string.header_file)) }
-                    item {
-                        Text(d.name, textAlign = TextAlign.Center, maxLines = 3, modifier = Modifier.fillMaxWidth())
-                    }
+        SlideSwitch(
+            target = nav,
+            depth = { n ->
+                n.dir.absolutePath.removePrefix(root.absolutePath).count { it == '/' } * 3 +
+                    (if (n.detail != null) 1 else 0) + (if (n.actions) 1 else 0)
+            },
+        ) { n ->
+            val d = n.detail
+            when {
+                n.actions -> ListScreen { spec ->
+                    item { KHeader(spec, stringResource(R.string.files_selected_count, picked.size)) }
                     item {
                         KButton(
                             spec,
                             onClick = {
-                                if (isPkg) {
-                                    onInstall(InstallSource(name = d.name, file = d))
+                                if (sendable.isEmpty()) {
+                                    Toast.makeText(
+                                        ctx,
+                                        ctx.getString(R.string.error_cannot_send_folder),
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
                                 } else {
-                                    FileActions.open(ctx, d)?.let { Toast.makeText(ctx, it, Toast.LENGTH_LONG).show() }
+                                    onSendUris(sendable.map { Uri.fromFile(it.file) })
                                 }
                             },
-                            icon = { Icon(Icons.Filled.Check, contentDescription = null) },
-                            label = { Text(stringResource(if (isPkg) R.string.action_install else R.string.action_open)) },
-                        )
-                    }
-                    item {
-                        KButton(
-                            spec, onClick = { onSendUris(listOf(Uri.fromFile(d))) }, tonal = true,
                             icon = { Icon(Icons.Filled.Share, contentDescription = null) },
+                            secondary = {
+                                Text(
+                                    if (sendable.size == 1) stringResource(R.string.file_count_one)
+                                    else stringResource(R.string.file_count_many, sendable.size),
+                                )
+                            },
                             label = { Text(stringResource(R.string.action_send_to_phone)) },
                         )
                     }
                     item {
                         KButton(
-                            spec,
-                            onClick = {
-                                when (val r = FileBrowser.deleteOrRequest(ctx, d)) {
-                                    DeleteResult.Done -> {
-                                        nav = FNav(nav.dir, null)
-                                        tick++
-                                    }
-                                    DeleteResult.Failed ->
-                                        Toast.makeText(
-                                            ctx,
-                                            ctx.getString(R.string.error_delete_failed),
-                                            Toast.LENGTH_SHORT,
-                                        ).show()
-                                    is DeleteResult.NeedsConsent ->
-                                        consent.launch(IntentSenderRequest.Builder(r.sender).build())
-                                }
-                            },
-                            tonal = true,
+                            spec, onClick = { deleteSelected() }, tonal = true,
                             icon = { Icon(Icons.Filled.Delete, contentDescription = null) },
                             label = { Text(stringResource(R.string.action_delete)) },
                         )
                     }
-                }
-            }
-            else -> ListScreen { spec ->
-                item {
-                    KHeader(spec, if (nav.dir == root) stringResource(R.string.header_storage) else nav.dir.name)
-                }
-                if (!access) {
                     item {
                         KButton(
                             spec,
-                            onClick = {
-                                if (!FileBrowser.requestAccess(ctx)) {
-                                    Toast.makeText(
-                                        ctx,
-                                        ctx.getString(R.string.error_no_access_screen),
-                                        Toast.LENGTH_LONG,
-                                    ).show()
-                                }
-                            },
+                            onClick = { selection = emptySet(); nav = nav.copy(actions = false) },
                             tonal = true,
-                            icon = { Icon(Icons.Filled.Settings, contentDescription = null) },
-                            secondary = { Text(stringResource(R.string.action_grant_access_sub)) },
-                            label = { Text(stringResource(R.string.action_grant_access)) },
+                            label = { Text(stringResource(R.string.action_clear_selection)) },
                         )
                     }
                 }
-                if (nav.dir == root) {
-                    item {
-                        KButton(
-                            spec,
-                            onClick = { nav = FNav(File(root, "Download/K-Share"), null) },
-                            icon = { FolderGlyph() },
-                            secondary = { Text(stringResource(R.string.kshare_folder_sub)) },
-                            label = { Text(stringResource(R.string.kshare_folder)) },
-                        )
-                    }
-                }
-                val list = entries
-                if (list == null) {
-                    item {
-                        Text(
-                            stringResource(R.string.loading),
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                } else if (list.isEmpty()) {
-                    item {
-                        Text(
-                            stringResource(R.string.empty_or_no_access),
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                } else {
-                    for (e in list) {
-                        item(key = e.file.path) {
-                            val sel = e.file.path in selection
+                d != null -> {
+                    val isPkg = FileActions.isInstallable(d.name)
+                    ListScreen { spec ->
+                        item { KHeader(spec, stringResource(R.string.header_file)) }
+                        item {
+                            Text(d.name, textAlign = TextAlign.Center, maxLines = 3, modifier = Modifier.fillMaxWidth())
+                        }
+                        item {
                             KButton(
                                 spec,
                                 onClick = {
-                                    if (selection.isNotEmpty()) {
-                                        toggle(e.file.path)
+                                    if (isPkg) {
+                                        onInstall(InstallSource(name = d.name, file = d))
                                     } else {
-                                        nav = if (e.isDir) FNav(e.file, null) else FNav(nav.dir, e.file)
+                                        FileActions.open(ctx, d)?.let { Toast.makeText(ctx, it, Toast.LENGTH_LONG).show() }
                                     }
                                 },
-                                onLongClick = { toggle(e.file.path) },
-                                tonal = !sel,
-                                icon = { if (sel) Icon(Icons.Filled.Check, contentDescription = null) },
-                                secondary = {
-                                    Text(
-                                        if (e.isDir) stringResource(R.string.file_folder) else FileStore.sizeText(e.size),
-                                        maxLines = 1,
-                                    )
-                                },
-                                label = { Text(e.name, maxLines = 1) },
+                                icon = { Icon(Icons.Filled.Check, contentDescription = null) },
+                                label = { Text(stringResource(if (isPkg) R.string.action_install else R.string.action_open)) },
                             )
+                        }
+                        item {
+                            KButton(
+                                spec, onClick = { onSendUris(listOf(Uri.fromFile(d))) }, tonal = true,
+                                icon = { Icon(Icons.Filled.Share, contentDescription = null) },
+                                label = { Text(stringResource(R.string.action_send_to_phone)) },
+                            )
+                        }
+                        item {
+                            KButton(
+                                spec,
+                                onClick = {
+                                    when (val r = FileBrowser.deleteOrRequest(ctx, d)) {
+                                        DeleteResult.Done -> {
+                                            nav = FNav(n.dir, null)
+                                            tick++
+                                        }
+                                        DeleteResult.Failed ->
+                                            Toast.makeText(
+                                                ctx,
+                                                ctx.getString(R.string.error_delete_failed),
+                                                Toast.LENGTH_SHORT,
+                                            ).show()
+                                        is DeleteResult.NeedsConsent ->
+                                            consent.launch(IntentSenderRequest.Builder(r.sender).build())
+                                    }
+                                },
+                                tonal = true,
+                                icon = { Icon(Icons.Filled.Delete, contentDescription = null) },
+                                label = { Text(stringResource(R.string.action_delete)) },
+                            )
+                        }
+                    }
+                }
+                else -> ListScreen { spec ->
+                    item {
+                        KHeader(spec, if (n.dir == root) stringResource(R.string.header_storage) else n.dir.name)
+                    }
+                    if (!access) {
+                        item {
+                            KButton(
+                                spec,
+                                onClick = {
+                                    if (!FileBrowser.requestAccess(ctx)) {
+                                        Toast.makeText(
+                                            ctx,
+                                            ctx.getString(R.string.error_no_access_screen),
+                                            Toast.LENGTH_LONG,
+                                        ).show()
+                                    }
+                                },
+                                tonal = true,
+                                icon = { Icon(Icons.Filled.Settings, contentDescription = null) },
+                                secondary = { Text(stringResource(R.string.action_grant_access_sub)) },
+                                label = { Text(stringResource(R.string.action_grant_access)) },
+                            )
+                        }
+                    }
+                    if (n.dir == root) {
+                        item {
+                            KButton(
+                                spec,
+                                onClick = { nav = FNav(File(root, "Download/K-Share"), null) },
+                                icon = { FolderGlyph() },
+                                secondary = { Text(stringResource(R.string.kshare_folder_sub)) },
+                                label = { Text(stringResource(R.string.kshare_folder)) },
+                            )
+                        }
+                    }
+                    val list = entries
+                    if (list == null) {
+                        item {
+                            Text(
+                                stringResource(R.string.loading),
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    } else if (list.isEmpty()) {
+                        item {
+                            Text(
+                                stringResource(R.string.empty_or_no_access),
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    } else {
+                        for (e in list) {
+                            item(key = e.file.path) {
+                                val sel = e.file.path in selection
+                                KButton(
+                                    spec,
+                                    onClick = {
+                                        if (selection.isNotEmpty()) {
+                                            toggle(e.file.path)
+                                        } else {
+                                            nav = if (e.isDir) FNav(e.file, null) else FNav(n.dir, e.file)
+                                        }
+                                    },
+                                    onLongClick = { toggle(e.file.path) },
+                                    tonal = !sel,
+                                    icon = { if (sel) Icon(Icons.Filled.Check, contentDescription = null) },
+                                    secondary = {
+                                        Text(
+                                            if (e.isDir) stringResource(R.string.file_folder) else FileStore.sizeText(e.size),
+                                            maxLines = 1,
+                                        )
+                                    },
+                                    label = { Text(e.name, maxLines = 1) },
+                                )
+                            }
                         }
                     }
                 }
