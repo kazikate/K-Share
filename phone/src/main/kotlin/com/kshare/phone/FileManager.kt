@@ -45,7 +45,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -66,6 +67,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -85,12 +87,14 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -111,6 +115,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -515,9 +520,72 @@ fun FileManager(
                 val list = remember(dirCache[activeDir.path], query, filter, sortField, sortAsc) {
                     computeVisible(dirCache[activeDir.path])
                 }
+                val listState = rememberLazyListState()
+                val currentSelection by rememberUpdatedState(selection)
+                val currentPaths by rememberUpdatedState(list.orEmpty().map { it.file.path }.toSet())
+                val currentZipping by rememberUpdatedState(zipping)
+                var autoScrollSpeed by remember { mutableFloatStateOf(0f) }
+
+                LaunchedEffect(autoScrollSpeed) {
+                    if (autoScrollSpeed == 0f) return@LaunchedEffect
+                    while (true) {
+                        listState.scrollBy(autoScrollSpeed)
+                        delay(16)
+                    }
+                }
 
                 LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(activeDir.path) {
+                            var dragAdding = true
+                            var lastKey: String? = null
+
+                            fun hitPath(yPx: Float): String? {
+                                val info = listState.layoutInfo
+                                val y = yPx.toInt() - info.beforeContentPadding
+                                val hit = info.visibleItemsInfo.firstOrNull { y in it.offset..(it.offset + it.size) }
+                                val path = hit?.key as? String ?: return null
+                                return if (path in currentPaths) path else null
+                            }
+
+                            detectDragGesturesAfterLongPress(
+                                onDragStart = { offset ->
+                                    if (currentZipping) return@detectDragGesturesAfterLongPress
+                                    val path = hitPath(offset.y) ?: return@detectDragGesturesAfterLongPress
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    dragAdding = path !in currentSelection
+                                    lastKey = path
+                                    selection = if (dragAdding) currentSelection + path else currentSelection - path
+                                },
+                                onDragCancel = {
+                                    lastKey = null
+                                    autoScrollSpeed = 0f
+                                },
+                                onDragEnd = {
+                                    lastKey = null
+                                    autoScrollSpeed = 0f
+                                },
+                                onDrag = { change, _ ->
+                                    if (currentZipping) return@detectDragGesturesAfterLongPress
+                                    change.consume()
+                                    val y = change.position.y
+                                    val h = size.height.toFloat()
+                                    autoScrollSpeed = when {
+                                        y < 180f -> -18f
+                                        y > h - 220f -> 18f
+                                        else -> 0f
+                                    }
+                                    val path = hitPath(y) ?: return@detectDragGesturesAfterLongPress
+                                    if (path != lastKey) {
+                                        lastKey = path
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        selection = if (dragAdding) currentSelection + path else currentSelection - path
+                                    }
+                                },
+                            )
+                        },
                     contentPadding = PaddingValues(
                         start = 16.dp,
                         end = 16.dp,
@@ -583,11 +651,6 @@ fun FileManager(
                                         onPickFiles(listOf(Uri.fromFile(e.file)))
                                     }
                                 },
-                                onLongClick = {
-                                    if (zipping) return@EntryRow
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    toggle(e.file.path)
-                                },
                                 onMenu = { if (!zipping) actionEntry = e },
                             )
                         }
@@ -643,7 +706,6 @@ fun FileManager(
                             )
                         }
 
-                        // Sil: ortada
                         SpringCircleButton(
                             onClick = { if (!zipping) deleting = picked },
                             containerColor = scheme.errorContainer,
@@ -658,7 +720,6 @@ fun FileManager(
                             )
                         }
 
-                        // Gönder: dosya + klasörleri (otomatik ZIP) gönderir
                         Box {
                             SpringCircleButton(
                                 onClick = { sendEntries(picked) },
@@ -934,7 +995,6 @@ fun FileManager(
     }
 }
 
-/** Klasörü önbellekte .zip dosyası olarak paketleyip Uri döndürür. */
 private fun zipFolderToCache(ctx: Context, folder: File): Uri? {
     if (!folder.exists() || !folder.isDirectory) return null
     val files = folder.walkTopDown().filter { it.isFile }.toList()
@@ -963,10 +1023,6 @@ private fun zipFolderToCache(ctx: Context, folder: File): Uri? {
     }.getOrNull()
 }
 
-/**
- * M3 Expressive hızlı klasör kartı:
- * Seçili değilken hap (CircleShape) + ince çerçeve; seçiliyken yuvarlatılmış squircle (12.dp) + primaryContainer.
- */
 @Composable
 private fun ExpressiveFolderChip(
     label: String,
@@ -1041,7 +1097,6 @@ private fun ExpressiveFolderChip(
     }
 }
 
-/** Telefondaki dosya/medya seçebilen gerçek uygulamaları (Galeri, Dosyalarım, Drive vb.) listeler. */
 @Composable
 private fun ExternalAppsSheet(
     onLaunch: (Intent) -> Unit,
@@ -1294,7 +1349,6 @@ private fun EntryRow(
     nextSelected: Boolean,
     selecting: Boolean,
     onClick: () -> Unit,
-    onLongClick: () -> Unit,
     onMenu: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -1347,11 +1401,10 @@ private fun EntryRow(
             .padding(top = topGap.coerceAtLeast(0.dp))
             .graphicsLayer { scaleX = pressScale; scaleY = pressScale }
             .clip(rowShape)
-            .combinedClickable(
+            .clickable(
                 interactionSource = interaction,
                 indication = null,
                 onClick = onClick,
-                onLongClick = onLongClick,
             ),
     ) {
         Row(
