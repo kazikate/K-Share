@@ -286,6 +286,7 @@ fun AppPicker(
             } else {
                 val gridState = rememberLazyGridState()
                 val currentSelection by rememberUpdatedState(selected)
+                val currentOrderedPkgs by rememberUpdatedState(list.map { it.packageName })
                 val currentExporting by rememberUpdatedState(exporting)
                 var autoScrollSpeed by remember { mutableFloatStateOf(0f) }
 
@@ -304,39 +305,56 @@ fun AppPicker(
                         .fillMaxSize()
                         .hazeSource(state = hazeState)
                         .pointerInput(Unit) {
+                            var anchorIdx = -1
+                            var lastIdx = -1
                             var dragAdding = true
-                            var lastPkg: String? = null
+                            var baseSel = emptySet<String>()
 
-                            fun hitPackage(xPx: Float, yPx: Float): String? {
+                            fun hitIndex(xPx: Float, yPx: Float): Int {
                                 val info = gridState.layoutInfo
+                                val visible = info.visibleItemsInfo
+                                if (visible.isEmpty()) return -1
                                 val x = xPx.toInt()
                                 val y = yPx.toInt() - info.beforeContentPadding
-                                val hit = info.visibleItemsInfo.firstOrNull { item ->
+                                val hit = visible.firstOrNull { item ->
                                     x in item.offset.x..(item.offset.x + item.size.width) &&
                                         y in item.offset.y..(item.offset.y + item.size.height)
+                                } ?: visible.minByOrNull { item ->
+                                    val cx = item.offset.x + item.size.width / 2
+                                    val cy = item.offset.y + item.size.height / 2
+                                    val dx = cx - x
+                                    val dy = cy - y
+                                    dx * dx + dy * dy
                                 }
-                                return hit?.key as? String
+                                val pkg = hit?.key as? String ?: return -1
+                                return currentOrderedPkgs.indexOf(pkg)
                             }
 
                             detectDragGesturesAfterLongPress(
                                 onDragStart = { offset ->
                                     if (currentExporting) return@detectDragGesturesAfterLongPress
-                                    val pkg = hitPackage(offset.x, offset.y) ?: return@detectDragGesturesAfterLongPress
+                                    val idx = hitIndex(offset.x, offset.y)
+                                    if (idx < 0) return@detectDragGesturesAfterLongPress
+                                    val pkg = currentOrderedPkgs[idx]
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    dragAdding = pkg !in currentSelection
-                                    lastPkg = pkg
-                                    selected = if (dragAdding) currentSelection + pkg else currentSelection - pkg
+                                    anchorIdx = idx
+                                    lastIdx = idx
+                                    baseSel = currentSelection
+                                    dragAdding = pkg !in baseSel
+                                    selected = if (dragAdding) baseSel + pkg else baseSel - pkg
                                 },
                                 onDragCancel = {
-                                    lastPkg = null
+                                    anchorIdx = -1
+                                    lastIdx = -1
                                     autoScrollSpeed = 0f
                                 },
                                 onDragEnd = {
-                                    lastPkg = null
+                                    anchorIdx = -1
+                                    lastIdx = -1
                                     autoScrollSpeed = 0f
                                 },
                                 onDrag = { change, _ ->
-                                    if (currentExporting) return@detectDragGesturesAfterLongPress
+                                    if (currentExporting || anchorIdx < 0) return@detectDragGesturesAfterLongPress
                                     change.consume()
                                     val y = change.position.y
                                     val h = size.height.toFloat()
@@ -345,11 +363,14 @@ fun AppPicker(
                                         y > h - 220f -> 18f
                                         else -> 0f
                                     }
-                                    val pkg = hitPackage(change.position.x, y) ?: return@detectDragGesturesAfterLongPress
-                                    if (pkg != lastPkg) {
-                                        lastPkg = pkg
+                                    val idx = hitIndex(change.position.x, y)
+                                    if (idx >= 0 && idx != lastIdx) {
+                                        lastIdx = idx
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        selected = if (dragAdding) currentSelection + pkg else currentSelection - pkg
+                                        val lo = minOf(anchorIdx, idx)
+                                        val hi = maxOf(anchorIdx, idx)
+                                        val rangePkgs = currentOrderedPkgs.subList(lo, hi + 1)
+                                        selected = if (dragAdding) baseSel + rangePkgs else baseSel - rangePkgs
                                     }
                                 },
                             )
