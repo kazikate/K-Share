@@ -90,6 +90,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -109,8 +110,10 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -127,9 +130,14 @@ import com.kshare.core.Thumbs
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.util.Locale
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private enum class FileFilter { All, Images, Videos, Audio, Documents, Apks }
@@ -184,6 +192,8 @@ fun FileManager(
     val ctx = LocalContext.current
     val scheme = MaterialTheme.colorScheme
     val motion = MaterialTheme.motionScheme
+    val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
     val root = remember { FileBrowser.root }
     val cookie = MaterialShapes.Cookie9Sided.toShape()
     val hazeState = remember { HazeState() }
@@ -195,6 +205,7 @@ fun FileManager(
 
     var tick by remember { mutableIntStateOf(0) }
     var selection by remember { mutableStateOf(setOf<String>()) }
+    var zipping by remember { mutableStateOf(false) }
     val dirCache = remember { mutableStateMapOf<String, List<FileEntry>>() }
 
     var searchOpen by remember { mutableStateOf(false) }
@@ -252,12 +263,39 @@ fun FileManager(
         }
     }
 
-    BackHandler {
+    BackHandler(enabled = !zipping) {
         when {
             selection.isNotEmpty() -> selection = emptySet()
             searchOpen -> searchOpen = false
             stack.size > 1 -> goUp()
             else -> onBack()
+        }
+    }
+
+    fun sendEntries(entries: List<FileEntry>) {
+        if (entries.isEmpty() || zipping) return
+        val hasDir = entries.any { it.isDir }
+        if (!hasDir) {
+            onPickFiles(entries.map { Uri.fromFile(it.file) })
+            return
+        }
+        zipping = true
+        scope.launch {
+            val uris = withContext(Dispatchers.IO) {
+                entries.mapNotNull { entry ->
+                    if (entry.isDir) zipFolderToCache(ctx, entry.file) else Uri.fromFile(entry.file)
+                }
+            }
+            zipping = false
+            if (uris.isNotEmpty()) {
+                onPickFiles(uris)
+            } else {
+                Toast.makeText(
+                    ctx,
+                    tr("Klasör boş veya sıkıştırılamadı.", "Folder is empty or could not be zipped."),
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
         }
     }
 
@@ -282,7 +320,6 @@ fun FileManager(
     }
 
     val picked = rawEntries.orEmpty().filter { it.file.path in selection }
-    val sendable = picked.filter { !it.isDir }
     val allVisiblePaths = visibleEntries.orEmpty().map { it.file.path }.toSet()
     val allSelected = allVisiblePaths.isNotEmpty() && selection.containsAll(allVisiblePaths)
 
@@ -291,6 +328,7 @@ fun FileManager(
     }
 
     fun selectAllOrNone() {
+        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         selection = if (allSelected) emptySet() else allVisiblePaths
     }
 
@@ -368,6 +406,7 @@ fun FileManager(
                     },
                     navigationIcon = {
                         FilledTonalIconButton(
+                            enabled = !zipping,
                             onClick = {
                                 if (selection.isNotEmpty()) selection = emptySet() else goUp()
                             },
@@ -410,7 +449,10 @@ fun FileManager(
                         ExpressiveFolderChip(
                             label = label,
                             selected = dir == folder,
-                            onClick = { navigateTo(folder) },
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                navigateTo(folder)
+                            },
                         )
                     }
                 }
@@ -531,7 +573,9 @@ fun FileManager(
                                 nextSelected = nextSel,
                                 selecting = selection.isNotEmpty(),
                                 onClick = {
+                                    if (zipping) return@EntryRow
                                     if (selection.isNotEmpty()) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         toggle(e.file.path)
                                     } else if (e.isDir) {
                                         navigateTo(e.file)
@@ -539,15 +583,18 @@ fun FileManager(
                                         onPickFiles(listOf(Uri.fromFile(e.file)))
                                     }
                                 },
-                                onLongClick = { toggle(e.file.path) },
-                                onMenu = { actionEntry = e },
+                                onLongClick = {
+                                    if (zipping) return@EntryRow
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    toggle(e.file.path)
+                                },
+                                onMenu = { if (!zipping) actionEntry = e },
                             )
                         }
                     }
                 }
             }
 
-            // Tab barın arkasında çizgisiz yumuşak solma gölgesi
             BottomFadeScrim(Modifier.align(Alignment.BottomCenter).imePadding())
 
             Column(
@@ -583,7 +630,7 @@ fun FileManager(
                             label = "selAllFg",
                         )
                         SpringCircleButton(
-                            onClick = { selectAllOrNone() },
+                            onClick = { if (!zipping) selectAllOrNone() },
                             containerColor = selAllBg,
                             contentColor = selAllFg,
                             border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.6f)),
@@ -596,9 +643,9 @@ fun FileManager(
                             )
                         }
 
-                        // Sil: ortada (solda tümünü seç, sağda gönder)
+                        // Sil: ortada
                         SpringCircleButton(
-                            onClick = { deleting = picked },
+                            onClick = { if (!zipping) deleting = picked },
                             containerColor = scheme.errorContainer,
                             contentColor = scheme.onErrorContainer,
                             border = BorderStroke(1.dp, scheme.error.copy(alpha = 0.28f)),
@@ -611,36 +658,31 @@ fun FileManager(
                             )
                         }
 
+                        // Gönder: dosya + klasörleri (otomatik ZIP) gönderir
                         Box {
                             SpringCircleButton(
-                                onClick = {
-                                    if (sendable.isEmpty()) {
-                                        Toast.makeText(
-                                            ctx,
-                                            tr("Klasör gönderilemez, dosya seçin.", "Folders cannot be sent, pick files."),
-                                            Toast.LENGTH_SHORT,
-                                        ).show()
-                                    } else {
-                                        onPickFiles(sendable.map { Uri.fromFile(it.file) })
-                                    }
-                                },
+                                onClick = { sendEntries(picked) },
                                 containerColor = scheme.primary,
                                 contentColor = scheme.onPrimary,
                                 size = 56.dp,
                             ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.Send,
-                                    contentDescription = stringResource(R.string.tab_send),
-                                    modifier = Modifier.size(24.dp),
-                                )
+                                if (zipping) {
+                                    LoadingIndicator(Modifier.size(26.dp), color = scheme.onPrimary)
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.Send,
+                                        contentDescription = stringResource(R.string.tab_send),
+                                        modifier = Modifier.size(24.dp),
+                                    )
+                                }
                             }
-                            if (sendable.isNotEmpty()) {
+                            if (!zipping && picked.isNotEmpty()) {
                                 Badge(
                                     containerColor = scheme.tertiary,
                                     contentColor = scheme.onTertiary,
                                     modifier = Modifier.align(Alignment.TopEnd),
                                 ) {
-                                    Text(sendable.size.toString())
+                                    Text(picked.size.toString())
                                 }
                             }
                         }
@@ -827,7 +869,15 @@ fun FileManager(
             e = e,
             onOpen = {
                 actionEntry = null
-                FileActions.open(ctx, e.file)?.let { Toast.makeText(ctx, it, Toast.LENGTH_LONG).show() }
+                if (ApkBundleInstaller.isBundle(e.name)) {
+                    scope.launch {
+                        ApkBundleInstaller.installFile(ctx, e.file)?.let { err ->
+                            Toast.makeText(ctx, err, Toast.LENGTH_LONG).show()
+                        }
+                    }
+                } else {
+                    FileActions.open(ctx, e.file)?.let { Toast.makeText(ctx, it, Toast.LENGTH_LONG).show() }
+                }
             },
             onShare = {
                 actionEntry = null
@@ -835,7 +885,7 @@ fun FileManager(
             },
             onSend = {
                 actionEntry = null
-                onPickFiles(listOf(Uri.fromFile(e.file)))
+                sendEntries(listOf(e))
             },
             onRename = {
                 actionEntry = null
@@ -882,6 +932,35 @@ fun FileManager(
             onDismiss = { renaming = null },
         )
     }
+}
+
+/** Klasörü önbellekte .zip dosyası olarak paketleyip Uri döndürür. */
+private fun zipFolderToCache(ctx: Context, folder: File): Uri? {
+    if (!folder.exists() || !folder.isDirectory) return null
+    val files = folder.walkTopDown().filter { it.isFile }.toList()
+    if (files.isEmpty()) return null
+    return runCatching {
+        val outDir = File(ctx.cacheDir, "shared_zips").apply { mkdirs() }
+        val safeName = folder.name.replace(Regex("[^a-zA-Z0-9._-]+"), "_").trim('_').ifEmpty { "folder" }
+        val outFile = File(outDir, "$safeName.zip")
+        val buffer = ByteArray(65_536)
+        ZipOutputStream(FileOutputStream(outFile)).use { zos ->
+            val basePath = folder.absolutePath.trimEnd(File.separatorChar) + File.separatorChar
+            for (f in files) {
+                val rel = f.absolutePath.removePrefix(basePath).replace(File.separatorChar, '/')
+                zos.putNextEntry(ZipEntry("${folder.name}/$rel"))
+                FileInputStream(f).use { ins ->
+                    while (true) {
+                        val n = ins.read(buffer)
+                        if (n <= 0) break
+                        zos.write(buffer, 0, n)
+                    }
+                }
+                zos.closeEntry()
+            }
+        }
+        Uri.fromFile(outFile)
+    }.getOrNull()
 }
 
 /**
@@ -1451,7 +1530,7 @@ private fun FileActionSheet(
     onDismiss: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val isPkg = FileActions.isInstallable(e.name)
+    val isPkg = FileActions.isInstallable(e.name) || ApkBundleInstaller.isBundle(e.name)
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     ModalBottomSheet(
@@ -1519,8 +1598,15 @@ private fun FileActionSheet(
                     )
                 } else {
                     SheetOptionRow(
-                        title = stringResource(R.string.action_rename),
+                        title = tr("ZIP olarak K-Share ile gönder", "Send folder as ZIP"),
                         pos = SheetSegPos.Top,
+                        selected = true,
+                        trailing = { Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(20.dp)) },
+                        onClick = onSend,
+                    )
+                    SheetOptionRow(
+                        title = stringResource(R.string.action_rename),
+                        pos = SheetSegPos.Middle,
                         trailing = { Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(20.dp)) },
                         onClick = onRename,
                     )
