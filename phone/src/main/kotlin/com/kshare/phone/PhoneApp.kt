@@ -232,35 +232,41 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
         TransferServiceBridge.onCancel = {
             chosen = null
             vm.cancel()
+            TransferForegroundService.stop(ctx.applicationContext)
         }
         onDispose {
             TransferServiceBridge.onCancel = null
+            TransferServiceBridge.cancelledByUser = false
             TransferForegroundService.stop(ctx.applicationContext)
         }
     }
 
-    val transferOngoing = state.stage == Stage.Connecting ||
-        (state.stage == Stage.Transferring && (state.transfers.isEmpty() || state.transfers.any { !it.finished }))
+    // Sadece aktif bir dosya aktarımı varken (gönderme veya alma) Now Bar / bildirim göster
+    val hasActiveTransfer = state.stage == Stage.Transferring && state.transfers.any { !it.finished }
 
-    // Saniyede 2 kez (500 ms) düzenli güncelleme: Android rate limit'ine takılmadan canlı akış sağlar
-    LaunchedEffect(transferOngoing) {
-        if (!transferOngoing) {
+    LaunchedEffect(state.stage) {
+        if (state.stage == Stage.Transferring || state.stage == Stage.Connecting) {
+            TransferServiceBridge.cancelledByUser = false
+        }
+    }
+
+    LaunchedEffect(hasActiveTransfer) {
+        if (!hasActiveTransfer || TransferServiceBridge.cancelledByUser) {
             TransferForegroundService.stop(ctx.applicationContext)
             return@LaunchedEffect
         }
-        while (true) {
+        while (!TransferServiceBridge.cancelledByUser) {
             val s = vm.state.value
-            val active = s.transfers.firstOrNull { !it.finished } ?: s.transfers.lastOrNull()
-            val sending = active?.sending ?: (vm.tab.value == Tab.Send)
+            val active = s.transfers.firstOrNull { !it.finished } ?: break
             val total = s.transfers.sumOf { it.total.coerceAtLeast(0L) }
             val done = s.transfers.sumOf { if (it.finished) it.total.coerceAtLeast(0L) else it.done.coerceAtLeast(0L) }
-            val indeterminate = s.stage == Stage.Connecting || s.transfers.isEmpty() || total <= 0L
+            val indeterminate = total <= 0L
             val pct = if (total > 0L) {
                 ((done * 100L) / total).toInt().coerceIn(0, 100)
             } else {
                 (s.overall * 100f).roundToInt().coerceIn(0, 100)
             }
-            val title = if (sending) {
+            val title = if (active.sending) {
                 homeTr("K-Share · Gönderiliyor", "K-Share · Sending")
             } else {
                 homeTr("K-Share · Alınıyor", "K-Share · Receiving")
@@ -268,7 +274,7 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
             TransferForegroundService.update(
                 ctx = ctx.applicationContext,
                 title = title,
-                fileName = active?.name.orEmpty(),
+                fileName = active.name,
                 done = done,
                 total = total,
                 percent = pct,
@@ -276,6 +282,7 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
             )
             delay(500)
         }
+        TransferForegroundService.stop(ctx.applicationContext)
     }
 
     var granted by remember { mutableStateOf(KSharePermissions.granted(ctx)) }
@@ -729,6 +736,8 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         if (cancelVisible) {
+                            TransferServiceBridge.cancelledByUser = true
+                            TransferForegroundService.stop(ctx.applicationContext)
                             chosen = null
                             vm.cancel()
                         } else {
