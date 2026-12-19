@@ -32,13 +32,15 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -64,6 +66,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -113,6 +116,8 @@ import androidx.graphics.shapes.Morph
 import androidx.graphics.shapes.RoundedPolygon
 import androidx.graphics.shapes.star
 import com.kshare.core.WifiHelper
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeSource
 
 private const val REPO_URL = "https://github.com/kazikate/K-Share"
 private const val PROFILE_URL = "https://github.com/kazikate"
@@ -157,6 +162,7 @@ fun SettingsScreen(
     val ctx = LocalContext.current
     val scheme = MaterialTheme.colorScheme
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val hazeState = remember { HazeState() }
     var dialog by remember { mutableStateOf<InfoDialog?>(null) }
 
     val pkg = remember {
@@ -177,239 +183,245 @@ fun SettingsScreen(
             SettingsCollapsingTopBar(
                 title = stringResource(R.string.settings_title),
                 scrollBehavior = scrollBehavior,
+                hazeState = hazeState,
                 onBack = onBack,
             )
         },
     ) { pad ->
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(
-                start = 16.dp,
-                end = 16.dp,
-                top = pad.calculateTopPadding() + 4.dp,
-                bottom = pad.calculateBottomPadding() + 36.dp,
-            ),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            // ---------- Appearance ----------
-            item { SectionTitle(stringResource(R.string.settings_section_appearance)) }
-            item {
-                val labels = listOf(
-                    stringResource(R.string.theme_system),
-                    stringResource(R.string.theme_light),
-                    stringResource(R.string.theme_dark),
-                )
-                SegmentCard(pos = SegmentPos.Top) {
-                    Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconBadge(
-                                icon = Icons.Filled.Star,
-                                container = scheme.primaryContainer,
-                                content = scheme.onPrimaryContainer,
-                            )
-                            Spacer(Modifier.width(14.dp))
-                            Text(
-                                text = stringResource(R.string.settings_theme),
-                                style = MaterialTheme.typography.titleMedium,
-                                color = scheme.onSurface,
+        Box(Modifier.fillMaxSize()) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .hazeSource(state = hazeState),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = pad.calculateTopPadding() + 4.dp,
+                    bottom = pad.calculateBottomPadding() + 36.dp,
+                ),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                // ---------- Appearance ----------
+                item { SectionTitle(stringResource(R.string.settings_section_appearance)) }
+                item {
+                    val labels = listOf(
+                        stringResource(R.string.theme_system),
+                        stringResource(R.string.theme_light),
+                        stringResource(R.string.theme_dark),
+                    )
+                    SegmentCard(pos = SegmentPos.Top) {
+                        Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconBadge(
+                                    icon = Icons.Filled.Star,
+                                    container = scheme.primaryContainer,
+                                    content = scheme.onPrimaryContainer,
+                                )
+                                Spacer(Modifier.width(14.dp))
+                                Text(
+                                    text = stringResource(R.string.settings_theme),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = scheme.onSurface,
+                                )
+                            }
+                            Spacer(Modifier.height(14.dp))
+                            ExpressiveThemePicker(
+                                labels = labels,
+                                selectedIndex = settings.themeMode,
+                                onSelect = settings::updateThemeMode,
                             )
                         }
-                        Spacer(Modifier.height(14.dp))
-                        ExpressiveThemePicker(
-                            labels = labels,
-                            selectedIndex = settings.themeMode,
-                            onSelect = settings::updateThemeMode,
+                    }
+                }
+                if (Build.VERSION.SDK_INT >= 31) {
+                    item {
+                        SwitchRow(
+                            pos = SegmentPos.Middle,
+                            icon = Icons.Filled.Settings,
+                            iconContainer = scheme.secondaryContainer,
+                            iconContent = scheme.onSecondaryContainer,
+                            title = stringResource(R.string.settings_dynamic_color),
+                            summary = stringResource(R.string.settings_dynamic_color_summary),
+                            checked = settings.dynamicColor,
+                            onChange = settings::updateDynamicColor,
                         )
                     }
                 }
-            }
-            if (Build.VERSION.SDK_INT >= 31) {
+                item {
+                    SwitchRow(
+                        pos = SegmentPos.Bottom,
+                        iconContainer = scheme.tertiaryContainer,
+                        iconContent = scheme.onTertiaryContainer,
+                        customGlyph = { color -> ContrastGlyph(20.dp, color) },
+                        title = stringResource(R.string.settings_amoled_black),
+                        summary = stringResource(R.string.settings_amoled_black_summary),
+                        checked = settings.amoledBlack,
+                        onChange = settings::updateAmoledBlack,
+                    )
+                }
+
+                // ---------- Transfer ----------
+                item { SectionTitle(stringResource(R.string.settings_section_transfer)) }
+                item {
+                    SettingRow(
+                        pos = SegmentPos.Top,
+                        icon = Icons.Filled.Edit,
+                        iconContainer = scheme.primaryContainer,
+                        iconContent = scheme.onPrimaryContainer,
+                        title = stringResource(R.string.settings_device_name),
+                        summary = deviceName,
+                        onClick = onEditName,
+                    )
+                }
                 item {
                     SwitchRow(
                         pos = SegmentPos.Middle,
-                        icon = Icons.Filled.Settings,
+                        icon = Icons.Filled.CheckCircle,
                         iconContainer = scheme.secondaryContainer,
                         iconContent = scheme.onSecondaryContainer,
-                        title = stringResource(R.string.settings_dynamic_color),
-                        summary = stringResource(R.string.settings_dynamic_color_summary),
-                        checked = settings.dynamicColor,
-                        onChange = settings::updateDynamicColor,
+                        title = stringResource(R.string.settings_auto_accept),
+                        summary = stringResource(R.string.settings_auto_accept_summary),
+                        checked = settings.autoAccept,
+                        onChange = settings::updateAutoAccept,
+                    )
+                }
+                item {
+                    SwitchRow(
+                        pos = SegmentPos.Middle,
+                        iconContainer = scheme.tertiaryContainer,
+                        iconContent = scheme.onTertiaryContainer,
+                        customGlyph = { color -> LightbulbGlyph(20.dp, color) },
+                        title = stringResource(R.string.settings_keep_screen_on),
+                        summary = stringResource(R.string.settings_keep_screen_on_summary),
+                        checked = settings.keepScreenOn,
+                        onChange = settings::updateKeepScreenOn,
+                    )
+                }
+                item {
+                    SettingRow(
+                        pos = SegmentPos.Middle,
+                        icon = Icons.Filled.Share,
+                        iconContainer = scheme.primaryContainer,
+                        iconContent = scheme.onPrimaryContainer,
+                        title = stringResource(R.string.settings_wifi),
+                        summary = stringResource(R.string.settings_wifi_summary),
+                        onClick = { WifiHelper.openSettings(ctx) },
+                    )
+                }
+                item {
+                    SettingRow(
+                        pos = SegmentPos.Middle,
+                        icon = if (permissionsGranted) Icons.Filled.CheckCircle else Icons.Filled.Warning,
+                        iconContainer = if (permissionsGranted) scheme.secondaryContainer else scheme.errorContainer,
+                        iconContent = if (permissionsGranted) scheme.onSecondaryContainer else scheme.onErrorContainer,
+                        title = stringResource(R.string.settings_permissions),
+                        summary = stringResource(
+                            if (permissionsGranted) R.string.settings_permissions_granted
+                            else R.string.settings_permissions_missing,
+                        ),
+                        onClick = { openAppDetails(ctx) },
+                    )
+                }
+                item {
+                    SettingRow(
+                        pos = SegmentPos.Bottom,
+                        icon = Icons.Filled.Menu,
+                        iconContainer = scheme.surfaceContainerHighest,
+                        iconContent = scheme.onSurfaceVariant,
+                        title = stringResource(R.string.settings_save_location),
+                        summary = stringResource(R.string.settings_save_location_summary),
+                    )
+                }
+
+                // ---------- About ----------
+                item { SectionTitle(stringResource(R.string.settings_section_about)) }
+                item {
+                    AboutHeroCard(versionName = versionName, versionCode = versionCode)
+                    Spacer(Modifier.height(10.dp))
+                }
+                item {
+                    SettingRow(
+                        pos = SegmentPos.Top,
+                        icon = Icons.Filled.Person,
+                        iconContainer = scheme.primaryContainer,
+                        iconContent = scheme.onPrimaryContainer,
+                        title = stringResource(R.string.about_developer),
+                        summary = "kazikate",
+                        onClick = { openUrl(ctx, PROFILE_URL) },
+                    )
+                }
+                item {
+                    SettingRow(
+                        pos = SegmentPos.Middle,
+                        icon = Icons.Filled.Build,
+                        iconContainer = scheme.secondaryContainer,
+                        iconContent = scheme.onSecondaryContainer,
+                        title = stringResource(R.string.about_source_code),
+                        summary = stringResource(R.string.about_view_github),
+                        onClick = { openUrl(ctx, REPO_URL) },
+                    )
+                }
+                item {
+                    SettingRow(
+                        pos = SegmentPos.Middle,
+                        icon = Icons.Filled.Warning,
+                        iconContainer = scheme.tertiaryContainer,
+                        iconContent = scheme.onTertiaryContainer,
+                        title = stringResource(R.string.about_issues),
+                        summary = "GitHub Issues",
+                        onClick = { openUrl(ctx, ISSUES_URL) },
+                    )
+                }
+                item {
+                    SettingRow(
+                        pos = SegmentPos.Middle,
+                        icon = Icons.Filled.Lock,
+                        iconContainer = scheme.primaryContainer,
+                        iconContent = scheme.onPrimaryContainer,
+                        title = stringResource(R.string.about_privacy),
+                        summary = stringResource(R.string.about_privacy_summary),
+                        onClick = { dialog = InfoDialog.Privacy },
+                    )
+                }
+                item {
+                    SettingRow(
+                        pos = SegmentPos.Middle,
+                        icon = Icons.Filled.Info,
+                        iconContainer = scheme.secondaryContainer,
+                        iconContent = scheme.onSecondaryContainer,
+                        title = stringResource(R.string.about_open_source_licenses),
+                        onClick = { dialog = InfoDialog.Licenses },
+                    )
+                }
+                item {
+                    SettingRow(
+                        pos = SegmentPos.Bottom,
+                        icon = Icons.Filled.CheckCircle,
+                        iconContainer = scheme.tertiaryContainer,
+                        iconContent = scheme.onTertiaryContainer,
+                        title = stringResource(R.string.about_license),
+                        summary = stringResource(R.string.about_license_value),
+                        onClick = { openUrl(ctx, LICENSE_URL) },
+                    )
+                }
+                item {
+                    Text(
+                        "© 2026 kazikate",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = scheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 18.dp),
                     )
                 }
             }
-            item {
-                SwitchRow(
-                    pos = SegmentPos.Bottom,
-                    iconContainer = scheme.tertiaryContainer,
-                    iconContent = scheme.onTertiaryContainer,
-                    customGlyph = { color -> ContrastGlyph(20.dp, color) },
-                    title = stringResource(R.string.settings_amoled_black),
-                    summary = stringResource(R.string.settings_amoled_black_summary),
-                    checked = settings.amoledBlack,
-                    onChange = settings::updateAmoledBlack,
-                )
-            }
 
-            // ---------- Transfer ----------
-            item { SectionTitle(stringResource(R.string.settings_section_transfer)) }
-            item {
-                SettingRow(
-                    pos = SegmentPos.Top,
-                    icon = Icons.Filled.Edit,
-                    iconContainer = scheme.primaryContainer,
-                    iconContent = scheme.onPrimaryContainer,
-                    title = stringResource(R.string.settings_device_name),
-                    summary = deviceName,
-                    onClick = onEditName,
-                )
-            }
-            item {
-                SwitchRow(
-                    pos = SegmentPos.Middle,
-                    icon = Icons.Filled.CheckCircle,
-                    iconContainer = scheme.secondaryContainer,
-                    iconContent = scheme.onSecondaryContainer,
-                    title = stringResource(R.string.settings_auto_accept),
-                    summary = stringResource(R.string.settings_auto_accept_summary),
-                    checked = settings.autoAccept,
-                    onChange = settings::updateAutoAccept,
-                )
-            }
-            item {
-                SwitchRow(
-                    pos = SegmentPos.Middle,
-                    iconContainer = scheme.tertiaryContainer,
-                    iconContent = scheme.onTertiaryContainer,
-                    customGlyph = { color -> LightbulbGlyph(20.dp, color) },
-                    title = stringResource(R.string.settings_keep_screen_on),
-                    summary = stringResource(R.string.settings_keep_screen_on_summary),
-                    checked = settings.keepScreenOn,
-                    onChange = settings::updateKeepScreenOn,
-                )
-            }
-            item {
-                SettingRow(
-                    pos = SegmentPos.Middle,
-                    icon = Icons.Filled.Share,
-                    iconContainer = scheme.primaryContainer,
-                    iconContent = scheme.onPrimaryContainer,
-                    title = stringResource(R.string.settings_wifi),
-                    summary = stringResource(R.string.settings_wifi_summary),
-                    onClick = { WifiHelper.openSettings(ctx) },
-                )
-            }
-            item {
-                SettingRow(
-                    pos = SegmentPos.Middle,
-                    icon = if (permissionsGranted) Icons.Filled.CheckCircle else Icons.Filled.Warning,
-                    iconContainer = if (permissionsGranted) scheme.secondaryContainer else scheme.errorContainer,
-                    iconContent = if (permissionsGranted) scheme.onSecondaryContainer else scheme.onErrorContainer,
-                    title = stringResource(R.string.settings_permissions),
-                    summary = stringResource(
-                        if (permissionsGranted) R.string.settings_permissions_granted
-                        else R.string.settings_permissions_missing,
-                    ),
-                    onClick = { openAppDetails(ctx) },
-                )
-            }
-            item {
-                SettingRow(
-                    pos = SegmentPos.Bottom,
-                    icon = Icons.Filled.Menu,
-                    iconContainer = scheme.surfaceContainerHighest,
-                    iconContent = scheme.onSurfaceVariant,
-                    title = stringResource(R.string.settings_save_location),
-                    summary = stringResource(R.string.settings_save_location_summary),
-                )
-            }
-
-            // ---------- About ----------
-            item { SectionTitle(stringResource(R.string.settings_section_about)) }
-            item {
-                AboutHeroCard(versionName = versionName, versionCode = versionCode)
-                Spacer(Modifier.height(10.dp))
-            }
-            item {
-                SettingRow(
-                    pos = SegmentPos.Top,
-                    icon = Icons.Filled.Person,
-                    iconContainer = scheme.primaryContainer,
-                    iconContent = scheme.onPrimaryContainer,
-                    title = stringResource(R.string.about_developer),
-                    summary = "kazikate",
-                    onClick = { openUrl(ctx, PROFILE_URL) },
-                )
-            }
-            item {
-                SettingRow(
-                    pos = SegmentPos.Middle,
-                    icon = Icons.Filled.Build,
-                    iconContainer = scheme.secondaryContainer,
-                    iconContent = scheme.onSecondaryContainer,
-                    title = stringResource(R.string.about_source_code),
-                    summary = stringResource(R.string.about_view_github),
-                    onClick = { openUrl(ctx, REPO_URL) },
-                )
-            }
-            item {
-                SettingRow(
-                    pos = SegmentPos.Middle,
-                    icon = Icons.Filled.Warning,
-                    iconContainer = scheme.tertiaryContainer,
-                    iconContent = scheme.onTertiaryContainer,
-                    title = stringResource(R.string.about_issues),
-                    summary = "GitHub Issues",
-                    onClick = { openUrl(ctx, ISSUES_URL) },
-                )
-            }
-            item {
-                SettingRow(
-                    pos = SegmentPos.Middle,
-                    icon = Icons.Filled.Lock,
-                    iconContainer = scheme.primaryContainer,
-                    iconContent = scheme.onPrimaryContainer,
-                    title = stringResource(R.string.about_privacy),
-                    summary = stringResource(R.string.about_privacy_summary),
-                    onClick = { dialog = InfoDialog.Privacy },
-                )
-            }
-            item {
-                SettingRow(
-                    pos = SegmentPos.Middle,
-                    icon = Icons.Filled.Info,
-                    iconContainer = scheme.secondaryContainer,
-                    iconContent = scheme.onSecondaryContainer,
-                    title = stringResource(R.string.about_open_source_licenses),
-                    onClick = { dialog = InfoDialog.Licenses },
-                )
-            }
-            item {
-                SettingRow(
-                    pos = SegmentPos.Bottom,
-                    icon = Icons.Filled.CheckCircle,
-                    iconContainer = scheme.tertiaryContainer,
-                    iconContent = scheme.onTertiaryContainer,
-                    title = stringResource(R.string.about_license),
-                    summary = stringResource(R.string.about_license_value),
-                    onClick = { openUrl(ctx, LICENSE_URL) },
-                )
-            }
-            item {
-                Text(
-                    "© 2026 kazikate",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = scheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 18.dp),
-                )
-            }
-        }
-
-        // Alt kenarda hafif solma gölgesi (ana ekran ve Files ile aynı)
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
-            BottomFadeScrim(height = 64.dp)
+            // Alt kenarda çizgisiz yumuşak solma gölgesi
+            BottomFadeScrim(
+                modifier = Modifier.align(Alignment.BottomCenter),
+                height = 64.dp,
+            )
         }
     }
 
@@ -430,12 +442,13 @@ fun SettingsScreen(
 
 /**
  * Tek bir başlık metni: kaydırdıkça aşağıdan yukarı kayıp küçülerek geri butonunun yanına oturur.
- * Koyu temada AMOLED siyah transparan + alt kenar yumuşak solmalıdır.
+ * Durum çubuğu boşluğu ayrı Spacer ile ayrılmıştır; arka plan gerçek frosted glass (Haze) ile bulanıklaşır.
  */
 @Composable
 private fun SettingsCollapsingTopBar(
     title: String,
     scrollBehavior: TopAppBarScrollBehavior,
+    hazeState: HazeState,
     onBack: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -451,45 +464,63 @@ private fun SettingsCollapsingTopBar(
     }
 
     val fraction = scrollBehavior.state.collapsedFraction.coerceIn(0f, 1f)
+    val glassStrength = maxOf(fraction, scrollBehavior.state.overlappedFraction).coerceIn(0f, 1f)
     val currentHeight = lerp(expandedHeight, collapsedHeight, fraction)
     val titleSize = lerp(34.sp, 22.sp, fraction)
     val titleStart = lerp(20.dp, 64.dp, fraction)
     val titleBottom = lerp(16.dp, 19.dp, fraction)
     val barColor = if (scheme.background.luminance() < 0.5f) Color.Black else scheme.background
 
-    Box(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .topBarFade(color = barColor, fadeHeight = 36.dp, maxAlpha = 0.76f) {
-                val st = scrollBehavior.state
-                maxOf(fraction, st.overlappedFraction)
-            }
-            .statusBarsPadding()
-            .height(currentHeight),
+            .frostedBar(
+                hazeState = hazeState,
+                color = barColor,
+                strength = glassStrength,
+                tintAlpha = 0.54f,
+                blurRadius = 24.dp,
+            ),
     ) {
-        FilledTonalIconButton(
-            onClick = onBack,
+        // Durum çubuğu (saat, pil vb.) için net boşluk
+        Spacer(Modifier.windowInsetsTopHeight(WindowInsets.statusBars))
+
+        Box(
             modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(start = 8.dp, top = 12.dp),
+                .fillMaxWidth()
+                .height(currentHeight),
         ) {
-            Icon(
-                Icons.AutoMirrored.Filled.ArrowBack,
-                contentDescription = stringResource(R.string.cd_back),
+            FilledTonalIconButton(
+                onClick = onBack,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(start = 8.dp, top = 12.dp),
+            ) {
+                Icon(
+                    Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = stringResource(R.string.cd_back),
+                )
+            }
+
+            Text(
+                text = title,
+                fontSize = titleSize,
+                fontWeight = FontWeight.SemiBold,
+                color = scheme.onBackground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(start = titleStart, end = 16.dp, bottom = titleBottom),
             )
         }
 
-        Text(
-            text = title,
-            fontSize = titleSize,
-            fontWeight = FontWeight.SemiBold,
-            color = scheme.onBackground,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .padding(start = titleStart, end = 16.dp, bottom = titleBottom),
-        )
+        if (glassStrength > 0.05f) {
+            HorizontalDivider(
+                thickness = 0.5.dp,
+                color = scheme.outlineVariant.copy(alpha = 0.28f * glassStrength),
+            )
+        }
     }
 }
 
