@@ -19,9 +19,8 @@ import java.util.Locale
 import kotlinx.coroutines.flow.MutableStateFlow
 
 enum class KShareLaunchAction {
+    OpenSend,
     OpenReceive,
-    OpenApps,
-    OpenText,
     OpenWebShare,
 }
 
@@ -56,19 +55,19 @@ class MainActivity : ComponentActivity() {
         }
 
         when (intent.getStringExtra(EXTRA_LAUNCH_ACTION)) {
+            ACTION_SEND_TAB -> {
+                vm.setTab(Tab.Send)
+                KShareLaunchBus.pending.value = KShareLaunchAction.OpenSend
+                return
+            }
             ACTION_RECEIVE -> {
                 vm.setTab(Tab.Receive)
                 KShareLaunchBus.pending.value = KShareLaunchAction.OpenReceive
                 return
             }
-            ACTION_APPS -> {
+            ACTION_WEB_QR -> {
                 vm.setTab(Tab.Send)
-                KShareLaunchBus.pending.value = KShareLaunchAction.OpenApps
-                return
-            }
-            ACTION_TEXT -> {
-                vm.setTab(Tab.Send)
-                KShareLaunchBus.pending.value = KShareLaunchAction.OpenText
+                KShareLaunchBus.pending.value = KShareLaunchAction.OpenWebShare
                 return
             }
         }
@@ -91,13 +90,23 @@ class MainActivity : ComponentActivity() {
 
     private fun registerShortcuts() {
         val isTr = Locale.getDefault().language == "tr"
-        val iconRes = applicationInfo.icon.takeIf { it != 0 } ?: R.drawable.ic_kshare_tile
-        val icon = IconCompat.createWithResource(this, iconRes)
+
+        val sendShortcut = ShortcutInfoCompat.Builder(this, "kshare_send")
+            .setShortLabel(if (isTr) "Gönder" else "Send")
+            .setLongLabel(if (isTr) "Dosya Gönder" else "Send Files")
+            .setIcon(IconCompat.createWithResource(this, R.drawable.ic_shortcut_send))
+            .setIntent(
+                Intent(this, MainActivity::class.java).apply {
+                    action = Intent.ACTION_VIEW
+                    putExtra(EXTRA_LAUNCH_ACTION, ACTION_SEND_TAB)
+                },
+            )
+            .build()
 
         val receiveShortcut = ShortcutInfoCompat.Builder(this, "kshare_receive")
-            .setShortLabel(if (isTr) "Dosya Al" else "Receive")
-            .setLongLabel(if (isTr) "Dosya Almaya Başla" else "Start Receiving Files")
-            .setIcon(icon)
+            .setShortLabel(if (isTr) "Al" else "Receive")
+            .setLongLabel(if (isTr) "Dosya Al" else "Receive Files")
+            .setIcon(IconCompat.createWithResource(this, R.drawable.ic_shortcut_receive))
             .setIntent(
                 Intent(this, MainActivity::class.java).apply {
                     action = Intent.ACTION_VIEW
@@ -106,40 +115,17 @@ class MainActivity : ComponentActivity() {
             )
             .build()
 
-        val appsShortcut = ShortcutInfoCompat.Builder(this, "kshare_apps")
-            .setShortLabel(if (isTr) "APK Gönder" else "Send Apps")
-            .setLongLabel(if (isTr) "Uygulama (APK) Gönder" else "Send Installed Apps")
-            .setIcon(icon)
-            .setIntent(
-                Intent(this, MainActivity::class.java).apply {
-                    action = Intent.ACTION_VIEW
-                    putExtra(EXTRA_LAUNCH_ACTION, ACTION_APPS)
-                },
-            )
-            .build()
-
-        val textShortcut = ShortcutInfoCompat.Builder(this, "kshare_text")
-            .setShortLabel(if (isTr) "Metin / Pano" else "Share Text")
-            .setLongLabel(if (isTr) "Metin veya Pano Paylaş" else "Share Text or Clipboard")
-            .setIcon(icon)
-            .setIntent(
-                Intent(this, MainActivity::class.java).apply {
-                    action = Intent.ACTION_VIEW
-                    putExtra(EXTRA_LAUNCH_ACTION, ACTION_TEXT)
-                },
-            )
-            .build()
-
-        // Android Paylaş menüsünde doğrudan Web / QR hedefi olarak görünür
-        val webQrDirectShare = ShortcutInfoCompat.Builder(this, SHORTCUT_WEB_QR)
-            .setShortLabel(if (isTr) "Web / QR Paylaş" else "Web / QR Share")
-            .setLongLabel(if (isTr) "K-Share Web / QR ile Paylaş" else "Share via K-Share Web / QR")
-            .setIcon(icon)
+        // Hem Launcher kısayolu hem de Galeri Direct Share hedefi olarak çalışır
+        val webQrShortcut = ShortcutInfoCompat.Builder(this, SHORTCUT_WEB_QR)
+            .setShortLabel(if (isTr) "QR Paylaş" else "QR Share")
+            .setLongLabel(if (isTr) "Web / QR ile Paylaş" else "Share via Web / QR")
+            .setIcon(IconCompat.createWithResource(this, R.drawable.ic_shortcut_qr))
             .setLongLived(true)
             .setCategories(setOf("com.kshare.phone.category.WEB_QR_SHARE"))
             .setIntent(
                 Intent(this, MainActivity::class.java).apply {
                     action = Intent.ACTION_VIEW
+                    putExtra(EXTRA_LAUNCH_ACTION, ACTION_WEB_QR)
                 },
             )
             .build()
@@ -147,7 +133,7 @@ class MainActivity : ComponentActivity() {
         runCatching {
             ShortcutManagerCompat.setDynamicShortcuts(
                 this,
-                listOf(receiveShortcut, appsShortcut, textShortcut, webQrDirectShare),
+                listOf(sendShortcut, receiveShortcut, webQrShortcut),
             )
         }
     }
@@ -155,9 +141,9 @@ class MainActivity : ComponentActivity() {
     companion object {
         const val EXTRA_OPEN_RECEIVE = "com.kshare.phone.OPEN_RECEIVE"
         const val EXTRA_LAUNCH_ACTION = "com.kshare.phone.LAUNCH_ACTION"
+        const val ACTION_SEND_TAB = "send"
         const val ACTION_RECEIVE = "receive"
-        const val ACTION_APPS = "apps"
-        const val ACTION_TEXT = "text"
+        const val ACTION_WEB_QR = "web_qr"
         const val SHORTCUT_WEB_QR = "kshare_direct_web_qr"
     }
 }
