@@ -734,8 +734,7 @@ private fun HomeFloatingToolbar(
         ToggleButton(
             checked = tab == Tab.Send,
             onCheckedChange = { if (it) onTabChange(Tab.Send) },
-            shapes = ToggleButtonDefaults.shapes(shape = CircleShape, checkedShape = CircleShape),
-            colors = ToggleButtonDefaults.tonalToggleButtonColors(
+            colors = ToggleButtonDefaults.toggleButtonColors(
                 containerColor = Color.Transparent,
                 contentColor = scheme.onSurfaceVariant,
                 checkedContainerColor = scheme.secondaryContainer,
@@ -750,8 +749,7 @@ private fun HomeFloatingToolbar(
         ToggleButton(
             checked = tab == Tab.Receive,
             onCheckedChange = { if (it) onTabChange(Tab.Receive) },
-            shapes = ToggleButtonDefaults.shapes(shape = CircleShape, checkedShape = CircleShape),
-            colors = ToggleButtonDefaults.tonalToggleButtonColors(
+            colors = ToggleButtonDefaults.toggleButtonColors(
                 containerColor = Color.Transparent,
                 contentColor = scheme.onSurfaceVariant,
                 checkedContainerColor = scheme.secondaryContainer,
