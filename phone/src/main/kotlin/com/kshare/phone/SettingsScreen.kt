@@ -66,7 +66,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalIconButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -441,8 +440,9 @@ fun SettingsScreen(
 }
 
 /**
- * Tek bir başlık metni: kaydırdıkça aşağıdan yukarı kayıp küçülerek geri butonunun yanına oturur.
- * Durum çubuğu boşluğu ayrı Spacer ile ayrılmıştır; arka plan gerçek frosted glass (Haze) ile bulanıklaşır.
+ * Tek bir başlık metni: kaydırdıkça aşağıdan yukarı kayıp küçülerek geri butonuyla
+ * aynı 64.dp dikey eksende piksel piksel ortalanır.
+ * Arka planı progressive frosted glass (yukarıdan aşağı yumuşakça eriyen buzlu cam) efektlidir.
  */
 @Composable
 private fun SettingsCollapsingTopBar(
@@ -468,7 +468,7 @@ private fun SettingsCollapsingTopBar(
     val currentHeight = lerp(expandedHeight, collapsedHeight, fraction)
     val titleSize = lerp(34.sp, 22.sp, fraction)
     val titleStart = lerp(20.dp, 64.dp, fraction)
-    val titleBottom = lerp(16.dp, 19.dp, fraction)
+    val titleTop = lerp(expandedHeight - collapsedHeight, 0.dp, fraction)
     val barColor = if (scheme.background.luminance() < 0.5f) Color.Black else scheme.background
 
     Column(
@@ -478,11 +478,11 @@ private fun SettingsCollapsingTopBar(
                 hazeState = hazeState,
                 color = barColor,
                 strength = glassStrength,
-                tintAlpha = 0.54f,
-                blurRadius = 24.dp,
+                tintAlpha = 0.58f,
+                blurRadius = 26.dp,
+                progressive = true,
             ),
     ) {
-        // Durum çubuğu (saat, pil vb.) için net boşluk
         Spacer(Modifier.windowInsetsTopHeight(WindowInsets.statusBars))
 
         Box(
@@ -490,36 +490,39 @@ private fun SettingsCollapsingTopBar(
                 .fillMaxWidth()
                 .height(currentHeight),
         ) {
-            FilledTonalIconButton(
-                onClick = onBack,
+            // Geri butonu: üstteki 64.dp şeridin tam dikey ortasında
+            Box(
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .padding(start = 8.dp, top = 12.dp),
+                    .height(collapsedHeight)
+                    .padding(start = 8.dp),
+                contentAlignment = Alignment.CenterStart,
             ) {
-                Icon(
-                    Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = stringResource(R.string.cd_back),
-                )
+                FilledTonalIconButton(onClick = onBack) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = stringResource(R.string.cd_back),
+                    )
+                }
             }
 
-            Text(
-                text = title,
-                fontSize = titleSize,
-                fontWeight = FontWeight.SemiBold,
-                color = scheme.onBackground,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+            // Başlık: aynı 64.dp kutuda CenterStart; daraldıkça top=0.dp'ye gelip geri butonuyla birebir ortalanır
+            Box(
                 modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(start = titleStart, end = 16.dp, bottom = titleBottom),
-            )
-        }
-
-        if (glassStrength > 0.05f) {
-            HorizontalDivider(
-                thickness = 0.5.dp,
-                color = scheme.outlineVariant.copy(alpha = 0.28f * glassStrength),
-            )
+                    .fillMaxWidth()
+                    .padding(top = titleTop, start = titleStart, end = 16.dp)
+                    .height(collapsedHeight),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                Text(
+                    text = title,
+                    fontSize = titleSize,
+                    fontWeight = FontWeight.SemiBold,
+                    color = scheme.onBackground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }
@@ -700,24 +703,36 @@ private fun SectionTitle(text: String) {
 @Composable
 private fun SegmentCard(
     pos: SegmentPos,
+    detached: Boolean = false,
     onClick: (() -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val morphSpring = spring<Dp>(dampingRatio = 0.65f, stiffness = 480f)
+    val morphSpring = spring<Dp>(dampingRatio = 0.65f, stiffness = 460f)
 
-    val topTarget = when (pos) {
-        SegmentPos.Single, SegmentPos.Top -> 24.dp
-        SegmentPos.Middle, SegmentPos.Bottom -> if (pressed && onClick != null) 16.dp else 6.dp
+    // M3 Expressive: Switch açıldığında (detached = true) 4 köşe de tam yuvarlaklaşır ve gruptan hafifçe ayrılır;
+    // kapatıldığında tekrar 6.dp iç köşelerle komşu seçenek barlarıyla birleşir.
+    val topTarget = when {
+        detached -> 24.dp
+        pos == SegmentPos.Single || pos == SegmentPos.Top -> 24.dp
+        pressed && onClick != null -> 16.dp
+        else -> 6.dp
     }
-    val bottomTarget = when (pos) {
-        SegmentPos.Single, SegmentPos.Bottom -> 24.dp
-        SegmentPos.Top, SegmentPos.Middle -> if (pressed && onClick != null) 16.dp else 6.dp
+    val bottomTarget = when {
+        detached -> 24.dp
+        pos == SegmentPos.Single || pos == SegmentPos.Bottom -> 24.dp
+        pressed && onClick != null -> 16.dp
+        else -> 6.dp
     }
     val topR by animateDpAsState(topTarget, morphSpring, label = "segTopR")
     val bottomR by animateDpAsState(bottomTarget, morphSpring, label = "segBotR")
+    val detachGap by animateDpAsState(
+        targetValue = if (detached) 4.dp else 0.dp,
+        animationSpec = morphSpring,
+        label = "segDetachGap",
+    )
     val shape = RoundedCornerShape(
         topStart = topR,
         topEnd = topR,
@@ -725,8 +740,12 @@ private fun SegmentCard(
         bottomEnd = bottomR,
     )
     val bg by animateColorAsState(
-        targetValue = if (pressed && onClick != null) scheme.surfaceContainerHighest else scheme.surfaceContainer,
-        animationSpec = tween(140),
+        targetValue = when {
+            pressed && onClick != null -> scheme.surfaceContainerHighest
+            detached -> scheme.surfaceContainerHigh
+            else -> scheme.surfaceContainer
+        },
+        animationSpec = tween(160),
         label = "segCardBg",
     )
 
@@ -735,6 +754,7 @@ private fun SegmentCard(
         color = bg,
         modifier = Modifier
             .fillMaxWidth()
+            .padding(vertical = detachGap)
             .clip(shape)
             .then(
                 if (onClick != null) {
@@ -788,11 +808,12 @@ private fun SettingRow(
     icon: ImageVector? = null,
     customGlyph: (@Composable (Color) -> Unit)? = null,
     summary: String? = null,
+    detached: Boolean = false,
     onClick: (() -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
-    SegmentCard(pos = pos, onClick = onClick) {
+    SegmentCard(pos = pos, detached = detached, onClick = onClick) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -857,6 +878,7 @@ private fun SwitchRow(
         iconContent = iconContent,
         title = title,
         summary = summary,
+        detached = checked,
         onClick = { onChange(!checked) },
         trailing = {
             Switch(
