@@ -22,6 +22,7 @@
     <string name="tab_receive">Al</string>
     <string name="tab_files">Dosyalar</string>
     <string name="subtitle_send">Yakındaki cihaza gönder</string>
+    <string name="subtitle_receive">Yakındaki cihazdan al</string>
     <string name="visible_as">Görünürsün: %1$s</string>
     <string name="subtitle_files">Dosya yöneticisi</string>
     <string name="action_pick_files">Dosya seç</string>
