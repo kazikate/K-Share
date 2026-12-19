@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+
 package com.kshare.phone
 
 import android.app.PendingIntent
@@ -5,46 +7,280 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.BottomSheetDefaults
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.LoadingIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
+import com.kshare.core.FileActions
+import com.kshare.core.FileStore
 import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.io.InputStream
 import java.util.Locale
 import java.util.zip.ZipInputStream
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import rikka.shizuku.Shizuku
 
 private fun instTr(trText: String, enText: String): String =
     if (Locale.getDefault().language == "tr") trText else enText
 
+data class InstallRequest(
+    val uri: Uri,
+    val file: File?,
+    val displayName: String,
+    val forcedMode: Int? = null,
+)
+
+object PackageInstallBus {
+    val pending = MutableStateFlow<InstallRequest?>(null)
+}
+
+object InstallerPrivileges {
+    const val SHIZUKU_REQ_CODE = 9401
+
+    suspend fun checkRoot(): Boolean = withContext(Dispatchers.IO) {
+        runCatching {
+            val p = Runtime.getRuntime().exec(arrayOf("su", "-c", "id"))
+            val out = p.inputStream.bufferedReader().readText()
+            p.waitFor() == 0 && out.contains("uid=0")
+        }.getOrDefault(false)
+    }
+
+    fun isShizukuInstalled(ctx: Context): Boolean = isPackageInstalled(ctx, "moe.shizuku.privileged.api")
+
+    fun isShizukuRunning(): Boolean = runCatching { Shizuku.pingBinder() }.getOrDefault(false)
+
+    fun isShizukuGranted(): Boolean = runCatching {
+        Shizuku.pingBinder() && !Shizuku.isPreV11() &&
+            Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
+    }.getOrDefault(false)
+
+    fun requestShizukuPermission(): Boolean = runCatching {
+        if (!Shizuku.pingBinder() || Shizuku.isPreV11()) return@runCatching false
+        Shizuku.requestPermission(SHIZUKU_REQ_CODE)
+        true
+    }.getOrDefault(false)
+
+    fun isDhizukuInstalled(ctx: Context): Boolean = isPackageInstalled(ctx, "com.rosan.dhizuku")
+
+    fun findInstallerXPackage(ctx: Context): String? {
+        val candidates = listOf(
+            "com.rosan.installer.x.revived",
+            "com.rosan.installer.x",
+            "com.rosan.installer",
+        )
+        return candidates.firstOrNull { isPackageInstalled(ctx, it) }
+    }
+
+    private fun isPackageInstalled(ctx: Context, pkg: String): Boolean = runCatching {
+        if (Build.VERSION.SDK_INT >= 33) {
+            ctx.packageManager.getPackageInfo(pkg, PackageManager.PackageInfoFlags.of(0))
+        } else {
+            @Suppress("DEPRECATION")
+            ctx.packageManager.getPackageInfo(pkg, 0)
+        }
+        true
+    }.getOrDefault(false)
+}
+
+fun installerModeLabel(mode: Int): String = when (mode) {
+    AppSettings.INSTALLER_DEFAULT -> instTr("Varsayılan (Sistem Tercihi)", "Default")
+    AppSettings.INSTALLER_SYSTEM -> instTr("Sistem Yükleyicisi", "System")
+    AppSettings.INSTALLER_KSHARE -> "K-Share Package Installer"
+    AppSettings.INSTALLER_ROOT -> "Root (su)"
+    AppSettings.INSTALLER_SHIZUKU -> "Shizuku"
+    AppSettings.INSTALLER_DHIZUKU -> "Dhizuku"
+    AppSettings.INSTALLER_INSTALLERX -> "InstallerX Revived"
+    else -> instTr("Varsayılan", "Default")
+}
+
 /**
- * Split APK paketlerini (.apks, .xapk, .apkm) harici uygulama olmadan doğrudan
- * Android PackageInstaller.Session API'si ile kurar.
+ * Tekli APK ve Split APK (.apks, .xapk, .apkm) kurulumlarını seçili yükleyici motoruna yönlendirir.
  */
 object ApkBundleInstaller {
+
     fun isBundle(name: String): Boolean {
         val ext = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
         return ext in setOf("apks", "xapk", "apkm")
     }
 
-    suspend fun installFile(ctx: Context, file: File): String? = withContext(Dispatchers.IO) {
-        if (!file.exists()) return@withContext instTr("Dosya bulunamadı.", "File not found.")
-        installStream(ctx) { FileInputStream(file) }
+    fun isPackage(name: String): Boolean {
+        val ext = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+        return ext in setOf("apk", "apks", "xapk", "apkm")
     }
 
-    suspend fun installUri(ctx: Context, uri: Uri): String? = withContext(Dispatchers.IO) {
+    suspend fun installFile(ctx: Context, file: File): String? {
+        if (!file.exists()) return instTr("Dosya bulunamadı.", "File not found.")
+        return dispatchInstall(ctx, InstallRequest(Uri.fromFile(file), file, file.name))
+    }
+
+    suspend fun installUri(ctx: Context, uri: Uri, displayName: String? = null): String? {
         if (uri.scheme == "file") {
             val f = File(uri.path ?: "")
-            return@withContext installFile(ctx, f)
+            return installFile(ctx, f)
         }
-        installStream(ctx) { ctx.contentResolver.openInputStream(uri) }
+        val name = displayName ?: uri.lastPathSegment?.substringAfterLast('/') ?: "package.apk"
+        return dispatchInstall(ctx, InstallRequest(uri, null, name))
     }
 
-    private fun installStream(ctx: Context, open: () -> InputStream?): String? {
+    private suspend fun dispatchInstall(ctx: Context, req: InstallRequest): String? {
+        val settings = AppSettings(ctx)
+        val mode = req.forcedMode ?: settings.installerMode
+        val bundle = isBundle(req.displayName)
+
+        return when (mode) {
+            AppSettings.INSTALLER_DEFAULT -> {
+                if (!bundle) {
+                    if (req.file != null) FileActions.open(ctx, req.file)
+                    else FileActions.openUri(ctx, req.uri, req.displayName)
+                } else {
+                    PackageInstallBus.pending.value = req
+                    null
+                }
+            }
+            AppSettings.INSTALLER_SYSTEM -> {
+                installViaSystemSession(ctx, req)
+            }
+            AppSettings.INSTALLER_INSTALLERX -> {
+                launchInstallerX(ctx, req)
+            }
+            AppSettings.INSTALLER_KSHARE,
+            AppSettings.INSTALLER_ROOT,
+            AppSettings.INSTALLER_SHIZUKU,
+            AppSettings.INSTALLER_DHIZUKU -> {
+                PackageInstallBus.pending.value = req
+                null
+            }
+            else -> {
+                PackageInstallBus.pending.value = req
+                null
+            }
+        }
+    }
+
+    private suspend fun launchInstallerX(ctx: Context, req: InstallRequest): String? = withContext(Dispatchers.IO) {
+        val pkg = InstallerPrivileges.findInstallerXPackage(ctx)
+            ?: return@withContext instTr(
+                "InstallerX Revived cihazda kurulu değil.",
+                "InstallerX Revived is not installed.",
+            )
+        val contentUri = toShareableContentUri(ctx, req)
+            ?: return@withContext instTr("Dosya URI'si hazırlanamadı.", "Could not prepare file URI.")
+
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(contentUri, "application/vnd.android.package-archive")
+            setPackage(pkg)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching {
+            ctx.startActivity(intent)
+            null
+        }.getOrElse {
+            // Bazı .apks uzantıları için genel MIME ile tekrar dene
+            runCatching {
+                val fallback = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(contentUri, "*/*")
+                    setPackage(pkg)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                ctx.startActivity(fallback)
+                null
+            }.getOrElse { e ->
+                e.localizedMessage ?: instTr("InstallerX açılamadı.", "Failed to open InstallerX.")
+            }
+        }
+    }
+
+    private fun toShareableContentUri(ctx: Context, req: InstallRequest): Uri? {
+        if (req.uri.scheme == "content") return req.uri
+        val file = req.file ?: return null
+        val authority = findFileProviderAuthority(ctx)
+        return runCatching { FileProvider.getUriForFile(ctx, authority, file) }.getOrNull()
+    }
+
+    private fun findFileProviderAuthority(ctx: Context): String {
+        val info = runCatching {
+            if (Build.VERSION.SDK_INT >= 33) {
+                ctx.packageManager.getPackageInfo(
+                    ctx.packageName,
+                    PackageManager.PackageInfoFlags.of(PackageManager.GET_PROVIDERS.toLong()),
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                ctx.packageManager.getPackageInfo(ctx.packageName, PackageManager.GET_PROVIDERS)
+            }
+        }.getOrNull()
+        val fp = info?.providers?.firstOrNull { it.name.contains("FileProvider", ignoreCase = true) }
+        return fp?.authority ?: "${ctx.packageName}.fileprovider"
+    }
+
+    internal suspend fun installViaSystemSession(
+        ctx: Context,
+        req: InstallRequest,
+        onProgress: (Float) -> Unit = {},
+    ): String? = withContext(Dispatchers.IO) {
         if (!ctx.packageManager.canRequestPackageInstalls()) {
             runCatching {
                 val intent = Intent(
@@ -53,53 +289,41 @@ object ApkBundleInstaller {
                 ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 ctx.startActivity(intent)
             }
-            return instTr(
+            return@withContext instTr(
                 "Önce bilinmeyen kaynaklardan kurulum iznini açıp tekrar dene.",
                 "Allow installing unknown apps first, then try again.",
             )
         }
+
+        val apks = extractApksToTemp(ctx, req)
+            ?: return@withContext instTr("Paket okunamadı veya geçerli APK bulunamadı.", "Could not read package or no APK found.")
 
         val installer = ctx.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
         var session: PackageInstaller.Session? = null
         var sessionId = -1
 
-        return try {
+        try {
             sessionId = installer.createSession(params)
             session = installer.openSession(sessionId)
-            val raw = open() ?: run {
-                session.abandon()
-                return instTr("Paket okunamadı.", "Could not read package.")
-            }
+            val totalBytes = apks.files.sumOf { it.length() }.coerceAtLeast(1L)
+            var writtenBytes = 0L
+            val buf = ByteArray(65_536)
 
-            var apkCount = 0
-            val buffer = ByteArray(65_536)
-            ZipInputStream(BufferedInputStream(raw, 65_536)).use { zis ->
-                while (true) {
-                    val entry = zis.nextEntry ?: break
-                    val entryName = entry.name
-                    if (!entry.isDirectory &&
-                        !entryName.startsWith("__MACOSX") &&
-                        entryName.lowercase(Locale.ROOT).endsWith(".apk")
-                    ) {
-                        val safeName = "split_${apkCount}_${entryName.substringAfterLast('/').replace(Regex("[^a-zA-Z0-9._-]"), "_")}"
-                        session.openWrite(safeName, 0, -1).use { out ->
-                            while (true) {
-                                val n = zis.read(buffer)
-                                if (n <= 0) break
-                                out.write(buffer, 0, n)
-                            }
-                            session.fsync(out)
+            apks.files.forEachIndexed { idx, apkFile ->
+                val safeName = "split_${idx}_${apkFile.name.replace(Regex("[^a-zA-Z0-9._-]"), "_")}"
+                session.openWrite(safeName, 0, apkFile.length()).use { out ->
+                    FileInputStream(apkFile).use { ins ->
+                        while (true) {
+                            val n = ins.read(buf)
+                            if (n <= 0) break
+                            out.write(buf, 0, n)
+                            writtenBytes += n
+                            onProgress((writtenBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 0.95f))
                         }
-                        apkCount++
                     }
-                    zis.closeEntry()
+                    session.fsync(out)
                 }
-            }
-
-            if (apkCount == 0) {
-                session.abandon()
-                return instTr("Arşiv içinde kurulabilir APK bulunamadı.", "No installable APK found in archive.")
             }
 
             val callbackIntent = Intent(ctx, InstallResultReceiver::class.java)
@@ -107,10 +331,572 @@ object ApkBundleInstaller {
             val pending = PendingIntent.getBroadcast(ctx, sessionId, callbackIntent, flags)
             session.commit(pending.intentSender)
             session.close()
+            onProgress(1f)
             null
         } catch (e: Exception) {
             runCatching { session?.abandon() }
             e.localizedMessage ?: instTr("Kurulum başlatılamadı.", "Failed to start installation.")
+        } finally {
+            apks.cleanup()
+        }
+    }
+
+    internal suspend fun installViaPrivilegedShell(
+        ctx: Context,
+        req: InstallRequest,
+        useShizuku: Boolean,
+        onProgress: (Float) -> Unit,
+    ): String? = withContext(Dispatchers.IO) {
+        if (useShizuku) {
+            if (!InstallerPrivileges.isShizukuRunning()) {
+                return@withContext instTr("Shizuku servisi çalışmıyor.", "Shizuku service is not running.")
+            }
+            if (!InstallerPrivileges.isShizukuGranted()) {
+                return@withContext instTr("Shizuku yetkisi verilmemiş. Ayarlardan izin ver.", "Shizuku permission not granted.")
+            }
+        } else {
+            if (!InstallerPrivileges.checkRoot()) {
+                return@withContext instTr("Root (su) yetkisi alınamadı.", "Root (su) permission denied.")
+            }
+        }
+
+        val apks = extractApksToTemp(ctx, req)
+            ?: return@withContext instTr("Paket okunamadı veya APK bulunamadı.", "Could not read package.")
+
+        fun startCmd(cmd: String): Process {
+            return if (useShizuku) {
+                val m = Shizuku::class.java.getDeclaredMethod(
+                    "newProcess",
+                    Array<String>::class.java,
+                    Array<String>::class.java,
+                    String::class.java,
+                )
+                m.isAccessible = true
+                m.invoke(null, arrayOf("sh", "-c", cmd), null, null) as Process
+            } else {
+                Runtime.getRuntime().exec(arrayOf("su", "-c", cmd))
+            }
+        }
+
+        var sessionId: String? = null
+        try {
+            onProgress(0.05f)
+            val createProc = startCmd("pm install-create -r")
+            val createOut = createProc.inputStream.bufferedReader().readText()
+            val createErr = createProc.errorStream.bufferedReader().readText()
+            createProc.waitFor()
+            val match = Regex("\\[(\\d+)]").find(createOut)
+            sessionId = match?.groupValues?.getOrNull(1)
+            if (sessionId == null) {
+                return@withContext (createErr.ifBlank { createOut }).trim().ifEmpty {
+                    instTr("Kurulum oturumu oluşturulamadı.", "Failed to create install session.")
+                }
+            }
+
+            val totalBytes = apks.files.sumOf { it.length() }.coerceAtLeast(1L)
+            var writtenBytes = 0L
+            val buf = ByteArray(65_536)
+
+            for ((idx, apkFile) in apks.files.withIndex()) {
+                val safeName = "split_${idx}_${apkFile.name.replace(Regex("[^a-zA-Z0-9._-]"), "_")}"
+                val writeProc = startCmd("pm install-write -S ${apkFile.length()} $sessionId $safeName -")
+                writeProc.outputStream.use { os ->
+                    FileInputStream(apkFile).use { ins ->
+                        while (true) {
+                            val n = ins.read(buf)
+                            if (n <= 0) break
+                            os.write(buf, 0, n)
+                            writtenBytes += n
+                            onProgress(0.10f + 0.78f * (writtenBytes.toFloat() / totalBytes.toFloat()))
+                        }
+                    }
+                    os.flush()
+                }
+                val wOut = writeProc.inputStream.bufferedReader().readText()
+                val wErr = writeProc.errorStream.bufferedReader().readText()
+                if (writeProc.waitFor() != 0) {
+                    runCatching { startCmd("pm install-abandon $sessionId").waitFor() }
+                    return@withContext (wErr.ifBlank { wOut }).trim().ifEmpty {
+                        instTr("APK yazılamadı.", "Failed to write APK.")
+                    }
+                }
+            }
+
+            onProgress(0.92f)
+            val commitProc = startCmd("pm install-commit $sessionId")
+            val commitOut = commitProc.inputStream.bufferedReader().readText()
+            val commitErr = commitProc.errorStream.bufferedReader().readText()
+            val code = commitProc.waitFor()
+            if (code == 0 && commitOut.contains("Success", ignoreCase = true)) {
+                onProgress(1f)
+                null
+            } else {
+                (commitErr.ifBlank { commitOut }).trim().ifEmpty {
+                    instTr("Kurulum başarısız oldu.", "Installation failed.")
+                }
+            }
+        } catch (e: Exception) {
+            sessionId?.let { id -> runCatching { startCmd("pm install-abandon $id").waitFor() } }
+            e.localizedMessage ?: instTr("Yetkili kurulum hatası.", "Privileged install error.")
+        } finally {
+            apks.cleanup()
+        }
+    }
+}
+
+private data class ExtractedApks(
+    val files: List<File>,
+    val tempDir: File?,
+) {
+    fun cleanup() {
+        tempDir?.deleteRecursively()
+    }
+}
+
+private fun openRequestStream(ctx: Context, req: InstallRequest): InputStream? {
+    if (req.file != null && req.file.exists()) return runCatching { FileInputStream(req.file) }.getOrNull()
+    return runCatching { ctx.contentResolver.openInputStream(req.uri) }.getOrNull()
+}
+
+private fun extractApksToTemp(ctx: Context, req: InstallRequest): ExtractedApks? {
+    if (!ApkBundleInstaller.isBundle(req.displayName)) {
+        if (req.file != null && req.file.exists()) {
+            return ExtractedApks(listOf(req.file), null)
+        }
+        val tmpDir = File(ctx.cacheDir, "kshare_inst_${System.nanoTime()}").apply { mkdirs() }
+        val dst = File(tmpDir, "base.apk")
+        val raw = openRequestStream(ctx, req) ?: run { tmpDir.deleteRecursively(); return null }
+        raw.use { ins -> FileOutputStream(dst).use { out -> ins.copyTo(out) } }
+        return ExtractedApks(listOf(dst), tmpDir)
+    }
+
+    val tmpDir = File(ctx.cacheDir, "kshare_inst_${System.nanoTime()}").apply { mkdirs() }
+    val raw = openRequestStream(ctx, req) ?: run { tmpDir.deleteRecursively(); return null }
+    val extracted = ArrayList<File>()
+    val buf = ByteArray(65_536)
+
+    return try {
+        ZipInputStream(BufferedInputStream(raw, 65_536)).use { zis ->
+            var idx = 0
+            while (true) {
+                val entry = zis.nextEntry ?: break
+                val name = entry.name
+                if (!entry.isDirectory &&
+                    !name.startsWith("__MACOSX") &&
+                    name.lowercase(Locale.ROOT).endsWith(".apk")
+                ) {
+                    val clean = name.substringAfterLast('/').replace(Regex("[^a-zA-Z0-9._-]"), "_")
+                    val outFile = File(tmpDir, "${idx}_$clean")
+                    FileOutputStream(outFile).use { out ->
+                        while (true) {
+                            val n = zis.read(buf)
+                            if (n <= 0) break
+                            out.write(buf, 0, n)
+                        }
+                    }
+                    extracted += outFile
+                    idx++
+                }
+                zis.closeEntry()
+            }
+        }
+        if (extracted.isEmpty()) {
+            tmpDir.deleteRecursively()
+            null
+        } else {
+            ExtractedApks(extracted, tmpDir)
+        }
+    } catch (_: Exception) {
+        tmpDir.deleteRecursively()
+        null
+    }
+}
+
+private data class PackagePreview(
+    val appName: String,
+    val packageName: String?,
+    val versionName: String?,
+    val installedVersion: String?,
+    val totalSize: Long,
+    val splitCount: Int,
+    val icon: Bitmap?,
+)
+
+private fun inspectPackage(ctx: Context, req: InstallRequest): PackagePreview {
+    val apks = extractApksToTemp(ctx, req)
+    if (apks == null) {
+        return PackagePreview(
+            appName = req.displayName,
+            packageName = null,
+            versionName = null,
+            installedVersion = null,
+            totalSize = req.file?.length() ?: 0L,
+            splitCount = 1,
+            icon = null,
+        )
+    }
+    return try {
+        val pm = ctx.packageManager
+        val total = apks.files.sumOf { it.length() }
+        val baseApk = apks.files.firstOrNull { it.name.contains("base", ignoreCase = true) } ?: apks.files.first()
+        val pi = if (Build.VERSION.SDK_INT >= 33) {
+            pm.getPackageArchiveInfo(baseApk.absolutePath, PackageManager.PackageInfoFlags.of(0))
+        } else {
+            @Suppress("DEPRECATION")
+            pm.getPackageArchiveInfo(baseApk.absolutePath, 0)
+        }
+        val ai = pi?.applicationInfo?.apply {
+            sourceDir = baseApk.absolutePath
+            publicSourceDir = baseApk.absolutePath
+        }
+        val label = ai?.loadLabel(pm)?.toString()?.ifBlank { null } ?: req.displayName
+        val bmp = ai?.let { runCatching { pkgDrawableToBitmap(it.loadIcon(pm), 128) }.getOrNull() }
+        val pkgName = pi?.packageName
+        val existingVer = pkgName?.let { p ->
+            runCatching {
+                val cur = if (Build.VERSION.SDK_INT >= 33) {
+                    pm.getPackageInfo(p, PackageManager.PackageInfoFlags.of(0))
+                } else {
+                    @Suppress("DEPRECATION")
+                    pm.getPackageInfo(p, 0)
+                }
+                cur.versionName
+            }.getOrNull()
+        }
+        PackagePreview(
+            appName = label,
+            packageName = pkgName,
+            versionName = pi?.versionName,
+            installedVersion = existingVer,
+            totalSize = total,
+            splitCount = apks.files.size,
+            icon = bmp,
+        )
+    } finally {
+        apks.cleanup()
+    }
+}
+
+private fun pkgDrawableToBitmap(drawable: Drawable, sizePx: Int): Bitmap {
+    if (drawable is BitmapDrawable && drawable.bitmap != null) {
+        return Bitmap.createScaledBitmap(drawable.bitmap, sizePx, sizePx, true)
+    }
+    val bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bmp)
+    drawable.setBounds(0, 0, sizePx, sizePx)
+    drawable.draw(canvas)
+    return bmp
+}
+
+/**
+ * K-Share M3 Expressive Paket Yükleyici BottomSheet'i (Saat sürümündeki yükleyicinin telefon karşılığı).
+ * Seçili arka uca göre Root / Shizuku ile sistem penceresini atlayarak veya standart PackageInstaller ile kurar.
+ */
+@Composable
+fun PackageInstallSheet(
+    req: InstallRequest,
+    settings: AppSettings,
+    onDismiss: () -> Unit,
+) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val scheme = MaterialTheme.colorScheme
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    val preview by produceState<PackagePreview?>(initialValue = null, req) {
+        value = withContext(Dispatchers.IO) { inspectPackage(ctx, req) }
+    }
+
+    var installing by remember(req) { mutableStateOf(false) }
+    var progress by remember(req) { mutableFloatStateOf(0f) }
+    var doneSuccess by remember(req) { mutableStateOf(false) }
+    var errorMsg by remember(req) { mutableStateOf<String?>(null) }
+
+    val effectiveMode = req.forcedMode ?: settings.installerMode
+    val backendLabel = when (effectiveMode) {
+        AppSettings.INSTALLER_ROOT -> instTr("Root · Sessiz Kurulum", "Root · Silent Install")
+        AppSettings.INSTALLER_SHIZUKU -> instTr("Shizuku · Sessiz Kurulum", "Shizuku · Silent Install")
+        AppSettings.INSTALLER_DHIZUKU -> "Dhizuku"
+        else -> when (settings.bypassBackend) {
+            AppSettings.BYPASS_ROOT -> instTr("K-Share · Root (Sessiz)", "K-Share · Root (Silent)")
+            AppSettings.BYPASS_SHIZUKU -> instTr("K-Share · Shizuku (Sessiz)", "K-Share · Shizuku (Silent)")
+            else -> instTr("K-Share Paket Yükleyici", "K-Share Package Installer")
+        }
+    }
+
+    fun startInstall() {
+        if (installing) return
+        installing = true
+        errorMsg = null
+        progress = 0.05f
+        scope.launch {
+            val useRoot = effectiveMode == AppSettings.INSTALLER_ROOT ||
+                (effectiveMode == AppSettings.INSTALLER_KSHARE && settings.bypassBackend == AppSettings.BYPASS_ROOT)
+            val useShizuku = effectiveMode == AppSettings.INSTALLER_SHIZUKU ||
+                (effectiveMode == AppSettings.INSTALLER_KSHARE && settings.bypassBackend == AppSettings.BYPASS_SHIZUKU)
+
+            val err = when {
+                useRoot -> ApkBundleInstaller.installViaPrivilegedShell(ctx, req, useShizuku = false) { progress = it }
+                useShizuku -> ApkBundleInstaller.installViaPrivilegedShell(ctx, req, useShizuku = true) { progress = it }
+                effectiveMode == AppSettings.INSTALLER_DHIZUKU -> {
+                    if (!InstallerPrivileges.isDhizukuInstalled(ctx)) {
+                        instTr("Dhizuku cihazda kurulu değil.", "Dhizuku is not installed.")
+                    } else {
+                        ApkBundleInstaller.installViaSystemSession(ctx, req) { progress = it }
+                    }
+                }
+                else -> ApkBundleInstaller.installViaSystemSession(ctx, req) { progress = it }
+            }
+
+            installing = false
+            if (err != null) {
+                errorMsg = err
+            } else if (useRoot || useShizuku) {
+                doneSuccess = true
+            } else {
+                // Sistem onay penceresi açıldı, sheet'i kapat
+                onDismiss()
+            }
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = { if (!installing) onDismiss() },
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
+        containerColor = scheme.surfaceContainerLow,
+        dragHandle = { BottomSheetDefaults.DragHandle() },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            val info = preview
+            if (info == null) {
+                Box(Modifier.fillMaxWidth().padding(vertical = 28.dp), contentAlignment = Alignment.Center) {
+                    LoadingIndicator(Modifier.size(44.dp))
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(64.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(scheme.primaryContainer),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val bmp = info.icon
+                    if (bmp != null) {
+                        Image(
+                            bitmap = bmp.asImageBitmap(),
+                            contentDescription = null,
+                            modifier = Modifier.size(64.dp).clip(RoundedCornerShape(20.dp)),
+                        )
+                    } else {
+                        Text(
+                            text = "APK",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = scheme.onPrimaryContainer,
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(14.dp))
+
+                Text(
+                    text = info.appName,
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = scheme.onSurface,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+
+                if (info.packageName != null) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = info.packageName,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                Spacer(Modifier.height(10.dp))
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val verText = when {
+                        info.installedVersion != null && info.versionName != null ->
+                            "v${info.installedVersion} → v${info.versionName}"
+                        info.versionName != null -> "v${info.versionName}"
+                        else -> null
+                    }
+                    if (verText != null) {
+                        Surface(shape = CircleShape, color = scheme.secondaryContainer) {
+                            Text(
+                                text = verText,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = scheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                            )
+                        }
+                    }
+                    Surface(shape = CircleShape, color = scheme.surfaceContainerHigh) {
+                        val extra = if (info.splitCount > 1) " · ${info.splitCount} APK" else ""
+                        Text(
+                            text = FileStore.sizeText(info.totalSize) + extra,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = scheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(8.dp))
+
+                Surface(shape = CircleShape, color = scheme.tertiaryContainer) {
+                    Text(
+                        text = backendLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = scheme.onTertiaryContainer,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                    )
+                }
+
+                AnimatedVisibility(visible = installing) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(top = 18.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        LinearWavyProgressIndicator(
+                            progress = { progress },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = instTr("Kuruluyor… %${(progress * 100).toInt()}", "Installing… ${(progress * 100).toInt()}%"),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onSurfaceVariant,
+                        )
+                    }
+                }
+
+                if (errorMsg != null) {
+                    Spacer(Modifier.height(14.dp))
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = scheme.errorContainer,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(Icons.Filled.Warning, contentDescription = null, tint = scheme.onErrorContainer)
+                            Text(
+                                text = errorMsg.orEmpty(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = scheme.onErrorContainer,
+                            )
+                        }
+                    }
+                }
+
+                if (doneSuccess) {
+                    Spacer(Modifier.height(14.dp))
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = scheme.primaryContainer,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(Icons.Filled.Check, contentDescription = null, tint = scheme.onPrimaryContainer)
+                            Text(
+                                text = instTr("Uygulama başarıyla kuruldu.", "App installed successfully."),
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = scheme.onPrimaryContainer,
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(22.dp))
+
+                if (doneSuccess) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        FilledTonalButton(
+                            onClick = onDismiss,
+                            shape = CircleShape,
+                            modifier = Modifier.weight(1f).height(52.dp),
+                        ) {
+                            Text(stringResource(R.string.action_ok), fontWeight = FontWeight.SemiBold)
+                        }
+                        val pkg = info.packageName
+                        if (pkg != null) {
+                            Button(
+                                onClick = {
+                                    ctx.packageManager.getLaunchIntentForPackage(pkg)?.let {
+                                        runCatching { ctx.startActivity(it) }
+                                    }
+                                    onDismiss()
+                                },
+                                shape = CircleShape,
+                                modifier = Modifier.weight(1.2f).height(52.dp),
+                            ) {
+                                Text(stringResource(R.string.action_open), fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        FilledTonalButton(
+                            onClick = onDismiss,
+                            enabled = !installing,
+                            shape = CircleShape,
+                            modifier = Modifier.weight(1f).height(52.dp),
+                        ) {
+                            Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(stringResource(R.string.action_cancel), fontWeight = FontWeight.SemiBold)
+                        }
+                        Button(
+                            onClick = { startInstall() },
+                            enabled = !installing,
+                            shape = CircleShape,
+                            modifier = Modifier.weight(1.3f).height(52.dp),
+                        ) {
+                            Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = if (info.installedVersion != null) instTr("Güncelle", "Update")
+                                else stringResource(R.string.action_install),
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }
