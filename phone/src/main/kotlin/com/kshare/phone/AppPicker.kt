@@ -16,14 +16,19 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -72,13 +77,17 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.kshare.core.FileStore
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeSource
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -109,7 +118,10 @@ fun AppPicker(
 ) {
     val ctx = LocalContext.current
     val scheme = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
     val scope = rememberCoroutineScope()
+    val hazeState = remember { HazeState() }
+    val barColor = if (scheme.background.luminance() < 0.5f) Color.Black else scheme.background
 
     var query by remember { mutableStateOf("") }
     var selected by remember { mutableStateOf(setOf<String>()) }
@@ -160,46 +172,96 @@ fun AppPicker(
     Scaffold(
         containerColor = scheme.background,
         topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text(
-                            text = if (selected.isNotEmpty()) {
-                                stringResource(R.string.files_selected_count, selected.size)
-                            } else {
-                                appTr("Uygulama Paylaş", "Share Apps")
-                            },
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                        )
-                        if (selected.isEmpty() && apps != null) {
-                            Text(
-                                text = appTr("${apps!!.size} uygulama", "${apps!!.size} apps"),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = scheme.onSurfaceVariant,
-                            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .frostedBar(
+                        hazeState = hazeState,
+                        color = barColor,
+                        strength = 1f,
+                        tintAlpha = 0.54f,
+                        blurRadius = 24.dp,
+                    ),
+            ) {
+                TopAppBar(
+                    title = {
+                        Column {
+                            AnimatedContent(
+                                targetState = selected.size,
+                                transitionSpec = {
+                                    val countUp = targetState >= initialState
+                                    val slideSpec = spring<IntOffset>(dampingRatio = 0.78f, stiffness = 460f)
+                                    val fadeSpec = motion.fastEffectsSpec<Float>()
+                                    if (countUp) {
+                                        (slideInVertically(slideSpec) { it / 2 } + fadeIn(fadeSpec)) togetherWith
+                                            (slideOutVertically(slideSpec) { -it / 2 } + fadeOut(fadeSpec))
+                                    } else {
+                                        (slideInVertically(slideSpec) { -it / 2 } + fadeIn(fadeSpec)) togetherWith
+                                            (slideOutVertically(slideSpec) { it / 2 } + fadeOut(fadeSpec))
+                                    }
+                                },
+                                label = "appPickerTitle",
+                            ) { selCount ->
+                                Text(
+                                    text = if (selCount > 0) {
+                                        stringResource(R.string.files_selected_count, selCount)
+                                    } else {
+                                        appTr("Uygulama Paylaş", "Share Apps")
+                                    },
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+
+                            AnimatedVisibility(
+                                visible = selected.isEmpty() && apps != null,
+                                enter = expandVertically(motion.fastSpatialSpec()) + fadeIn(motion.fastEffectsSpec()),
+                                exit = shrinkVertically(motion.fastSpatialSpec()) + fadeOut(motion.fastEffectsSpec()),
+                            ) {
+                                Text(
+                                    text = appTr("${apps?.size ?: 0} uygulama", "${apps?.size ?: 0} apps"),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = scheme.onSurfaceVariant,
+                                )
+                            }
                         }
-                    }
-                },
-                navigationIcon = {
-                    IconButton(
-                        enabled = !exporting,
-                        onClick = { if (selected.isNotEmpty()) selected = emptySet() else onBack() },
-                    ) {
-                        Icon(
-                            imageVector = if (selected.isNotEmpty()) Icons.Filled.Close else Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = null,
-                        )
-                    }
-                },
-            )
+                    },
+                    navigationIcon = {
+                        IconButton(
+                            enabled = !exporting,
+                            onClick = { if (selected.isNotEmpty()) selected = emptySet() else onBack() },
+                        ) {
+                            AnimatedContent(
+                                targetState = selected.isNotEmpty(),
+                                transitionSpec = {
+                                    (scaleIn(spring(dampingRatio = 0.6f, stiffness = 420f), initialScale = 0.65f) +
+                                        fadeIn(motion.fastEffectsSpec())) togetherWith
+                                        (scaleOut(motion.fastSpatialSpec(), targetScale = 0.65f) +
+                                            fadeOut(motion.fastEffectsSpec()))
+                                },
+                                label = "appPickerNavIcon",
+                            ) { selectingNow ->
+                                Icon(
+                                    imageVector = if (selectingNow) Icons.Filled.Close else Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = null,
+                                )
+                            }
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = Color.Transparent,
+                        scrolledContainerColor = Color.Transparent,
+                    ),
+                )
+                HorizontalDivider(
+                    thickness = 0.5.dp,
+                    color = scheme.outlineVariant.copy(alpha = 0.25f),
+                )
+            }
         },
     ) { pad ->
-        Box(
-            modifier = Modifier
-                .padding(top = pad.calculateTopPadding())
-                .fillMaxSize(),
-        ) {
+        Box(modifier = Modifier.fillMaxSize()) {
             val list = filtered
             if (list == null) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -215,11 +277,13 @@ fun AppPicker(
             } else {
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(3),
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .hazeSource(state = hazeState),
                     contentPadding = PaddingValues(
                         start = 14.dp,
                         end = 14.dp,
-                        top = 8.dp,
+                        top = pad.calculateTopPadding() + 8.dp,
                         bottom = pad.calculateBottomPadding() + 116.dp,
                     ),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -234,6 +298,8 @@ fun AppPicker(
                     }
                 }
             }
+
+            BottomFadeScrim(Modifier.align(Alignment.BottomCenter).imePadding())
 
             SearchSendBar(
                 query = query,
@@ -256,7 +322,7 @@ private val BarHeight = 58.dp
 
 /**
  * Altta yüzen arama barı + sağında yuvarlak buton:
- * - Seçim yokken opak, soluk tonlu (arkayı göstermeyen) devre dışı Gönder butonu.
+ * - Seçim yokken opak, soluk tonlu devre dışı Gönder butonu.
  * - Seçim varken primary Gönder butonu.
  * - Yazı yazılırken kırmızı tonlu çarpıya dönüşüp yazıyı temizler.
  */
