@@ -222,7 +222,7 @@ fun FileManager(
 
     LaunchedEffect(dir, tick) {
         val loaded = withContext(Dispatchers.IO) { FileBrowser.list(dir) }
-        dirCache[dir.path] = loaded
+        dirCache[dir.path] = loaded.orEmpty()
     }
 
     LaunchedEffect(searchOpen) {
