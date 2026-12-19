@@ -66,6 +66,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.FastOutSlowInEasing
 import kotlin.math.pow
 import kotlin.math.min
 import kotlin.math.abs
@@ -316,13 +319,14 @@ private class SplitBarShape(
         // Boğum: hapın sağ ucunun merkezi ile baloncuğun merkezi arasında, ortası ince bir köprü.
         val xs = barW - r
         val len = cx - xs
-        val waist = min(r, rc) * (1f - smoothstep(0.35f, 0.85f, pp))
+        val waist = min(r, rc) * (1f - smoothstep(0.30f, 0.97f, pp))
         if (len > 1f && waist > 0.4f) {
             val steps = 20
             val neck = Path()
             fun halfThickness(s: Float): Float {
                 val end = r + (rc - r) * s
-                return waist + (end - waist) * abs(2f * s - 1f).pow(3)
+                val k = abs(2f * s - 1f)
+                return waist + (end - waist) * k * k
             }
             for (i in 0..steps) {
                 val s = i / steps.toFloat()
@@ -356,7 +360,7 @@ private fun SearchSendBar(
 
     val progress by animateFloatAsState(
         targetValue = if (hasSelection) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.78f, stiffness = 260f),
+        animationSpec = tween(durationMillis = 680, easing = FastOutSlowInEasing),
         label = "splitProgress",
     )
     val barColor = scheme.surfaceContainerHigh
@@ -372,14 +376,24 @@ private fun SearchSendBar(
         val p = progress
         val clamped = p.coerceIn(0f, 1f)
         val shape = SplitBarShape(p, sepPx)
-        val barWidth = with(density) { (totalPx - sepPx * p).coerceAtLeast(heightPx).toDp() }
+        val barWidthPx = (totalPx - sepPx * p).coerceAtLeast(heightPx)
+        val barWidth = with(density) { barWidthPx.toDp() }
+        val bubbleColor = lerp(barColor, scheme.primary, smoothstep(0.35f, 0.9f, clamped))
+        // Boğum, hap renginden baloncuk rengine doğru geçiş yapan bir gradyanla boyanır
+        val capCenterX = barWidthPx - heightPx / 2f
+        val bubbleCenterX = totalPx - heightPx / 2f
+        val silhouetteBrush = Brush.horizontalGradient(
+            colors = listOf(barColor, bubbleColor),
+            startX = capCenterX,
+            endX = maxOf(bubbleCenterX, capCenterX + 1f),
+        )
 
         // Silüet: gölge + dolgu + ince çerçeve (hap, boğum ve daire tek parça)
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .shadow(8.dp, shape, clip = false)
-                .background(barColor, shape)
+                .background(silhouetteBrush, shape)
                 .border(1.dp, scheme.outlineVariant.copy(alpha = 0.7f), shape),
         )
 
@@ -426,7 +440,6 @@ private fun SearchSendBar(
 
         // Gönder baloncuğu: hapın sağ ucundan büyür, rengi hap renginden primary'ye döner
         val grow = smoothstep(0f, 0.55f, clamped)
-        val bubbleColor = lerp(barColor, scheme.primary, smoothstep(0.35f, 0.9f, clamped))
         val iconAlpha = smoothstep(0.65f, 1f, clamped)
         Box(
             modifier = Modifier
