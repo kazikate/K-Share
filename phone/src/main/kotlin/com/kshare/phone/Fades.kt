@@ -16,15 +16,15 @@ import androidx.compose.ui.unit.dp
 
 /**
  * Üst çubuğun arkasını [color] ile boyar ve çubuğun alt kenarından aşağı doğru yumuşakça solduran
- * bir geçiş ekler: içerik çubuğun altında "çat" diye kesilmek yerine renge karışarak kaybolur.
- * [fraction] 0..1 arası (0 = görünmez). Çubuğun kendi container rengi şeffaf olmalı.
+ * bir geçiş ekler. [maxAlpha] düşürüldükçe arka plandaki kayan içerik daha görünür kalır.
  */
 fun Modifier.topBarFade(
-    color: Color,
-    fadeHeight: Dp = 28.dp,
+    color: Color = Color.Black,
+    fadeHeight: Dp = 36.dp,
+    maxAlpha: Float = 0.76f,
     fraction: () -> Float,
 ): Modifier = this.drawBehind {
-    val a = fraction().coerceIn(0f, 1f) * 0.97f
+    val a = fraction().coerceIn(0f, 1f) * maxAlpha
     if (a > 0.001f) {
         drawRect(color.copy(alpha = a))
         val fadePx = fadeHeight.toPx()
