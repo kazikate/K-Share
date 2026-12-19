@@ -442,7 +442,7 @@ fun SettingsScreen(
 /**
  * Tek bir başlık metni: kaydırdıkça aşağıdan yukarı kayıp küçülerek geri butonuyla
  * aynı 64.dp dikey eksende piksel piksel ortalanır.
- * Arka planı progressive frosted glass (yukarıdan aşağı yumuşakça eriyen buzlu cam) efektlidir.
+ * Arka planı progressive frosted glass efektlidir.
  */
 @Composable
 private fun SettingsCollapsingTopBar(
@@ -490,7 +490,6 @@ private fun SettingsCollapsingTopBar(
                 .fillMaxWidth()
                 .height(currentHeight),
         ) {
-            // Geri butonu: üstteki 64.dp şeridin tam dikey ortasında
             Box(
                 modifier = Modifier
                     .align(Alignment.TopStart)
@@ -506,7 +505,6 @@ private fun SettingsCollapsingTopBar(
                 }
             }
 
-            // Başlık: aynı 64.dp kutuda CenterStart; daraldıkça top=0.dp'ye gelip geri butonuyla birebir ortalanır
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -633,26 +631,20 @@ private fun ExpressiveThemePicker(
                 animationSpec = tween(220),
                 label = "segFg",
             )
+            val segShape = RoundedCornerShape(
+                topStart = startR.coerceAtLeast(0.dp),
+                bottomStart = startR.coerceAtLeast(0.dp),
+                topEnd = endR.coerceAtLeast(0.dp),
+                bottomEnd = endR.coerceAtLeast(0.dp),
+            )
 
             Surface(
-                shape = RoundedCornerShape(
-                    topStart = startR,
-                    bottomStart = startR,
-                    topEnd = endR,
-                    bottomEnd = endR,
-                ),
+                shape = segShape,
                 color = container,
                 modifier = Modifier
                     .weight(1f)
                     .height(44.dp)
-                    .clip(
-                        RoundedCornerShape(
-                            topStart = startR,
-                            bottomStart = startR,
-                            topEnd = endR,
-                            bottomEnd = endR,
-                        ),
-                    )
+                    .clip(segShape)
                     .clickable { onSelect(index) },
             ) {
                 Row(
@@ -710,42 +702,35 @@ private fun SegmentCard(
     val scheme = MaterialTheme.colorScheme
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val morphSpring = spring<Dp>(dampingRatio = 0.65f, stiffness = 460f)
+    val morphSpring = spring<Dp>(dampingRatio = 0.72f, stiffness = 460f)
 
-    // M3 Expressive: Switch açıldığında (detached = true) 4 köşe de tam yuvarlaklaşır ve gruptan hafifçe ayrılır;
-    // kapatıldığında tekrar 6.dp iç köşelerle komşu seçenek barlarıyla birleşir.
+    // M3 Expressive: Switch açıldığında (detached = true) dikeyde kayma/sıçrama olmadan
+    // sadece tüm 4 köşe 26.dp yuvarlağa dönüşür; kapatıldığında 6.dp iç köşelerle birleşir.
     val topTarget = when {
-        detached -> 24.dp
+        detached -> 26.dp
         pos == SegmentPos.Single || pos == SegmentPos.Top -> 24.dp
         pressed && onClick != null -> 16.dp
         else -> 6.dp
     }
     val bottomTarget = when {
-        detached -> 24.dp
+        detached -> 26.dp
         pos == SegmentPos.Single || pos == SegmentPos.Bottom -> 24.dp
         pressed && onClick != null -> 16.dp
         else -> 6.dp
     }
     val topR by animateDpAsState(topTarget, morphSpring, label = "segTopR")
     val bottomR by animateDpAsState(bottomTarget, morphSpring, label = "segBotR")
-    val detachGap by animateDpAsState(
-        targetValue = if (detached) 4.dp else 0.dp,
-        animationSpec = morphSpring,
-        label = "segDetachGap",
-    )
+    val safeTop = topR.coerceAtLeast(0.dp)
+    val safeBottom = bottomR.coerceAtLeast(0.dp)
     val shape = RoundedCornerShape(
-        topStart = topR,
-        topEnd = topR,
-        bottomStart = bottomR,
-        bottomEnd = bottomR,
+        topStart = safeTop,
+        topEnd = safeTop,
+        bottomStart = safeBottom,
+        bottomEnd = safeBottom,
     )
     val bg by animateColorAsState(
-        targetValue = when {
-            pressed && onClick != null -> scheme.surfaceContainerHighest
-            detached -> scheme.surfaceContainerHigh
-            else -> scheme.surfaceContainer
-        },
-        animationSpec = tween(160),
+        targetValue = if (pressed && onClick != null) scheme.surfaceContainerHighest else scheme.surfaceContainer,
+        animationSpec = tween(140),
         label = "segCardBg",
     )
 
@@ -754,7 +739,6 @@ private fun SegmentCard(
         color = bg,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = detachGap)
             .clip(shape)
             .then(
                 if (onClick != null) {
