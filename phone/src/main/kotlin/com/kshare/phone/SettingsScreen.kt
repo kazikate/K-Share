@@ -186,10 +186,16 @@ fun SettingsScreen(
                         )
                     }
                 },
+                // Çubuk rengi şeffaf; kaydırınca Material rengi (surfaceContainer) arkadan boyanır
+                // ve alt kenarı sert kesilmek yerine yumuşakça solar.
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = scheme.background,
-                    scrolledContainerColor = scheme.surfaceContainer,
+                    containerColor = Color.Transparent,
+                    scrolledContainerColor = Color.Transparent,
                 ),
+                modifier = Modifier.topBarFade(scheme.surfaceContainer) {
+                    val st = scrollBehavior.state
+                    if (st.collapsedFraction > 0.99f) st.overlappedFraction else 0f
+                },
                 scrollBehavior = scrollBehavior,
             )
         },
@@ -417,6 +423,11 @@ fun SettingsScreen(
                         .padding(top = 18.dp),
                 )
             }
+        }
+
+        // Alt kenarda hafif solma gölgesi (ana ekran ve Files ile aynı)
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+            BottomFadeScrim(height = 64.dp)
         }
     }
 
