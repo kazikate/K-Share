@@ -15,17 +15,11 @@ import androidx.core.content.ContextCompat
 import com.kshare.core.FileStore
 import java.util.Locale
 
-/** Bildirimdeki İptal butonunu aktif ViewModel'e bağlar. */
 object TransferServiceBridge {
     @Volatile var onCancel: (() -> Unit)? = null
+    @Volatile var cancelledByUser: Boolean = false
 }
 
-/**
- * Arka plan dosya transfer servisi.
- * - Android 16 / One UI 8+ üzerinde resmi Live Updates API'si (ProgressStyle + Segment) ile
- *   Now Bar ve durum çubuğu çipinde canlı görünür.
- * - Servis ayaktayken Intent spam'i yapmadan doğrudan bildirim günceller (rate limit'e takılmaz).
- */
 class TransferForegroundService : Service() {
 
     private var lastBytes: Long = 0L
@@ -49,6 +43,7 @@ class TransferForegroundService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_CANCEL -> {
+                TransferServiceBridge.cancelledByUser = true
                 TransferServiceBridge.onCancel?.invoke()
                 stopSelfClean()
                 return START_NOT_STICKY
@@ -58,6 +53,10 @@ class TransferForegroundService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_UPDATE -> {
+                if (TransferServiceBridge.cancelledByUser) {
+                    stopSelfClean()
+                    return START_NOT_STICKY
+                }
                 postUpdate(
                     title = intent.getStringExtra(EXTRA_TITLE) ?: "K-Share",
                     fileName = intent.getStringExtra(EXTRA_FILE_NAME).orEmpty(),
@@ -79,6 +78,10 @@ class TransferForegroundService : Service() {
         percent: Int,
         indeterminate: Boolean,
     ) {
+        if (TransferServiceBridge.cancelledByUser) {
+            stopSelfClean()
+            return
+        }
         ensureChannel()
         val speedText = computeSpeedText(done, indeterminate)
         val notif = buildNotification(
@@ -95,8 +98,7 @@ class TransferForegroundService : Service() {
             startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
             startedForeground = true
         } else {
-            val nm = getSystemService(NotificationManager::class.java)
-            nm.notify(NOTIF_ID, notif)
+            getSystemService(NotificationManager::class.java).notify(NOTIF_ID, notif)
         }
     }
 
@@ -161,7 +163,7 @@ class TransferForegroundService : Service() {
             if (speedText != null) add(speedText)
         }
         val contentText = detailParts.joinToString(" · ").ifEmpty {
-            svcTr("Bağlanılıyor…", "Connecting…")
+            svcTr("Aktarım hazırlanıyor…", "Preparing transfer…")
         }
 
         val chipText = if (indeterminate) "K-Share" else "$percent%"
@@ -214,12 +216,13 @@ class TransferForegroundService : Service() {
         nm.createNotificationChannel(ch)
     }
 
-    private fun stopSelfClean() {
+    internal fun stopSelfClean() {
         startedForeground = false
         lastBytes = 0L
         lastTimeMs = 0L
         smoothedBps = 0.0
-        stopForeground(STOP_FOREGROUND_REMOVE)
+        runCatching { getSystemService(NotificationManager::class.java).cancel(NOTIF_ID) }
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
         stopSelf()
     }
 
@@ -249,6 +252,7 @@ class TransferForegroundService : Service() {
             percent: Int,
             indeterminate: Boolean,
         ) {
+            if (TransferServiceBridge.cancelledByUser) return
             val running = instance
             if (running != null && running.startedForeground) {
                 running.postUpdate(title, fileName, done, total, percent, indeterminate)
@@ -272,6 +276,7 @@ class TransferForegroundService : Service() {
                 running.stopSelfClean()
                 return
             }
+            runCatching { ctx.getSystemService(NotificationManager::class.java).cancel(NOTIF_ID) }
             val intent = Intent(ctx, TransferForegroundService::class.java).apply {
                 action = ACTION_STOP
             }
