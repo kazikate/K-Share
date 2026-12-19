@@ -8,6 +8,7 @@ import android.net.Uri
 import android.provider.MediaStore
 import android.widget.Toast
 import androidx.activity.BackEventCompat
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -80,7 +81,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -112,14 +115,16 @@ import com.kshare.core.Stage
 import com.kshare.core.Tab
 import com.kshare.core.TransferItem
 import com.kshare.core.WifiHelper
+import java.util.Locale
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-enum class ExternalPickKind { Gallery, Images, Videos, Audio, AllFiles }
-
 private enum class TransferSegPos { Single, Top, Middle, Bottom }
+
+private fun homeTr(trText: String, enText: String): String =
+    if (Locale.getDefault().language == "tr") trText else enText
 
 @Composable
 fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {}) {
@@ -139,17 +144,23 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
     var showName by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showFilePicker by remember { mutableStateOf(false) }
+    var showAppPicker by remember { mutableStateOf(false) }
+    var fabMenuOpen by remember { mutableStateOf(false) }
 
     val view = LocalView.current
-    DisposableEffect(showFilePicker, showSettings, settings.keepScreenOn) {
-        view.keepScreenOn = settings.keepScreenOn && !showFilePicker && !showSettings
+    DisposableEffect(showFilePicker, showAppPicker, showSettings, settings.keepScreenOn) {
+        view.keepScreenOn = settings.keepScreenOn && !showFilePicker && !showAppPicker && !showSettings
         onDispose { view.keepScreenOn = false }
+    }
+
+    BackHandler(enabled = fabMenuOpen && !showFilePicker && !showAppPicker && !showSettings) {
+        fabMenuOpen = false
     }
 
     val backProgress = remember { Animatable(0f) }
     var backEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
 
-    PredictiveBackHandler(enabled = showSettings && !showName && !showFilePicker) { progress ->
+    PredictiveBackHandler(enabled = showSettings && !showName && !showFilePicker && !showAppPicker) { progress ->
         try {
             progress.collect { event ->
                 backEdge = event.swipeEdge
@@ -207,35 +218,32 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
         applyPickedUris(uris)
     }
 
-    fun launchExternalPicker(kind: ExternalPickKind) {
-        val intent = when (kind) {
-            ExternalPickKind.Gallery -> Intent(Intent.ACTION_PICK, MediaStore.Images.Media.EXTERNAL_CONTENT_URI).apply {
-                type = "image/* video/*"
-                putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*", "video/*"))
-                putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-            }
-            ExternalPickKind.Images -> Intent(Intent.ACTION_GET_CONTENT).apply {
+    fun launchGalleryOrImages() {
+        val gallery = Intent(Intent.ACTION_PICK, MediaStore.Images.Media.EXTERNAL_CONTENT_URI).apply {
+            type = "image/*"
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        }
+        val launched = runCatching {
+            externalPicker.launch(gallery)
+            true
+        }.getOrDefault(false)
+        if (!launched) {
+            val fallback = Intent(Intent.ACTION_GET_CONTENT).apply {
                 type = "image/*"
                 addCategory(Intent.CATEGORY_OPENABLE)
                 putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
             }
-            ExternalPickKind.Videos -> Intent(Intent.ACTION_GET_CONTENT).apply {
-                type = "video/*"
-                addCategory(Intent.CATEGORY_OPENABLE)
-                putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-            }
-            ExternalPickKind.Audio -> Intent(Intent.ACTION_GET_CONTENT).apply {
-                type = "audio/*"
-                addCategory(Intent.CATEGORY_OPENABLE)
-                putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-            }
-            ExternalPickKind.AllFiles -> Intent(Intent.ACTION_GET_CONTENT).apply {
-                type = "*/*"
-                addCategory(Intent.CATEGORY_OPENABLE)
-                putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-            }
+            externalPicker.launch(Intent.createChooser(fallback, ctx.getString(R.string.action_pick_files)))
         }
-        externalPicker.launch(Intent.createChooser(intent, ctx.getString(R.string.action_pick_files)))
+    }
+
+    fun launchMusicPicker() {
+        val audio = Intent(Intent.ACTION_GET_CONTENT).apply {
+            type = "audio/*"
+            addCategory(Intent.CATEGORY_OPENABLE)
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        }
+        externalPicker.launch(Intent.createChooser(audio, homeTr("Müzik seç", "Pick music")))
     }
 
     LaunchedEffect(Unit) { if (!granted) permLauncher.launch(KSharePermissions.required()) }
@@ -288,11 +296,15 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
         }
     }
 
-    val barVisible = tab == Tab.Send && selected.isNotEmpty() &&
+    val barVisible = tab == Tab.Send && selected.isNotEmpty() && !fabMenuOpen &&
         (phase == Phase.Searching || phase == Phase.NotFound || phase == Phase.Found)
     val cancelVisible = (tab == Tab.Send && (phase == Phase.Connecting || phase == Phase.Sending)) ||
         (tab == Tab.Receive && state.stage == Stage.Transferring &&
             (state.transfers.isEmpty() || state.transfers.any { !it.finished }))
+
+    LaunchedEffect(cancelVisible) {
+        if (cancelVisible) fabMenuOpen = false
+    }
 
     val motion = MaterialTheme.motionScheme
 
@@ -321,7 +333,7 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                     },
                     actions = {
                         FilledTonalIconButton(
-                            onClick = { showSettings = true },
+                            onClick = { fabMenuOpen = false; showSettings = true },
                             modifier = Modifier.padding(end = 8.dp),
                         ) {
                             Icon(Icons.Filled.Settings, contentDescription = stringResource(R.string.settings_title))
@@ -398,7 +410,7 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                                             onPeer = { p ->
                                                 if (selected.isEmpty()) {
                                                     pendingPeer = p
-                                                    showFilePicker = true
+                                                    fabMenuOpen = true
                                                 } else {
                                                     chosen = p
                                                     vm.sendTo(p)
@@ -429,6 +441,26 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                     }
                 }
 
+                // FAB Menu açıkken arka planı hafif karart ve boşluğa basınca kapat
+                AnimatedVisibility(
+                    visible = fabMenuOpen,
+                    enter = fadeIn(tween(180)),
+                    exit = fadeOut(tween(150)),
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.35f))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = { fabMenuOpen = false },
+                            ),
+                    )
+                }
+
+                // Altta: FAB Menu + SelectedBar + Floating Dock
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -437,6 +469,27 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
+                    // Sağa yaslı M3 Expressive FAB Menüsü
+                    FabActionMenu(
+                        visible = fabMenuOpen && !cancelVisible,
+                        onFiles = {
+                            fabMenuOpen = false
+                            showFilePicker = true
+                        },
+                        onImages = {
+                            fabMenuOpen = false
+                            launchGalleryOrImages()
+                        },
+                        onMusic = {
+                            fabMenuOpen = false
+                            launchMusicPicker()
+                        },
+                        onApps = {
+                            fabMenuOpen = false
+                            showAppPicker = true
+                        },
+                    )
+
                     AnimatedVisibility(
                         visible = barVisible,
                         enter = slideInVertically(spring(dampingRatio = 0.56f, stiffness = 380f)) { it / 2 } + fadeIn(motion.fastEffectsSpec()),
@@ -451,11 +504,15 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
 
                     HomeFloatingDock(
                         tab = tab,
+                        menuOpen = fabMenuOpen,
                         cancelVisible = cancelVisible,
-                        onTabChange = { vm.setTab(it) },
-                        onPickFiles = {
+                        onTabChange = {
+                            fabMenuOpen = false
+                            vm.setTab(it)
+                        },
+                        onToggleMenu = {
                             pendingPeer = null
-                            showFilePicker = true
+                            fabMenuOpen = !fabMenuOpen
                         },
                         onCancel = {
                             chosen = null
@@ -484,13 +541,30 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                     showFilePicker = false
                     applyPickedUris(uris)
                 },
-                onExternalPicker = { kind ->
+                onLaunchExternal = { intent ->
                     showFilePicker = false
-                    launchExternalPicker(kind)
+                    runCatching { externalPicker.launch(intent) }
                 },
                 onBack = {
                     pendingPeer = null
                     showFilePicker = false
+                },
+            )
+        }
+
+        AnimatedVisibility(
+            visible = showAppPicker,
+            enter = slideInVertically(spring(dampingRatio = 0.76f, stiffness = 380f)) { it / 5 } + fadeIn(motion.fastEffectsSpec()),
+            exit = slideOutVertically(motion.fastSpatialSpec()) { it / 5 } + fadeOut(motion.fastEffectsSpec()),
+        ) {
+            AppPicker(
+                onPickApks = { uris ->
+                    showAppPicker = false
+                    applyPickedUris(uris)
+                },
+                onBack = {
+                    pendingPeer = null
+                    showAppPicker = false
                 },
             )
         }
@@ -536,16 +610,119 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
 }
 
 /**
+ * `+` butonunun hemen üstünde sağa yaslı, aşağıdan yukarıya yaylanarak açılan M3 Expressive FAB Menüsü.
+ */
+@Composable
+private fun FabActionMenu(
+    visible: Boolean,
+    onFiles: () -> Unit,
+    onImages: () -> Unit,
+    onMusic: () -> Unit,
+    onApps: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    AnimatedVisibility(
+        visible = visible,
+        enter = slideInVertically(spring(dampingRatio = 0.56f, stiffness = 380f)) { it / 2 } +
+            scaleIn(spring(dampingRatio = 0.56f, stiffness = 380f), initialScale = 0.78f) +
+            fadeIn(tween(160)),
+        exit = slideOutVertically(tween(150)) { it / 3 } +
+            scaleOut(tween(140), targetScale = 0.8f) +
+            fadeOut(tween(120)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 24.dp),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            FabMenuPill(
+                label = homeTr("Uygulamalar (APK)", "Apps (APK)"),
+                icon = { tint -> AppsGridGlyph(20.dp, tint) },
+                container = scheme.primaryContainer,
+                content = scheme.onPrimaryContainer,
+                onClick = onApps,
+            )
+            FabMenuPill(
+                label = homeTr("Müzik", "Music"),
+                icon = { tint -> MusicNoteGlyph(20.dp, tint) },
+                container = scheme.primaryContainer,
+                content = scheme.onPrimaryContainer,
+                onClick = onMusic,
+            )
+            FabMenuPill(
+                label = homeTr("Görseller", "Images"),
+                icon = { tint -> ImageGlyph(20.dp, tint) },
+                container = scheme.primaryContainer,
+                content = scheme.onPrimaryContainer,
+                onClick = onImages,
+            )
+            FabMenuPill(
+                label = homeTr("Dosyalar", "Files"),
+                icon = { tint -> FolderMenuGlyph(20.dp, tint) },
+                container = scheme.primaryContainer,
+                content = scheme.onPrimaryContainer,
+                onClick = onFiles,
+            )
+        }
+    }
+}
+
+@Composable
+private fun FabMenuPill(
+    label: String,
+    icon: @Composable (Color) -> Unit,
+    container: Color,
+    content: Color,
+    onClick: () -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.91f else 1f,
+        animationSpec = spring(dampingRatio = 0.42f, stiffness = 440f),
+        label = "fabPillScale",
+    )
+    Surface(
+        onClick = onClick,
+        interactionSource = interaction,
+        shape = CircleShape,
+        color = container,
+        contentColor = content,
+        shadowElevation = 6.dp,
+        modifier = Modifier.graphicsLayer { scaleX = scale; scaleY = scale },
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            icon(content)
+            Text(
+                text = label,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+/**
  * M3 Expressive Floating Alt Bar:
- * - Belirteç iki sekme arasında yaylanarak kayar ve jöle gibi esneyip oturur.
- * - Sekme değiştiğinde tüm bar da hareket yönüne doğru çok hafif esneyip yaylanarak yerine döner.
+ * - Belirteç kenarlardan içeride (taşmaz), sağa giderken sol köşeleri düzleşip sıkışır (sola giderken sağ köşeleri).
+ * - Sekme değiştiğinde tüm bar da hareket yönüne doğru belirgin şekilde esneyip yaylanarak yerine döner.
+ * - `+` butonu menü açıldığında kırmızı yuvarlatılmış kare + dönen `X` olur.
  */
 @Composable
 private fun HomeFloatingDock(
     tab: Tab,
+    menuOpen: Boolean,
     cancelVisible: Boolean,
     onTabChange: (Tab) -> Unit,
-    onPickFiles: () -> Unit,
+    onToggleMenu: () -> Unit,
     onCancel: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -562,9 +739,10 @@ private fun HomeFloatingDock(
 
     val indX = remember { Animatable(0f) }
     val indW = remember { Animatable(0f) }
-    val jellyX = remember { Animatable(1f) }
-    val jellyY = remember { Animatable(1f) }
+    val startCorner = remember { Animatable(28f) }
+    val endCorner = remember { Animatable(28f) }
     val barNudgeX = remember { Animatable(0f) }
+    val barStretchX = remember { Animatable(1f) }
     var lastTab by remember { mutableStateOf(tab) }
 
     LaunchedEffect(tab, sendX, sendW, recvX, recvW) {
@@ -581,43 +759,68 @@ private fun HomeFloatingDock(
         }
 
         val switched = tab != lastTab
-        val dir = if (tab == Tab.Receive) 1f else -1f
+        val goingRight = tab == Tab.Receive
+        val dir = if (goingRight) 1f else -1f
         lastTab = tab
 
-        // Belirteç yaylı kayma
-        launch { indX.animateTo(targetX, spring(dampingRatio = 0.52f, stiffness = 350f)) }
-        launch { indW.animateTo(targetW, spring(dampingRatio = 0.56f, stiffness = 360f)) }
+        launch { indX.animateTo(targetX, spring(dampingRatio = 0.56f, stiffness = 320f)) }
+        launch { indW.animateTo(targetW, spring(dampingRatio = 0.58f, stiffness = 340f)) }
 
         if (switched) {
-            // Jöle (squash & stretch) etkisi
+            // Asimetrik jöle sıkışması: sağa giderken arka (sol) köşeler düzleşir; sola giderken sağ köşeler
+            val trailing = if (goingRight) startCorner else endCorner
+            val leading = if (goingRight) endCorner else startCorner
             launch {
-                jellyX.animateTo(1.16f, tween(85))
-                jellyX.animateTo(1f, spring(dampingRatio = 0.36f, stiffness = 320f))
+                trailing.animateTo(7f, tween(95))
+                trailing.animateTo(28f, spring(dampingRatio = 0.38f, stiffness = 260f))
             }
             launch {
-                jellyY.animateTo(0.88f, tween(85))
-                jellyY.animateTo(1f, spring(dampingRatio = 0.36f, stiffness = 320f))
+                leading.animateTo(28f, tween(70))
             }
-            // Barın kendisi de hareket yönüne doğru hafifçe esneyip yaylanarak döner
+            // Tüm tab bar hareket yönüne doğru belirgin şekilde esneyip yaylanarak yerine döner
             launch {
-                val kickPx = with(density) { 8.dp.toPx() } * dir
-                barNudgeX.animateTo(kickPx, tween(90))
-                barNudgeX.animateTo(0f, spring(dampingRatio = 0.34f, stiffness = 260f))
+                val kickPx = with(density) { 12.dp.toPx() } * dir
+                barNudgeX.animateTo(kickPx, tween(105))
+                barNudgeX.animateTo(0f, spring(dampingRatio = 0.34f, stiffness = 230f))
+            }
+            launch {
+                barStretchX.animateTo(1.045f, tween(100))
+                barStretchX.animateTo(1f, spring(dampingRatio = 0.36f, stiffness = 250f))
             }
         }
     }
 
     val fabInteraction = remember { MutableInteractionSource() }
     val fabPressed by fabInteraction.collectIsPressedAsState()
+    val isRedSquare = cancelVisible || menuOpen
     val fabScale by animateFloatAsState(
-        targetValue = if (fabPressed) 0.85f else 1f,
+        targetValue = if (fabPressed) 0.86f else 1f,
         animationSpec = spring(dampingRatio = 0.42f, stiffness = 420f),
         label = "homeFabScale",
     )
     val fabCorner by animateDpAsState(
-        targetValue = if (fabPressed) 16.dp else 30.dp,
-        animationSpec = spring(dampingRatio = 0.48f, stiffness = 420f),
+        targetValue = when {
+            fabPressed -> 14.dp
+            isRedSquare -> 18.dp
+            else -> 30.dp
+        },
+        animationSpec = spring(dampingRatio = 0.48f, stiffness = 380f),
         label = "homeFabCorner",
+    )
+    val fabBg by animateColorAsState(
+        targetValue = if (isRedSquare) scheme.errorContainer else scheme.primary,
+        animationSpec = motion.fastEffectsSpec(),
+        label = "homeFabBg",
+    )
+    val fabFg by animateColorAsState(
+        targetValue = if (isRedSquare) scheme.onErrorContainer else scheme.onPrimary,
+        animationSpec = motion.fastEffectsSpec(),
+        label = "homeFabFg",
+    )
+    val fabRotation by animateFloatAsState(
+        targetValue = if (isRedSquare) 45f else 0f,
+        animationSpec = spring(dampingRatio = 0.5f, stiffness = 380f),
+        label = "homeFabRot",
     )
 
     Row(
@@ -630,24 +833,30 @@ private fun HomeFloatingDock(
             border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.65f)),
             tonalElevation = 6.dp,
             shadowElevation = 8.dp,
-            modifier = Modifier.graphicsLayer { translationX = barNudgeX.value },
+            modifier = Modifier.graphicsLayer {
+                translationX = barNudgeX.value
+                scaleX = barStretchX.value
+            },
         ) {
-            Box(Modifier.padding(6.dp)) {
-                // Kayan + jöle gibi esneyen aktif sekme belirteci
+            Box(Modifier.padding(7.dp)) {
+                // Kenarlardan 2.dp içeride, asimetrik düzleşen jöle belirteç
                 if (measured && indW.value > 0f) {
                     val hPx = if (tab == Tab.Send) sendH else recvH
+                    val insetPx = with(density) { 2.dp.toPx() }
+                    val indShape = RoundedCornerShape(
+                        topStart = startCorner.value.dp,
+                        bottomStart = startCorner.value.dp,
+                        topEnd = endCorner.value.dp,
+                        bottomEnd = endCorner.value.dp,
+                    )
                     Box(
                         modifier = Modifier
-                            .offset { IntOffset(indX.value.roundToInt(), 0) }
+                            .offset { IntOffset((indX.value + insetPx).roundToInt(), 0) }
                             .size(
-                                width = with(density) { indW.value.toDp() },
+                                width = with(density) { (indW.value - insetPx * 2f).coerceAtLeast(0f).toDp() },
                                 height = with(density) { hPx.toDp() },
                             )
-                            .graphicsLayer {
-                                scaleX = jellyX.value
-                                scaleY = jellyY.value
-                            }
-                            .clip(CircleShape)
+                            .clip(indShape)
                             .background(scheme.secondaryContainer),
                     )
                 }
@@ -682,39 +891,32 @@ private fun HomeFloatingDock(
             }
         }
 
-        AnimatedContent(
-            targetState = cancelVisible,
-            transitionSpec = {
-                (scaleIn(spring(dampingRatio = 0.52f, stiffness = 420f), initialScale = 0.6f) + fadeIn(motion.fastEffectsSpec())) togetherWith
-                    (scaleOut(motion.fastSpatialSpec(), targetScale = 0.6f) + fadeOut(motion.fastEffectsSpec()))
-            },
-            label = "dockActionFab",
-        ) { isCancel ->
-            val shape = RoundedCornerShape(fabCorner)
-            Surface(
-                onClick = if (isCancel) onCancel else onPickFiles,
-                interactionSource = fabInteraction,
-                shape = shape,
-                color = if (isCancel) scheme.errorContainer else scheme.primary,
-                contentColor = if (isCancel) scheme.onErrorContainer else scheme.onPrimary,
-                border = BorderStroke(
-                    1.dp,
-                    if (isCancel) scheme.error.copy(alpha = 0.25f) else scheme.primary.copy(alpha = 0.2f),
-                ),
-                shadowElevation = 8.dp,
-                modifier = Modifier
-                    .size(60.dp)
-                    .graphicsLayer { scaleX = fabScale; scaleY = fabScale },
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = if (isCancel) Icons.Filled.Close else Icons.Filled.Add,
-                        contentDescription = stringResource(
-                            if (isCancel) R.string.action_cancel_transfer else R.string.action_pick_files,
-                        ),
-                        modifier = Modifier.size(if (isCancel) 26.dp else 28.dp),
-                    )
-                }
+        // Yuvarlak '+' <-> Kırmızı yuvarlatılmış kare 'X'
+        Surface(
+            onClick = { if (cancelVisible) onCancel() else onToggleMenu() },
+            interactionSource = fabInteraction,
+            shape = RoundedCornerShape(fabCorner),
+            color = fabBg,
+            contentColor = fabFg,
+            border = BorderStroke(
+                1.dp,
+                if (isRedSquare) scheme.error.copy(alpha = 0.3f) else scheme.primary.copy(alpha = 0.2f),
+            ),
+            shadowElevation = 8.dp,
+            modifier = Modifier
+                .size(60.dp)
+                .graphicsLayer { scaleX = fabScale; scaleY = fabScale },
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Filled.Add,
+                    contentDescription = stringResource(
+                        if (cancelVisible) R.string.action_cancel_transfer else R.string.action_pick_files,
+                    ),
+                    modifier = Modifier
+                        .size(28.dp)
+                        .graphicsLayer { rotationZ = fabRotation },
+                )
             }
         }
     }
@@ -768,6 +970,8 @@ private fun DockTabItem(
     }
 }
 
+// ---------- Özel Vektör İkonları ----------
+
 @Composable
 private fun SendDockGlyph(size: Dp, color: Color) {
     Canvas(Modifier.size(size)) {
@@ -817,6 +1021,69 @@ private fun ReceiveDockGlyph(size: Dp, color: Color) {
             lineTo(w * 0.82f, h * 0.64f)
         }
         drawPath(tray, color, style = st)
+    }
+}
+
+@Composable
+private fun FolderMenuGlyph(size: Dp, color: Color) {
+    Canvas(Modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val r = CornerRadius(w * 0.1f, w * 0.1f)
+        drawRoundRect(color, Offset(w * 0.08f, h * 0.20f), Size(w * 0.40f, h * 0.26f), r)
+        drawRoundRect(color, Offset(w * 0.08f, h * 0.32f), Size(w * 0.84f, h * 0.50f), r)
+    }
+}
+
+@Composable
+private fun ImageGlyph(size: Dp, color: Color) {
+    Canvas(Modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val sw = w * 0.095f
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(w * 0.12f, h * 0.16f),
+            size = Size(w * 0.76f, h * 0.68f),
+            cornerRadius = CornerRadius(w * 0.14f, w * 0.14f),
+            style = Stroke(width = sw),
+        )
+        drawCircle(color, radius = w * 0.07f, center = Offset(w * 0.34f, h * 0.36f))
+        val m = Path().apply {
+            moveTo(w * 0.18f, h * 0.74f)
+            lineTo(w * 0.44f, h * 0.48f)
+            lineTo(w * 0.62f, h * 0.64f)
+            lineTo(w * 0.74f, h * 0.54f)
+            lineTo(w * 0.84f, h * 0.74f)
+            close()
+        }
+        drawPath(m, color)
+    }
+}
+
+@Composable
+private fun MusicNoteGlyph(size: Dp, color: Color) {
+    Canvas(Modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val sw = w * 0.10f
+        drawCircle(color, radius = w * 0.14f, center = Offset(w * 0.36f, h * 0.74f))
+        drawLine(color, Offset(w * 0.48f, h * 0.74f), Offset(w * 0.48f, h * 0.20f), sw, StrokeCap.Round)
+        drawLine(color, Offset(w * 0.48f, h * 0.20f), Offset(w * 0.78f, h * 0.28f), sw, StrokeCap.Round)
+    }
+}
+
+@Composable
+private fun AppsGridGlyph(size: Dp, color: Color) {
+    Canvas(Modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val cell = w * 0.34f
+        val r = CornerRadius(w * 0.09f, w * 0.09f)
+        drawRoundRect(color, Offset(w * 0.12f, h * 0.12f), Size(cell, cell), r)
+        drawRoundRect(color, Offset(w * 0.54f, h * 0.12f), Size(cell, cell), r)
+        drawRoundRect(color, Offset(w * 0.12f, h * 0.54f), Size(cell, cell), r)
+        drawRoundRect(color, Offset(w * 0.54f, h * 0.54f), Size(cell, cell), r)
     }
 }
 
