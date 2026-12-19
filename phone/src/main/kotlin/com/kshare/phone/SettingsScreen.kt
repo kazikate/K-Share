@@ -64,14 +64,17 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BottomSheetDefaults
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -87,10 +90,13 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -129,6 +135,8 @@ import com.kshare.core.WifiHelper
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 import java.util.Locale
+import kotlinx.coroutines.launch
+import rikka.shizuku.Shizuku
 
 private const val REPO_URL = "https://github.com/kazikate/K-Share"
 private const val PROFILE_URL = "https://github.com/kazikate"
@@ -164,7 +172,6 @@ private class SettingsPolygonShape(private val polygon: RoundedPolygon) : Shape 
     }
 }
 
-/** Material 3 Expressive ayarlar ve hakkında ekranı. */
 @Composable
 fun SettingsScreen(
     settings: AppSettings,
@@ -179,6 +186,9 @@ fun SettingsScreen(
     val hazeState = remember { HazeState() }
     var dialog by remember { mutableStateOf<InfoDialog?>(null) }
     var showTrustedSheet by remember { mutableStateOf(false) }
+    var showInstallerSheet by remember { mutableStateOf(false) }
+    var showPrivilegeSheet by remember { mutableStateOf(false) }
+    var showUpdateSheet by remember { mutableStateOf(false) }
 
     var liveUpdatesAllowed by remember { mutableStateOf(checkLiveUpdatesAllowed(ctx)) }
     LifecycleResumeEffect(Unit) {
@@ -281,7 +291,7 @@ fun SettingsScreen(
                     )
                 }
 
-                // ---------- Transfer ----------
+                // ---------- Transfer & Kurulum ----------
                 item { SectionTitle(stringResource(R.string.settings_section_transfer)) }
                 item {
                     SettingRow(
@@ -292,6 +302,33 @@ fun SettingsScreen(
                         title = stringResource(R.string.settings_device_name),
                         summary = deviceName,
                         onClick = onEditName,
+                    )
+                }
+                item {
+                    SettingRow(
+                        pos = SegmentPos.Middle,
+                        icon = Icons.Filled.Build,
+                        iconContainer = scheme.secondaryContainer,
+                        iconContent = scheme.onSecondaryContainer,
+                        title = setTr("Paket Yükleyici", "Package Installer"),
+                        summary = installerModeLabel(settings.installerMode),
+                        onClick = { showInstallerSheet = true },
+                    )
+                }
+                item {
+                    val bypassSummary = when (settings.bypassBackend) {
+                        AppSettings.BYPASS_ROOT -> setTr("Root (su) · Sistem penceresi atlanır", "Root (su) · Bypass system dialog")
+                        AppSettings.BYPASS_SHIZUKU -> setTr("Shizuku · Sistem penceresi atlanır", "Shizuku · Bypass system dialog")
+                        else -> setTr("Kapalı · Root veya Shizuku yetkisi ver", "Off · Grant Root or Shizuku access")
+                    }
+                    SettingRow(
+                        pos = SegmentPos.Middle,
+                        icon = Icons.Filled.Lock,
+                        iconContainer = scheme.tertiaryContainer,
+                        iconContent = scheme.onTertiaryContainer,
+                        title = setTr("Sessiz Kurulum Yetkisi (Root / Shizuku)", "Silent Install Access (Root / Shizuku)"),
+                        summary = bypassSummary,
+                        onClick = { showPrivilegeSheet = true },
                     )
                 }
                 item {
@@ -396,9 +433,20 @@ fun SettingsScreen(
                 item {
                     SettingRow(
                         pos = SegmentPos.Top,
-                        icon = Icons.Filled.Person,
+                        icon = Icons.Filled.Refresh,
                         iconContainer = scheme.primaryContainer,
                         iconContent = scheme.onPrimaryContainer,
+                        title = setTr("Güncellemeleri Denetle", "Check for Updates"),
+                        summary = setTr("GitHub Releases üzerinden yeni sürüm ara", "Check GitHub Releases for new version"),
+                        onClick = { showUpdateSheet = true },
+                    )
+                }
+                item {
+                    SettingRow(
+                        pos = SegmentPos.Middle,
+                        icon = Icons.Filled.Person,
+                        iconContainer = scheme.secondaryContainer,
+                        iconContent = scheme.onSecondaryContainer,
                         title = stringResource(R.string.about_developer),
                         summary = "kazikate",
                         onClick = { openUrl(ctx, PROFILE_URL) },
@@ -408,8 +456,8 @@ fun SettingsScreen(
                     SettingRow(
                         pos = SegmentPos.Middle,
                         icon = Icons.Filled.Build,
-                        iconContainer = scheme.secondaryContainer,
-                        iconContent = scheme.onSecondaryContainer,
+                        iconContainer = scheme.tertiaryContainer,
+                        iconContent = scheme.onTertiaryContainer,
                         title = stringResource(R.string.about_source_code),
                         summary = stringResource(R.string.about_view_github),
                         onClick = { openUrl(ctx, REPO_URL) },
@@ -419,8 +467,8 @@ fun SettingsScreen(
                     SettingRow(
                         pos = SegmentPos.Middle,
                         icon = Icons.Filled.Warning,
-                        iconContainer = scheme.tertiaryContainer,
-                        iconContent = scheme.onTertiaryContainer,
+                        iconContainer = scheme.primaryContainer,
+                        iconContent = scheme.onPrimaryContainer,
                         title = stringResource(R.string.about_issues),
                         summary = "GitHub Issues",
                         onClick = { openUrl(ctx, ISSUES_URL) },
@@ -430,8 +478,8 @@ fun SettingsScreen(
                     SettingRow(
                         pos = SegmentPos.Middle,
                         icon = Icons.Filled.Lock,
-                        iconContainer = scheme.primaryContainer,
-                        iconContent = scheme.onPrimaryContainer,
+                        iconContainer = scheme.secondaryContainer,
+                        iconContent = scheme.onSecondaryContainer,
                         title = stringResource(R.string.about_privacy),
                         summary = stringResource(R.string.about_privacy_summary),
                         onClick = { dialog = InfoDialog.Privacy },
@@ -441,8 +489,8 @@ fun SettingsScreen(
                     SettingRow(
                         pos = SegmentPos.Middle,
                         icon = Icons.Filled.Info,
-                        iconContainer = scheme.secondaryContainer,
-                        iconContent = scheme.onSecondaryContainer,
+                        iconContainer = scheme.tertiaryContainer,
+                        iconContent = scheme.onTertiaryContainer,
                         title = stringResource(R.string.about_open_source_licenses),
                         onClick = { dialog = InfoDialog.Licenses },
                     )
@@ -451,8 +499,8 @@ fun SettingsScreen(
                     SettingRow(
                         pos = SegmentPos.Bottom,
                         icon = Icons.Filled.CheckCircle,
-                        iconContainer = scheme.tertiaryContainer,
-                        iconContent = scheme.onTertiaryContainer,
+                        iconContainer = scheme.primaryContainer,
+                        iconContent = scheme.onPrimaryContainer,
                         title = stringResource(R.string.about_license),
                         summary = stringResource(R.string.about_license_value),
                         onClick = { openUrl(ctx, LICENSE_URL) },
@@ -478,6 +526,31 @@ fun SettingsScreen(
         }
     }
 
+    if (showInstallerSheet) {
+        InstallerPickerSheet(
+            current = settings.installerMode,
+            onSelect = {
+                settings.updateInstallerMode(it)
+                showInstallerSheet = false
+            },
+            onDismiss = { showInstallerSheet = false },
+        )
+    }
+
+    if (showPrivilegeSheet) {
+        PrivilegeAccessSheet(
+            settings = settings,
+            onDismiss = { showPrivilegeSheet = false },
+        )
+    }
+
+    if (showUpdateSheet) {
+        UpdateSheet(
+            currentVersion = versionName,
+            onDismiss = { showUpdateSheet = false },
+        )
+    }
+
     if (showTrustedSheet) {
         TrustedDevicesSheet(
             devices = settings.trustedDevices.sorted(),
@@ -498,6 +571,260 @@ fun SettingsScreen(
             onDismiss = { dialog = null },
         )
         null -> Unit
+    }
+}
+
+@Composable
+private fun InstallerPickerSheet(
+    current: Int,
+    onSelect: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val ctx = LocalContext.current
+    val scheme = MaterialTheme.colorScheme
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val options = remember {
+        listOf(
+            AppSettings.INSTALLER_DEFAULT to setTr("Sistemin varsayılan yükleyicisini kullan", "Use system default handler"),
+            AppSettings.INSTALLER_SYSTEM to setTr("Android yerleşik PackageInstaller oturumu", "Android built-in PackageInstaller"),
+            AppSettings.INSTALLER_KSHARE to setTr("M3 Expressive alt pencere yükleyicisi", "M3 Expressive bottom sheet installer"),
+            AppSettings.INSTALLER_ROOT to setTr("su ile sistem penceresini atlayarak kur", "Silent install via Root (su)"),
+            AppSettings.INSTALLER_SHIZUKU to setTr("Shizuku ile sistem penceresini atlayarak kur", "Silent install via Shizuku"),
+            AppSettings.INSTALLER_DHIZUKU to setTr(
+                if (InstallerPrivileges.isDhizukuInstalled(ctx)) "Dhizuku kurulu" else "Dhizuku (kurulu değil)",
+                if (InstallerPrivileges.isDhizukuInstalled(ctx)) "Dhizuku installed" else "Dhizuku (not installed)",
+            ),
+            AppSettings.INSTALLER_INSTALLERX to setTr(
+                if (InstallerPrivileges.findInstallerXPackage(ctx) != null) "InstallerX Revived kurulu" else "InstallerX Revived (kurulu değil)",
+                if (InstallerPrivileges.findInstallerXPackage(ctx) != null) "InstallerX Revived installed" else "InstallerX Revived (not installed)",
+            ),
+        )
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
+        containerColor = scheme.surfaceContainerLow,
+        dragHandle = { BottomSheetDefaults.DragHandle() },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 24.dp),
+        ) {
+            Text(
+                text = setTr("Paket Yükleyici Seç", "Select Package Installer"),
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
+            Spacer(Modifier.height(14.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                options.forEachIndexed { idx, (mode, desc) ->
+                    val shape = when (idx) {
+                        0 -> RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 6.dp, bottomEnd = 6.dp)
+                        options.lastIndex -> RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomStart = 22.dp, bottomEnd = 22.dp)
+                        else -> RoundedCornerShape(6.dp)
+                    }
+                    val sel = mode == current
+                    Surface(
+                        shape = shape,
+                        color = if (sel) scheme.secondaryContainer else scheme.surfaceContainerHigh,
+                        contentColor = if (sel) scheme.onSecondaryContainer else scheme.onSurface,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(shape)
+                            .clickable { onSelect(mode) },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text = installerModeLabel(mode),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium,
+                                )
+                                Text(
+                                    text = desc,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (sel) scheme.onSecondaryContainer.copy(alpha = 0.8f) else scheme.onSurfaceVariant,
+                                )
+                            }
+                            if (sel) {
+                                Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(20.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PrivilegeAccessSheet(
+    settings: AppSettings,
+    onDismiss: () -> Unit,
+) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val scheme = MaterialTheme.colorScheme
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    var rootGranted by remember { mutableStateOf<Boolean?>(null) }
+    var shizukuRunning by remember { mutableStateOf(InstallerPrivileges.isShizukuRunning()) }
+    var shizukuGranted by remember { mutableStateOf(InstallerPrivileges.isShizukuGranted()) }
+
+    LaunchedEffect(Unit) {
+        shizukuRunning = InstallerPrivileges.isShizukuRunning()
+        shizukuGranted = InstallerPrivileges.isShizukuGranted()
+    }
+
+    DisposableEffect(Unit) {
+        val listener = Shizuku.OnRequestPermissionResultListener { code, res ->
+            if (code == InstallerPrivileges.SHIZUKU_REQ_CODE) {
+                shizukuRunning = InstallerPrivileges.isShizukuRunning()
+                shizukuGranted = res == android.content.pm.PackageManager.PERMISSION_GRANTED
+                if (shizukuGranted) {
+                    settings.updateBypassBackend(AppSettings.BYPASS_SHIZUKU)
+                }
+            }
+        }
+        runCatching { Shizuku.addRequestPermissionResultListener(listener) }
+        onDispose { runCatching { Shizuku.removeRequestPermissionResultListener(listener) } }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
+        containerColor = scheme.surfaceContainerLow,
+        dragHandle = { BottomSheetDefaults.DragHandle() },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = setTr("Sistem Penceresini Atla", "Bypass System Dialog"),
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                text = setTr(
+                    "K-Share Paket Yükleyici'de Kur'a bastığında Android onay penceresini atlamak için Root veya Shizuku yetkisi verebilirsin.",
+                    "Grant Root or Shizuku access to install APKs silently from K-Share Package Installer without the system confirmation popup.",
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+            )
+
+            // Aktif yöntem seçimi
+            val modes = listOf(
+                AppSettings.BYPASS_NONE to setTr("Kapalı", "Off"),
+                AppSettings.BYPASS_ROOT to "Root",
+                AppSettings.BYPASS_SHIZUKU to "Shizuku",
+            )
+            ExpressiveThemePicker(
+                labels = modes.map { it.second },
+                selectedIndex = modes.indexOfFirst { it.first == settings.bypassBackend }.coerceAtLeast(0),
+                onSelect = { idx -> settings.updateBypassBackend(modes[idx].first) },
+            )
+
+            // Root kartı
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = scheme.surfaceContainerHigh,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier.padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Root (su)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            text = when (rootGranted) {
+                                true -> setTr("Root yetkisi aktif", "Root access granted")
+                                false -> setTr("Root yetkisi alınamadı", "Root access denied")
+                                null -> setTr("Yetki istemek için dokun", "Tap to request/test Root")
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (rootGranted == true) scheme.primary else scheme.onSurfaceVariant,
+                        )
+                    }
+                    FilledTonalButton(
+                        onClick = {
+                            scope.launch {
+                                val ok = InstallerPrivileges.checkRoot()
+                                rootGranted = ok
+                                if (ok) {
+                                    settings.updateBypassBackend(AppSettings.BYPASS_ROOT)
+                                    Toast.makeText(ctx, setTr("Root yetkisi doğrulandı!", "Root granted!"), Toast.LENGTH_SHORT).show()
+                                } else {
+                                    Toast.makeText(ctx, setTr("Root yetkisi alınamadı.", "Root access failed."), Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        },
+                        shape = CircleShape,
+                    ) {
+                        Text(setTr("Yetki Ver", "Grant"))
+                    }
+                }
+            }
+
+            // Shizuku kartı
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = scheme.surfaceContainerHigh,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier.padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Shizuku", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            text = when {
+                                shizukuGranted -> setTr("Shizuku yetkisi aktif", "Shizuku access granted")
+                                shizukuRunning -> setTr("Servis çalışıyor · İzin bekleniyor", "Running · Permission needed")
+                                InstallerPrivileges.isShizukuInstalled(ctx) -> setTr("Shizuku servisi başlatılmamış", "Shizuku is not running")
+                                else -> setTr("Shizuku cihazda kurulu değil", "Shizuku is not installed")
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (shizukuGranted) scheme.primary else scheme.onSurfaceVariant,
+                        )
+                    }
+                    Button(
+                        onClick = {
+                            if (shizukuGranted) {
+                                settings.updateBypassBackend(AppSettings.BYPASS_SHIZUKU)
+                                Toast.makeText(ctx, setTr("Shizuku zaten aktif!", "Shizuku already active!"), Toast.LENGTH_SHORT).show()
+                            } else if (!InstallerPrivileges.requestShizukuPermission()) {
+                                Toast.makeText(
+                                    ctx,
+                                    setTr("Önce Shizuku uygulamasından servisi başlat.", "Start Shizuku service first."),
+                                    Toast.LENGTH_LONG,
+                                ).show()
+                            }
+                        },
+                        shape = CircleShape,
+                    ) {
+                        Text(if (shizukuGranted) setTr("Aktif", "Active") else setTr("İzin Ver", "Authorize"))
+                    }
+                }
+            }
+        }
     }
 }
 
