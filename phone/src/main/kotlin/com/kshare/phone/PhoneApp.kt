@@ -79,6 +79,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.Modifier
@@ -488,9 +490,17 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                 ) {
                     val density = LocalDensity.current
                     var toolbarW by remember { mutableStateOf(210.dp) }
-                    var rowW by remember { mutableStateOf(0.dp) }
+                    // "İptal" yazılı açık FAB'ın tam genişliği: yazıyı ölçüp hesaplıyoruz, böylece
+                    // FAB'ın sağ kenarı ile menü öğelerinin sağ kenarı birebir aynı noktada biter.
+                    val textMeasurer = rememberTextMeasurer()
+                    val cancelText = stringResource(R.string.action_cancel)
+                    val cancelStyle = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
+                    val fabExpandedW = remember(cancelText, cancelStyle, density) {
+                        with(density) { textMeasurer.measure(cancelText, cancelStyle).size.width.toDp() } + 78.dp
+                    }
+                    val groupW = toolbarW + 12.dp + fabExpandedW
                     val centeredStart = (maxWidth - (toolbarW + 12.dp + 66.dp)) / 2
-                    val fitStart = maxWidth - 16.dp - (toolbarW + 12.dp + HomeFabExpandedWidth)
+                    val fitStart = maxWidth - 16.dp - groupW
                     val startPad = minOf(centeredStart, fitStart).coerceAtLeast(16.dp)
 
                     // Menü öğeleri: FAB'ın sağ kenarına hizalı, yukarı doğru açılır.
@@ -500,7 +510,7 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                             modifier = Modifier
                                 .align(Alignment.BottomStart)
                                 .padding(start = startPad, bottom = 14.dp)
-                                .widthIn(min = rowW),
+                                .widthIn(min = groupW),
                         ) {
                             FloatingActionButtonMenu(
                                 expanded = fabMenuOpen,
@@ -534,8 +544,7 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                     Row(
                         modifier = Modifier
                             .align(Alignment.BottomStart)
-                            .padding(start = startPad, bottom = 14.dp)
-                            .onSizeChanged { rowW = with(density) { it.width.toDp() } },
+                            .padding(start = startPad, bottom = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
@@ -549,6 +558,7 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                         )
                         ExtendedActionFab(
                             expanded = cancelVisible || fabMenuOpen,
+                            expandedWidth = fabExpandedW,
                             onClick = {
                                 if (cancelVisible) {
                                     chosen = null
@@ -650,17 +660,17 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
     }
 }
 
-/** "İptal" yazılı açık FAB'ın tahmini genişliği (tab bar yerleşimi için ayrılan pay). */
-private val HomeFabExpandedWidth = 130.dp
-
 /**
  * 66.dp yüksekliğinde M3 Expressive aksiyon FAB'ı:
  * - Kapalıyken: yuvarlak, primary renkte '+'
  * - Açıkken / İptalde: kırmızı tonda yuvarlatılmış kare-hap, 'X' + 'İptal / Cancel'
+ * Genişlik tek bir animasyonla [66.dp] ↔ [expandedWidth] arasında değişir (sol kenar sabit,
+ * sağa doğru açılır); yazı genişlik içinde solmadan/kırpılmadan belirir.
  */
 @Composable
 private fun ExtendedActionFab(
     expanded: Boolean,
+    expandedWidth: Dp,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -676,8 +686,21 @@ private fun ExtendedActionFab(
     )
     val corner by animateDpAsState(
         targetValue = if (expanded) 20.dp else 33.dp,
-        animationSpec = spring(dampingRatio = 0.65f, stiffness = 400f),
+        animationSpec = spring(dampingRatio = 1f, stiffness = 500f),
         label = "fabCorner",
+    )
+    val width by animateDpAsState(
+        targetValue = if (expanded) expandedWidth else 66.dp,
+        animationSpec = spring(dampingRatio = 1f, stiffness = 500f),
+        label = "fabWidth",
+    )
+    val labelAlpha by animateFloatAsState(
+        targetValue = if (expanded) 1f else 0f,
+        animationSpec = tween(
+            durationMillis = if (expanded) 180 else 80,
+            delayMillis = if (expanded) 70 else 0,
+        ),
+        label = "fabLabelAlpha",
     )
     val bg by animateColorAsState(
         targetValue = if (expanded) scheme.errorContainer else scheme.primary,
@@ -691,7 +714,7 @@ private fun ExtendedActionFab(
     )
     val rot by animateFloatAsState(
         targetValue = if (expanded) 45f else 0f,
-        animationSpec = spring(dampingRatio = 0.62f, stiffness = 400f),
+        animationSpec = spring(dampingRatio = 0.8f, stiffness = 450f),
         label = "fabRot",
     )
 
@@ -708,37 +731,35 @@ private fun ExtendedActionFab(
         shadowElevation = 8.dp,
         modifier = modifier
             .height(66.dp)
-            .widthIn(min = 66.dp)
+            .width(width)
             .graphicsLayer { scaleX = scale; scaleY = scale },
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = if (expanded) 20.dp else 0.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
-        ) {
-            Icon(
-                imageVector = Icons.Filled.Add,
-                contentDescription = stringResource(
-                    if (expanded) R.string.action_cancel else R.string.action_pick_files,
-                ),
+        Box(Modifier.fillMaxSize()) {
+            Row(
                 modifier = Modifier
-                    .size(28.dp)
-                    .graphicsLayer { rotationZ = rot },
-            )
-            AnimatedVisibility(
-                visible = expanded,
-                enter = expandHorizontally(spring(dampingRatio = 0.72f, stiffness = 420f)) + fadeIn(tween(140)),
-                exit = shrinkHorizontally(tween(150)) + fadeOut(tween(100)),
+                    .align(Alignment.CenterStart)
+                    .wrapContentWidth(Alignment.Start, unbounded = true)
+                    .padding(start = 19.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = stringResource(R.string.action_cancel),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                    )
-                }
+                Icon(
+                    imageVector = Icons.Filled.Add,
+                    contentDescription = stringResource(
+                        if (expanded) R.string.action_cancel else R.string.action_pick_files,
+                    ),
+                    modifier = Modifier
+                        .size(28.dp)
+                        .graphicsLayer { rotationZ = rot },
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = stringResource(R.string.action_cancel),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.graphicsLayer { alpha = labelAlpha },
+                )
             }
         }
     }
