@@ -29,6 +29,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -90,6 +91,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -120,13 +122,11 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
     val tab = if (rawTab == Tab.Files) Tab.Send else rawTab
     val deviceName by vm.deviceNameFlow.collectAsStateWithLifecycle()
 
-    // İlk kompozisyon tamamlandı: sistem splash ekranı kalkabilir
     LaunchedEffect(Unit) { onReady() }
     LaunchedEffect(rawTab) {
         if (rawTab == Tab.Files) vm.setTab(Tab.Send)
     }
 
-    // Gönder/Al ekranlarında ekran açık kalır; yoksa Wi-Fi uykuya geçebilir
     var showName by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showFilePicker by remember { mutableStateOf(false) }
@@ -140,7 +140,6 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
     val backProgress = remember { Animatable(0f) }
     var backEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
 
-    // Ayarlar ekranı için erken tepki veren Android Predictive Back hareketi
     PredictiveBackHandler(enabled = showSettings && !showName && !showFilePicker) { progress ->
         try {
             progress.collect { event ->
@@ -158,7 +157,6 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
         if (!showSettings) backProgress.snapTo(0f)
     }
 
-    // Ayar açıksa gelen istekler sormadan kabul edilir
     LaunchedEffect(state.incoming, settings.autoAccept) {
         if (settings.autoAccept && state.incoming != null) vm.accept()
     }
@@ -173,7 +171,6 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { granted = KSharePermissions.granted(ctx) }
 
-    // Cihaza dosya seçmeden dokunulduysa: dosyalar seçilince bağlantı kendiliğinden başlar
     var pendingPeer by remember { mutableStateOf<Peer?>(null) }
 
     fun applyPickedUris(uris: List<Uri>) {
@@ -201,7 +198,6 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
         applyPickedUris(uris)
     }
 
-    /** Galeri, Dosyalar, Drive vb. başka bir uygulamadan dosya seçmek isteyenler için sistem seçicisi. */
     fun launchExternalPicker() {
         val get = Intent(Intent.ACTION_GET_CONTENT).apply {
             type = "*/*"
@@ -217,7 +213,6 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
             if (tab == Tab.Send) vm.startSending() else vm.startReceiving()
         }
     }
-    // 10 saniyede cihaz çıkmazsa "bulunamadı"
     LaunchedEffect(searchKey, tab) {
         timedOut = false
         if (tab == Tab.Send) {
@@ -235,7 +230,6 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
         else -> Phase.Searching
     }
 
-    // Hata KShareEngine tarafından 5 sn sonra temizlenir; temizlenince seçili cihaz yerine döner
     LaunchedEffect(state.error, phase, tab) {
         if (tab == Tab.Send && state.error == null && phase == Phase.Found && chosen != null) {
             chosen = null
@@ -269,19 +263,30 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
         (tab == Tab.Receive && state.stage == Stage.Transferring &&
             (state.transfers.isEmpty() || state.transfers.any { !it.finished }))
 
+    val motion = MaterialTheme.motionScheme
+
     Box(Modifier.fillMaxSize()) {
         Scaffold(
             topBar = {
                 LargeFlexibleTopAppBar(
                     title = { Text("K-Share") },
                     subtitle = {
-                        Text(
-                            when (tab) {
-                                Tab.Send -> stringResource(R.string.subtitle_send)
-                                Tab.Receive -> stringResource(R.string.visible_as, deviceName)
-                                Tab.Files -> stringResource(R.string.subtitle_send)
+                        AnimatedContent(
+                            targetState = tab,
+                            transitionSpec = {
+                                (fadeIn(motion.fastEffectsSpec()) + slideInVertically(motion.fastSpatialSpec()) { it / 3 }) togetherWith
+                                    (fadeOut(motion.fastEffectsSpec()) + slideOutVertically(motion.fastSpatialSpec()) { -it / 3 })
                             },
-                        )
+                            label = "subtitleSwitch",
+                        ) { activeTab ->
+                            Text(
+                                when (activeTab) {
+                                    Tab.Send -> stringResource(R.string.subtitle_send)
+                                    Tab.Receive -> stringResource(R.string.visible_as, deviceName)
+                                    Tab.Files -> stringResource(R.string.subtitle_send)
+                                },
+                            )
+                        }
                     },
                     actions = {
                         FilledTonalIconButton(
@@ -304,73 +309,91 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                     onRefresh = { refresh() },
                     modifier = Modifier.fillMaxSize(),
                 ) {
-                    BoxWithConstraints(Modifier.fillMaxSize()) {
-                        val minStageHeight = maxHeight * 0.68f
-                        LazyColumn(
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(
-                                start = 16.dp,
-                                end = 16.dp,
-                                top = 8.dp,
-                                bottom = pad.calculateBottomPadding() + if (barVisible) 224.dp else 116.dp,
-                            ),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            if (!granted) {
-                                item {
-                                    Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge) {
-                                        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                            Text(
-                                                stringResource(R.string.permission_nearby_needed),
-                                                style = MaterialTheme.typography.titleMedium,
-                                            )
-                                            Button(onClick = { permLauncher.launch(KSharePermissions.required()) }) {
-                                                Text(stringResource(R.string.action_grant_permission))
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            if (tab == Tab.Send) {
-                                item {
-                                    PeerStage(
-                                        phase = phase,
-                                        peers = state.peers,
-                                        chosen = chosen,
-                                        progress = state.overall,
-                                        sentCount = state.sentCount,
-                                        needsFiles = selected.isEmpty(),
-                                        error = state.error,
-                                        holdingError = holdingError,
-                                        onPeer = { p ->
-                                            if (selected.isEmpty()) {
-                                                pendingPeer = p
-                                                showFilePicker = true
-                                            } else {
-                                                chosen = p
-                                                vm.sendTo(p)
-                                            }
-                                        },
-                                        onRetry = { restartSearch() },
-                                        modifier = Modifier.fillMaxWidth().heightIn(min = minStageHeight),
-                                    )
-                                }
-                                if (state.isSlow && (phase == Phase.Connecting || phase == Phase.Sending)) {
-                                    item { SlowHint() }
-                                }
-                                if (phase == Phase.Done) {
-                                    item {
-                                        Button(onClick = { restartSearch() }, modifier = Modifier.fillMaxWidth()) {
-                                            Text(stringResource(R.string.action_new_transfer))
-                                        }
-                                    }
-                                }
+                    // Gönder <-> Al arası M3 Expressive fizik motorlu geçiş
+                    AnimatedContent(
+                        targetState = tab,
+                        transitionSpec = {
+                            val toReceive = targetState == Tab.Receive
+                            val slideSpec = motion.defaultSpatialSpec<IntOffset>()
+                            val fadeSpec = motion.defaultEffectsSpec<Float>()
+                            if (toReceive) {
+                                (slideInHorizontally(slideSpec) { it / 5 } + fadeIn(fadeSpec)) togetherWith
+                                    (slideOutHorizontally(slideSpec) { -it / 5 } + fadeOut(fadeSpec))
                             } else {
-                                state.error?.let { err ->
-                                    item { Text(err, color = MaterialTheme.colorScheme.error) }
+                                (slideInHorizontally(slideSpec) { -it / 5 } + fadeIn(fadeSpec)) togetherWith
+                                    (slideOutHorizontally(slideSpec) { it / 5 } + fadeOut(fadeSpec))
+                            }
+                        },
+                        label = "tabContentSwitch",
+                    ) { activeTab ->
+                        BoxWithConstraints(Modifier.fillMaxSize()) {
+                            val minStageHeight = maxHeight * 0.68f
+                            LazyColumn(
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(
+                                    start = 16.dp,
+                                    end = 16.dp,
+                                    top = 8.dp,
+                                    bottom = pad.calculateBottomPadding() + if (barVisible) 224.dp else 116.dp,
+                                ),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                if (!granted) {
+                                    item {
+                                        Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge) {
+                                            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                                Text(
+                                                    stringResource(R.string.permission_nearby_needed),
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                )
+                                                Button(onClick = { permLauncher.launch(KSharePermissions.required()) }) {
+                                                    Text(stringResource(R.string.action_grant_permission))
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
-                                receiveItems(state, deviceName)
+
+                                if (activeTab == Tab.Send) {
+                                    item {
+                                        PeerStage(
+                                            phase = phase,
+                                            peers = state.peers,
+                                            chosen = chosen,
+                                            progress = state.overall,
+                                            sentCount = state.sentCount,
+                                            needsFiles = selected.isEmpty(),
+                                            error = state.error,
+                                            holdingError = holdingError,
+                                            onPeer = { p ->
+                                                if (selected.isEmpty()) {
+                                                    pendingPeer = p
+                                                    showFilePicker = true
+                                                } else {
+                                                    chosen = p
+                                                    vm.sendTo(p)
+                                                }
+                                            },
+                                            onRetry = { restartSearch() },
+                                            modifier = Modifier.fillMaxWidth().heightIn(min = minStageHeight),
+                                        )
+                                    }
+                                    if (state.isSlow && (phase == Phase.Connecting || phase == Phase.Sending)) {
+                                        item { SlowHint() }
+                                    }
+                                    if (phase == Phase.Done) {
+                                        item {
+                                            Button(onClick = { restartSearch() }, modifier = Modifier.fillMaxWidth()) {
+                                                Text(stringResource(R.string.action_new_transfer))
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    state.error?.let { err ->
+                                        item { Text(err, color = MaterialTheme.colorScheme.error) }
+                                    }
+                                    receiveItems(state, deviceName)
+                                }
                             }
                         }
                     }
@@ -387,14 +410,8 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                 ) {
                     AnimatedVisibility(
                         visible = barVisible,
-                        enter = slideInVertically(
-                            animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
-                            initialOffsetY = { it / 2 },
-                        ) + fadeIn(tween(180)),
-                        exit = slideOutVertically(
-                            animationSpec = tween(180),
-                            targetOffsetY = { it / 2 },
-                        ) + fadeOut(tween(140)),
+                        enter = slideInVertically(motion.defaultSpatialSpec()) { it / 2 } + fadeIn(motion.fastEffectsSpec()),
+                        exit = slideOutVertically(motion.fastSpatialSpec()) { it / 2 } + fadeOut(motion.fastEffectsSpec()),
                     ) {
                         SelectedBar(
                             uris = selected,
@@ -431,14 +448,8 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
         // Dahili Dosya Gezgini tam ekran katmanı
         AnimatedVisibility(
             visible = showFilePicker,
-            enter = slideInVertically(
-                animationSpec = spring(dampingRatio = 0.82f, stiffness = 420f),
-                initialOffsetY = { it / 5 },
-            ) + fadeIn(tween(200)),
-            exit = slideOutVertically(
-                animationSpec = tween(180),
-                targetOffsetY = { it / 5 },
-            ) + fadeOut(tween(160)),
+            enter = slideInVertically(motion.defaultSpatialSpec()) { it / 5 } + fadeIn(motion.fastEffectsSpec()),
+            exit = slideOutVertically(motion.fastSpatialSpec()) { it / 5 } + fadeOut(motion.fastEffectsSpec()),
         ) {
             FileManager(
                 onPickFiles = { uris ->
@@ -456,11 +467,10 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
             )
         }
 
-        // Ayarlar ve hakkında: Predictive Back önizlemeli tam ekran katman
         AnimatedVisibility(
             visible = showSettings,
-            enter = slideInHorizontally(initialOffsetX = { it }) + fadeIn(),
-            exit = slideOutHorizontally(targetOffsetX = { it }) + fadeOut(),
+            enter = slideInHorizontally(motion.defaultSpatialSpec()) { it } + fadeIn(motion.fastEffectsSpec()),
+            exit = slideOutHorizontally(motion.fastSpatialSpec()) { it } + fadeOut(motion.fastEffectsSpec()),
         ) {
             val p = backProgress.value
             val dir = if (backEdge == BackEventCompat.EDGE_RIGHT) -1f else 1f
@@ -498,7 +508,7 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
 }
 
 /**
- * M3 Expressive Floating Alt Bar (Gönder | Al) + yanında ayrı yuvarlak Floating Dosya Seç / İptal butonu.
+ * M3 Expressive Floating Alt Bar (çerçeveli, yaylı basma hissi) + ayrı yuvarlak Floating Dosya Seç/İptal butonu.
  */
 @Composable
 private fun HomeFloatingDock(
@@ -509,6 +519,20 @@ private fun HomeFloatingDock(
     onCancel: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
+    val fabInteraction = remember { MutableInteractionSource() }
+    val fabPressed by fabInteraction.collectIsPressedAsState()
+    val fabScale by animateFloatAsState(
+        targetValue = if (fabPressed) 0.88f else 1f,
+        animationSpec = motion.fastSpatialSpec(),
+        label = "homeFabScale",
+    )
+    val fabCorner by animateDpAsState(
+        targetValue = if (fabPressed) 18.dp else 30.dp,
+        animationSpec = motion.fastSpatialSpec(),
+        label = "homeFabCorner",
+    )
+
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -516,6 +540,7 @@ private fun HomeFloatingDock(
         Surface(
             shape = CircleShape,
             color = scheme.surfaceContainerHigh,
+            border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.65f)),
             tonalElevation = 6.dp,
             shadowElevation = 8.dp,
         ) {
@@ -542,44 +567,35 @@ private fun HomeFloatingDock(
         AnimatedContent(
             targetState = cancelVisible,
             transitionSpec = {
-                (scaleIn(spring(dampingRatio = 0.65f, stiffness = 450f), initialScale = 0.7f) + fadeIn(tween(160))) togetherWith
-                    (scaleOut(tween(120), targetScale = 0.7f) + fadeOut(tween(120)))
+                (scaleIn(motion.fastSpatialSpec(), initialScale = 0.65f) + fadeIn(motion.fastEffectsSpec())) togetherWith
+                    (scaleOut(motion.fastSpatialSpec(), targetScale = 0.65f) + fadeOut(motion.fastEffectsSpec()))
             },
             label = "dockActionFab",
         ) { isCancel ->
-            if (isCancel) {
-                Surface(
-                    onClick = onCancel,
-                    shape = CircleShape,
-                    color = scheme.errorContainer,
-                    contentColor = scheme.onErrorContainer,
-                    shadowElevation = 8.dp,
-                    modifier = Modifier.size(60.dp),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Filled.Close,
-                            contentDescription = stringResource(R.string.action_cancel_transfer),
-                            modifier = Modifier.size(26.dp),
-                        )
-                    }
-                }
-            } else {
-                Surface(
-                    onClick = onPickFiles,
-                    shape = CircleShape,
-                    color = scheme.primary,
-                    contentColor = scheme.onPrimary,
-                    shadowElevation = 8.dp,
-                    modifier = Modifier.size(60.dp),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Filled.Add,
-                            contentDescription = stringResource(R.string.action_pick_files),
-                            modifier = Modifier.size(28.dp),
-                        )
-                    }
+            val shape = RoundedCornerShape(fabCorner)
+            Surface(
+                onClick = if (isCancel) onCancel else onPickFiles,
+                interactionSource = fabInteraction,
+                shape = shape,
+                color = if (isCancel) scheme.errorContainer else scheme.primary,
+                contentColor = if (isCancel) scheme.onErrorContainer else scheme.onPrimary,
+                border = BorderStroke(
+                    1.dp,
+                    if (isCancel) scheme.error.copy(alpha = 0.25f) else scheme.primary.copy(alpha = 0.2f),
+                ),
+                shadowElevation = 8.dp,
+                modifier = Modifier
+                    .size(60.dp)
+                    .graphicsLayer { scaleX = fabScale; scaleY = fabScale },
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = if (isCancel) Icons.Filled.Close else Icons.Filled.Add,
+                        contentDescription = stringResource(
+                            if (isCancel) R.string.action_cancel_transfer else R.string.action_pick_files,
+                        ),
+                        modifier = Modifier.size(if (isCancel) 26.dp else 28.dp),
+                    )
                 }
             }
         }
@@ -594,21 +610,38 @@ private fun DockTabItem(
     onClick: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.91f else 1f,
+        animationSpec = motion.fastSpatialSpec(),
+        label = "dockItemScale",
+    )
+    val corner by animateDpAsState(
+        targetValue = if (pressed) 16.dp else 28.dp,
+        animationSpec = motion.fastSpatialSpec(),
+        label = "dockItemCorner",
+    )
     val bg by animateColorAsState(
         targetValue = if (selected) scheme.secondaryContainer else Color.Transparent,
-        animationSpec = tween(200),
+        animationSpec = motion.fastEffectsSpec(),
         label = "dockBg",
     )
     val fg by animateColorAsState(
         targetValue = if (selected) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
-        animationSpec = tween(200),
+        animationSpec = motion.fastEffectsSpec(),
         label = "dockFg",
     )
+
     Surface(
         onClick = onClick,
-        shape = CircleShape,
+        interactionSource = interaction,
+        shape = RoundedCornerShape(corner),
         color = bg,
         contentColor = fg,
+        modifier = Modifier.graphicsLayer { scaleX = scale; scaleY = scale },
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 20.dp, vertical = 13.dp),
@@ -678,7 +711,6 @@ private fun ReceiveDockGlyph(size: Dp, color: Color) {
     }
 }
 
-/** Seçiciden dönen tek ya da çoklu dosya adreslerini listeler. */
 private fun pickedUris(data: Intent): List<Uri> {
     val clip = data.clipData
     if (clip != null) return (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).uri }
