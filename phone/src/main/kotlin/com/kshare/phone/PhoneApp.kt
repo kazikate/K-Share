@@ -121,6 +121,8 @@ import com.kshare.core.Stage
 import com.kshare.core.Tab
 import com.kshare.core.TransferItem
 import com.kshare.core.WifiHelper
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeSource
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -142,6 +144,7 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
     val rawTab by vm.tab.collectAsStateWithLifecycle()
     val tab = if (rawTab == Tab.Files) Tab.Send else rawTab
     val deviceName by vm.deviceNameFlow.collectAsStateWithLifecycle()
+    val hazeState = remember { HazeState() }
 
     LaunchedEffect(Unit) { onReady() }
     LaunchedEffect(rawTab) {
@@ -358,7 +361,9 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                 PullToRefreshBox(
                     isRefreshing = refreshing,
                     onRefresh = { refresh() },
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .hazeSource(state = hazeState),
                 ) {
                     AnimatedContent(
                         targetState = tab,
@@ -489,9 +494,6 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                 }
 
                 // Alt kontrol katmanı: [Tab bar][FAB] yan yana.
-                // Satırın başlangıcı SABİT: FAB "İptal" yazısıyla genişlerken tab bar yerinden oynamaz,
-                // FAB sağa doğru açılır. Başlangıç, kapalı haldeki grup ortalanacak şekilde hesaplanır;
-                // açık haldeki FAB de ekrana sığmıyorsa grup o kadar sola kaydırılır.
                 BoxWithConstraints(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -500,12 +502,8 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                 ) {
                     val density = LocalDensity.current
                     var toolbarW by remember { mutableStateOf(210.dp) }
-                    // Menü öğeleri FAB kutusunun sağ kenarına hizalanır. Kütüphanenin iç boşluğu ne olursa
-                    // olsun, ilk öğenin gerçek sağ kenarı ölçülür ve fark kadar kaydırılır.
                     var boxRightWin by remember { mutableFloatStateOf(0f) }
                     var menuShiftPx by remember { mutableFloatStateOf(0f) }
-                    // "İptal" yazılı açık FAB'ın tam genişliği: yazıyı ölçüp hesaplıyoruz, böylece
-                    // FAB'ın sağ kenarı ile menü öğelerinin sağ kenarı birebir aynı noktada biter.
                     val textMeasurer = rememberTextMeasurer()
                     val cancelText = stringResource(R.string.action_cancel)
                     val cancelStyle = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
@@ -517,8 +515,6 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                     val fitStart = maxWidth - 16.dp - groupW
                     val startPad = minOf(centeredStart, fitStart).coerceAtLeast(16.dp)
 
-                    // Menü öğeleri: FAB'ın sağ kenarına hizalı, yukarı doğru açılır.
-                    // (Menünün düğmesi sadece yer tutucu; asıl FAB aşağıdaki satırda.)
                     if (!cancelVisible) {
                         Box(
                             modifier = Modifier
@@ -576,6 +572,7 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                     ) {
                         HomeFloatingToolbar(
                             tab = tab,
+                            hazeState = hazeState,
                             onTabChange = {
                                 fabMenuOpen = false
                                 vm.setTab(it)
@@ -701,11 +698,7 @@ internal fun BottomFadeScrim(modifier: Modifier = Modifier, height: Dp = 120.dp)
 }
 
 /**
- * 66.dp yüksekliğinde M3 Expressive aksiyon FAB'ı:
- * - Kapalıyken: yuvarlak, primary renkte '+'
- * - Açıkken / İptalde: kırmızı tonda yuvarlatılmış kare-hap, 'X' + 'İptal / Cancel'
- * Genişlik tek bir animasyonla [66.dp] ↔ [expandedWidth] arasında değişir (sol kenar sabit,
- * sağa doğru açılır); yazı genişlik içinde solmadan/kırpılmadan belirir.
+ * 66.dp yüksekliğinde M3 Expressive aksiyon FAB'ı.
  */
 @Composable
 private fun ExtendedActionFab(
@@ -806,11 +799,12 @@ private fun ExtendedActionFab(
 }
 
 /**
- * Çerçeveli, 54.dp yüksekliğinde resmi M3 Expressive HorizontalFloatingToolbar.
+ * Çerçeveli, 54.dp yüksekliğinde Frosted Glass M3 Expressive HorizontalFloatingToolbar.
  */
 @Composable
 private fun HomeFloatingToolbar(
     tab: Tab,
+    hazeState: HazeState,
     onTabChange: (Tab) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -840,11 +834,24 @@ private fun HomeFloatingToolbar(
 
     HorizontalFloatingToolbar(
         expanded = false,
-        colors = FloatingToolbarDefaults.standardFloatingToolbarColors(),
+        colors = FloatingToolbarColors(
+            toolbarContainerColor = Color.Transparent,
+            toolbarContentColor = scheme.onSurface,
+            fabContainerColor = scheme.primaryContainer,
+            fabContentColor = scheme.onPrimaryContainer,
+        ),
         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
         modifier = modifier
             .height(54.dp)
-            .border(1.2.dp, scheme.outlineVariant, CircleShape),
+            .clip(CircleShape)
+            .frostedBar(
+                hazeState = hazeState,
+                color = scheme.surfaceContainerHigh,
+                strength = 1f,
+                tintAlpha = 0.56f,
+                blurRadius = 20.dp,
+            )
+            .border(1.2.dp, scheme.outlineVariant.copy(alpha = 0.78f), CircleShape),
     ) {
         Button(
             onClick = { onTabChange(Tab.Send) },
