@@ -23,21 +23,31 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.BottomSheetDefaults
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -54,6 +64,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.kshare.core.FileStore
@@ -63,55 +75,81 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
-/** Seçilen dosyalar: kare kare, sırayla belirir. Dokun: önizle. Basılı tut: kaldır. */
+/**
+ * Floating alt barın hemen üstünde yüzen seçili dosya kartı.
+ * Dokun: M3 Expressive önizleme sheet'i. Basılı tut: listeden hemen kaldır.
+ */
 @Composable
-fun SelectedBar(uris: List<Uri>, onRemove: (Uri) -> Unit, onClear: () -> Unit) {
+fun SelectedBar(
+    uris: List<Uri>,
+    onRemove: (Uri) -> Unit,
+    onClear: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     var preview by remember { mutableStateOf<Uri?>(null) }
 
     Surface(
-        tonalElevation = 3.dp,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(28.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        tonalElevation = 4.dp,
+        shadowElevation = 6.dp,
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp),
     ) {
-        Column(Modifier.padding(vertical = 12.dp)) {
-            Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.padding(top = 6.dp, bottom = 12.dp)) {
+            Row(
+                modifier = Modifier.padding(start = 16.dp, end = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Text(
-                    if (uris.size == 1) stringResource(R.string.selected_count_one)
+                    text = if (uris.size == 1) stringResource(R.string.selected_count_one)
                     else stringResource(R.string.selected_count_many, uris.size),
                     style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f),
                 )
-                TextButton(onClick = onClear) { Text(stringResource(R.string.action_clear)) }
-            }
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                itemsIndexed(uris, key = { _, u -> u.toString() }) { index, uri ->
-                    Tile(index, uri, onPreview = { preview = uri }, onRemove = { onRemove(uri) })
+                TextButton(
+                    onClick = onClear,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                ) {
+                    Text(stringResource(R.string.action_clear))
                 }
             }
-            Text(
-                stringResource(R.string.selected_bar_hint),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 16.dp, top = 8.dp),
-            )
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                itemsIndexed(uris, key = { _, u -> u.toString() }) { index, uri ->
+                    Tile(
+                        index = index,
+                        uri = uri,
+                        onPreview = { preview = uri },
+                        onRemove = { onRemove(uri) },
+                    )
+                }
+            }
         }
     }
 
     preview?.let { u ->
-        PreviewDialog(u, onDismiss = { preview = null }, onRemove = { onRemove(u); preview = null })
+        PreviewSheet(
+            uri = u,
+            onDismiss = { preview = null },
+            onRemove = {
+                onRemove(u)
+                preview = null
+            },
+        )
     }
 }
 
 @Composable
 private fun Tile(index: Int, uri: Uri, onPreview: () -> Unit, onRemove: () -> Unit) {
     val ctx = LocalContext.current
-    var menu by remember { mutableStateOf(false) }
     var shown by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
-        delay(index * 70L)
+        delay(index * 55L)
         shown = true
     }
     val s by animateFloatAsState(
@@ -121,78 +159,133 @@ private fun Tile(index: Int, uri: Uri, onPreview: () -> Unit, onRemove: () -> Un
     )
     val info = remember(uri) { UriInfos.of(ctx, uri) }
     val thumb by produceState<Bitmap?>(initialValue = null, uri) {
-        value = withContext(Dispatchers.IO) { Thumbs.load(ctx, uri, info.name, 160) }
+        value = withContext(Dispatchers.IO) { Thumbs.load(ctx, uri, info.name, 144) }
     }
 
-    Box(Modifier.graphicsLayer { scaleX = s; scaleY = s; alpha = s.coerceIn(0f, 1f) }) {
-        Box(
-            Modifier
-                .size(64.dp)
-                .clip(MaterialTheme.shapes.large)
-                .background(MaterialTheme.colorScheme.primaryContainer)
-                .combinedClickable(onClick = onPreview, onLongClick = { menu = true }),
-            contentAlignment = Alignment.Center,
-        ) {
-            val b = thumb
-            if (b != null) {
-                Image(b.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-            } else {
-                Text(
-                    info.name.substringAfterLast('.', "?").take(4).uppercase(),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                )
-            }
-        }
-        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.action_remove)) },
-                onClick = { menu = false; onRemove() },
+    Box(
+        Modifier
+            .graphicsLayer { scaleX = s; scaleY = s; alpha = s.coerceIn(0f, 1f) }
+            .size(56.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colorScheme.primaryContainer)
+            .combinedClickable(onClick = onPreview, onLongClick = onRemove),
+        contentAlignment = Alignment.Center,
+    ) {
+        val b = thumb
+        if (b != null) {
+            Image(b.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        } else {
+            Text(
+                info.name.substringAfterLast('.', "?").take(4).uppercase(),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
             )
         }
     }
 }
 
 @Composable
-private fun PreviewDialog(uri: Uri, onDismiss: () -> Unit, onRemove: () -> Unit) {
+private fun PreviewSheet(uri: Uri, onDismiss: () -> Unit, onRemove: () -> Unit) {
     val ctx = LocalContext.current
+    val scheme = MaterialTheme.colorScheme
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val info = remember(uri) { UriInfos.of(ctx, uri) }
     val big by produceState<Bitmap?>(initialValue = null, uri) {
         value = withContext(Dispatchers.IO) { Thumbs.load(ctx, uri, info.name, 720) }
     }
-    AlertDialog(
+
+    ModalBottomSheet(
         onDismissRequest = onDismiss,
-        title = { Text(info.name, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-        text = {
-            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                val b = big
-                if (b != null) {
-                    Image(
-                        b.asImageBitmap(),
-                        null,
-                        Modifier.fillMaxWidth().heightIn(max = 320.dp).clip(MaterialTheme.shapes.extraLarge),
-                        contentScale = ContentScale.Fit,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
+        containerColor = scheme.surfaceContainerLow,
+        dragHandle = { BottomSheetDefaults.DragHandle() },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            val b = big
+            if (b != null) {
+                Image(
+                    bitmap = b.asImageBitmap(),
+                    contentDescription = null,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 280.dp)
+                        .clip(RoundedCornerShape(24.dp)),
+                    contentScale = ContentScale.Fit,
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(104.dp)
+                        .clip(MaterialShapes.Cookie9Sided.toShape())
+                        .background(scheme.primaryContainer),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = info.name.substringAfterLast('.', "?").take(4).uppercase(),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = scheme.onPrimaryContainer,
                     )
-                } else {
-                    Box(
-                        Modifier
-                            .size(120.dp)
-                            .clip(MaterialShapes.Cookie9Sided.toShape())
-                            .background(MaterialTheme.colorScheme.primaryContainer),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            info.name.substringAfterLast('.', "?").take(4).uppercase(),
-                            style = MaterialTheme.typography.titleLarge,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        )
-                    }
                 }
-                Spacer(Modifier.height(12.dp))
-                if (info.size >= 0) Text(FileStore.sizeText(info.size), style = MaterialTheme.typography.bodyMedium)
             }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_close)) } },
-        dismissButton = { TextButton(onClick = onRemove) { Text(stringResource(R.string.action_remove)) } },
-    )
+            Spacer(Modifier.height(16.dp))
+            Text(
+                text = info.name,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = scheme.onSurface,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (info.size >= 0) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = FileStore.sizeText(info.size),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = scheme.onSurfaceVariant,
+                )
+            }
+            Spacer(Modifier.height(22.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                FilledTonalButton(
+                    onClick = onRemove,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = scheme.errorContainer,
+                        contentColor = scheme.onErrorContainer,
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(52.dp),
+                ) {
+                    Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.action_remove), fontWeight = FontWeight.SemiBold)
+                }
+                Button(
+                    onClick = onDismiss,
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(52.dp),
+                ) {
+                    Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.action_close), fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
 }
