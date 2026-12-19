@@ -1,0 +1,400 @@
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+
+package com.kshare.phone
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.net.Uri
+import android.widget.Toast
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.BottomSheetDefaults
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.EncodeHintType
+import com.google.zxing.common.BitMatrix
+import com.google.zxing.qrcode.QRCodeWriter
+import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
+import com.kshare.core.FileActions
+import com.kshare.core.FileStore
+import java.util.Locale
+
+private fun wsTr(trText: String, enText: String): String =
+    if (Locale.getDefault().language == "tr") trText else enText
+
+@Composable
+fun WebShareSheet(
+    uris: List<Uri>,
+    onDismiss: () -> Unit,
+) {
+    val ctx = LocalContext.current
+    val scheme = MaterialTheme.colorScheme
+    val haptic = LocalHapticFeedback.current
+    val server = remember { LocalWebServer(ctx.applicationContext) }
+    val state by server.state.collectAsStateWithLifecycle()
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    DisposableEffect(Unit) {
+        server.start(uris, allowUploads = true)
+        onDispose { server.stop() }
+    }
+
+    LaunchedEffect(uris) {
+        if (state.running) server.updateSharedUris(uris)
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
+        containerColor = scheme.surfaceContainerLow,
+        dragHandle = { BottomSheetDefaults.DragHandle() },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                text = wsTr("Tarayıcıdan Paylaş (QR)", "Web Share (QR)"),
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = scheme.onSurface,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = if (state.sharedCount > 0) {
+                    wsTr(
+                        "${state.sharedCount} dosya paylaşıma açık · Aynı Wi-Fi'daki cihazdan okut",
+                        "${state.sharedCount} file(s) ready · Scan from a device on the same Wi-Fi",
+                    )
+                } else {
+                    wsTr(
+                        "PC veya başka cihazdan kamerayla okutup telefona dosya at",
+                        "Scan from PC or another device to send files to this phone",
+                    )
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+
+            Spacer(Modifier.height(18.dp))
+
+            val url = state.url
+            if (url != null) {
+                Surface(
+                    shape = RoundedCornerShape(28.dp),
+                    color = Color.White,
+                    shadowElevation = 4.dp,
+                ) {
+                    StyledQrCode(
+                        content = url,
+                        size = 212.dp,
+                        dotColor = Color(0xFF141218),
+                        finderColor = Color(0xFF1E1B26),
+                        modifier = Modifier.padding(16.dp),
+                    )
+                }
+
+                Spacer(Modifier.height(14.dp))
+
+                Surface(
+                    shape = CircleShape,
+                    color = scheme.secondaryContainer,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            copyText(ctx, url)
+                            Toast.makeText(ctx, wsTr("Adres kopyalandı", "Address copied"), Toast.LENGTH_SHORT).show()
+                        },
+                ) {
+                    Text(
+                        text = url,
+                        style = MaterialTheme.typography.labelLarge.copy(fontFamily = FontFamily.Monospace),
+                        color = scheme.onSecondaryContainer,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+                    )
+                }
+            } else {
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = scheme.errorContainer,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = state.error ?: wsTr("Wi-Fi bağlantısı bekleniyor…", "Waiting for Wi-Fi…"),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = scheme.onErrorContainer,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(20.dp),
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(16.dp))
+
+            // Yüklemeye izin ver anahtarı
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = scheme.surfaceContainerHigh,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(22.dp))
+                    .clickable {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        server.setAllowUpload(!state.allowUpload)
+                    },
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = wsTr("Tarayıcıdan yüklemeye izin ver", "Allow browser uploads"),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = scheme.onSurface,
+                        )
+                        Text(
+                            text = wsTr("Gelen dosyalar Download/K-Share klasörüne iner", "Saved to Download/K-Share"),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = state.allowUpload,
+                        onCheckedChange = null,
+                        thumbContent = {
+                            Icon(
+                                imageVector = if (state.allowUpload) Icons.Filled.Check else Icons.Filled.Close,
+                                contentDescription = null,
+                                modifier = Modifier.size(SwitchDefaults.IconSize),
+                            )
+                        },
+                    )
+                }
+            }
+
+            // Tarayıcıdan gelen dosya veya metinler
+            if (state.received.isNotEmpty()) {
+                Spacer(Modifier.height(12.dp))
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 160.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    items(state.received, key = { it.id }) { item ->
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = scheme.surfaceContainerHigh,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(18.dp))
+                                .clickable {
+                                    if (item.text != null) {
+                                        copyText(ctx, item.text)
+                                        Toast.makeText(ctx, wsTr("Panoya kopyalandı", "Copied to clipboard"), Toast.LENGTH_SHORT).show()
+                                    } else if (item.uri != null) {
+                                        FileActions.openUri(ctx, item.uri, item.name)?.let {
+                                            Toast.makeText(ctx, it, Toast.LENGTH_LONG).show()
+                                        }
+                                    }
+                                },
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(scheme.primaryContainer),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Check,
+                                        contentDescription = null,
+                                        tint = scheme.onPrimaryContainer,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                                Spacer(Modifier.width(12.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        text = item.text ?: item.name,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = if (item.text != null) wsTr("Kopyalamak için dokun", "Tap to copy")
+                                        else FileStore.sizeText(item.size),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = scheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(18.dp))
+
+            Button(
+                onClick = onDismiss,
+                shape = CircleShape,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = scheme.errorContainer,
+                    contentColor = scheme.onErrorContainer,
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp),
+            ) {
+                Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(wsTr("Sunucuyu Durdur", "Stop Server"), fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
+
+/** Yuvarlatılmış noktalı ve squircle köşe desenli modern QR kod çizimi. */
+@Composable
+private fun StyledQrCode(
+    content: String,
+    size: Dp,
+    dotColor: Color,
+    finderColor: Color,
+    modifier: Modifier = Modifier,
+) {
+    val matrix = remember(content) { encodeQrMatrix(content) }
+    Canvas(modifier = modifier.size(size)) {
+        val m = matrix ?: return@Canvas
+        val n = m.width
+        val cell = this.size.minDimension / n.toFloat()
+
+        fun isFinder(x: Int, y: Int): Boolean =
+            (x < 7 && y < 7) || (x >= n - 7 && y < 7) || (x < 7 && y >= n - 7)
+
+        val dotSize = cell * 0.84f
+        val dotOffset = (cell - dotSize) / 2f
+        val dotRadius = CornerRadius(cell * 0.36f, cell * 0.36f)
+
+        for (y in 0 until n) {
+            for (x in 0 until n) {
+                if (isFinder(x, y)) continue
+                if (m.get(x, y)) {
+                    drawRoundRect(
+                        color = dotColor,
+                        topLeft = Offset(x * cell + dotOffset, y * cell + dotOffset),
+                        size = Size(dotSize, dotSize),
+                        cornerRadius = dotRadius,
+                    )
+                }
+            }
+        }
+
+        fun drawFinder(fx: Int, fy: Int) {
+            val left = fx * cell
+            val top = fy * cell
+            drawRoundRect(
+                color = finderColor,
+                topLeft = Offset(left + cell * 0.5f, top + cell * 0.5f),
+                size = Size(cell * 6f, cell * 6f),
+                cornerRadius = CornerRadius(cell * 1.85f, cell * 1.85f),
+                style = Stroke(width = cell),
+            )
+            drawRoundRect(
+                color = dotColor,
+                topLeft = Offset(left + cell * 2f, top + cell * 2f),
+                size = Size(cell * 3f, cell * 3f),
+                cornerRadius = CornerRadius(cell * 1.0f, cell * 1.0f),
+            )
+        }
+
+        drawFinder(0, 0)
+        drawFinder(n - 7, 0)
+        drawFinder(0, n - 7)
+    }
+}
+
+private fun encodeQrMatrix(text: String): BitMatrix? = runCatching {
+    val hints = mapOf(
+        EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.M,
+        EncodeHintType.MARGIN to 0,
+        EncodeHintType.CHARACTER_SET to "UTF-8",
+    )
+    QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, 0, 0, hints)
+}.getOrNull()
+
+private fun copyText(ctx: Context, text: String) {
+    val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+    cm.setPrimaryClip(ClipData.newPlainText("K-Share", text))
+}
