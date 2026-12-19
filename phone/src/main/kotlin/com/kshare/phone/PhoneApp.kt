@@ -79,6 +79,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import kotlin.math.roundToInt
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.animation.core.snap
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
@@ -467,7 +476,7 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .navigationBarsPadding()
-                        .padding(bottom = 96.dp),
+                        .padding(bottom = 84.dp),
                 ) {
                     SelectedBar(
                         uris = selected,
@@ -476,31 +485,31 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                     )
                 }
 
-                // Alt kontrol katmanı (FileManager ile aynı yapı).
-                // Tab bar, FAB ve menü birbirinden bağımsız sabit çapalara oturur:
-                //  - FAB her zaman sağ-alt köşede, menü açılınca yerinden oynamaz
-                //  - Tab bar, FAB'ın solunda kalan alanın ortasında durur
-                //  - Menü açılıp kapanınca ya da İptal hapı belirince sadece
-                //    kendi bileşeni animasyonlanır, diğerleri sıçramaz.
-                val density = LocalDensity.current
-                var fabWidth by remember { mutableStateOf(HomeFabSize) }
-                val toolbarEndReserve by animateDpAsState(
-                    targetValue = fabWidth + 12.dp,
-                    animationSpec = spring(dampingRatio = 0.8f, stiffness = 420f),
-                    label = "toolbarEndReserve",
-                )
+                // Alt kontrol katmanı: [Tab bar][FAB] yan yana, grup ortalı.
+                // FAB açılınca "X İptal" olur, genişler; tab bar kompakta geçip
+                // grup yumuşakça yeniden ortalanır. Menü öğeleri ayrı bir katmanda,
+                // FAB'ın sağ kenarına hizalı durur, yerleşimi etkilemez.
+                var containerRightWin by remember { mutableFloatStateOf(0f) }
+                var fabRightWin by remember { mutableFloatStateOf(0f) }
+                val fabActive = fabMenuOpen || cancelVisible
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
                         .navigationBarsPadding()
-                        .padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
+                        .padding(bottom = 14.dp)
+                        .onGloballyPositioned { c ->
+                            containerRightWin = c.positionInWindow().x + c.size.width
+                        },
                 ) {
-                    // Menü: düğmesi yer tutucu, gerçek FAB aşağıda aynı noktaya çizilir.
                     if (!cancelVisible) {
                         FloatingActionButtonMenu(
                             expanded = fabMenuOpen,
-                            modifier = Modifier.align(Alignment.BottomEnd),
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .offset {
+                                    IntOffset(-(containerRightWin - fabRightWin).roundToInt().coerceAtLeast(0), 0)
+                                },
                             button = { Spacer(Modifier.size(HomeFabSize)) },
                         ) {
                             FloatingActionButtonMenuItem(
@@ -526,42 +535,38 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                         }
                     }
 
-                    // Tab bar: FAB'ın solundaki alanın ortasında
-                    Box(
+                    Row(
                         modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .fillMaxWidth()
-                            .padding(end = toolbarEndReserve),
-                        contentAlignment = Alignment.BottomCenter,
+                            .align(Alignment.BottomCenter)
+                            .padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         HomeFloatingToolbar(
                             tab = tab,
-                            compact = cancelVisible,
+                            compact = fabActive,
                             onTabChange = {
                                 fabMenuOpen = false
                                 vm.setTab(it)
                             },
                         )
+                        HomeActionFab(
+                            open = fabMenuOpen,
+                            cancel = cancelVisible,
+                            onClick = {
+                                if (cancelVisible) {
+                                    chosen = null
+                                    vm.cancel()
+                                } else {
+                                    pendingPeer = null
+                                    fabMenuOpen = !fabMenuOpen
+                                }
+                            },
+                            modifier = Modifier.onGloballyPositioned { c ->
+                                fabRightWin = c.positionInWindow().x + c.size.width
+                            },
+                        )
                     }
-
-                    // FAB: her zaman aynı köşede
-                    HomeActionFab(
-                        open = fabMenuOpen,
-                        cancel = cancelVisible,
-                        onClick = {
-                            if (cancelVisible) {
-                                chosen = null
-                                vm.cancel()
-                            } else {
-                                pendingPeer = null
-                                fabMenuOpen = !fabMenuOpen
-                            }
-                        },
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(bottom = 2.dp)
-                            .onSizeChanged { fabWidth = with(density) { it.width.toDp() } },
-                    )
                 }
             }
         }
@@ -652,14 +657,13 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
     }
 }
 
-private val HomeFabSize = 60.dp
+private val HomeFabSize = 56.dp
 
 /**
- * M3 Expressive aksiyon FAB'ı (FileManager'daki arama FAB'ı ile aynı ölçü ve morph dili):
- * - Kapalı: 60.dp yuvarlak, primaryContainer, '+'
- * - Menü açık: aynı boyutta, errorContainer'a morph eder, '+' 45° dönüp 'X' olur
- * - Cancel (aktarım sürerken): errorContainer hap, 'X' + İptal yazısı
- * Menü açıkken genişlik DEĞİŞMEZ, böylece yanındaki tab bar hiç kaymaz.
+ * M3 Expressive aksiyon FAB'ı.
+ * - Kapalı: 56.dp yuvarlak, primaryContainer, '+'
+ * - Menü açık / aktarım sürerken: errorContainer'a morph eder, '+' 45° dönüp 'X' olur
+ *   ve yanında "İptal / Cancel" yazısı açılır.
  */
 @Composable
 private fun HomeActionFab(
@@ -675,14 +679,19 @@ private fun HomeActionFab(
     val active = open || cancel
 
     val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.90f else 1f,
+        targetValue = if (pressed) 0.92f else 1f,
         animationSpec = spring(dampingRatio = 0.5f, stiffness = 440f),
         label = "fabScale",
     )
     val corner by animateDpAsState(
         targetValue = if (active) 18.dp else HomeFabSize / 2,
-        animationSpec = spring(dampingRatio = 0.5f, stiffness = 400f),
+        animationSpec = spring(dampingRatio = 0.55f, stiffness = 400f),
         label = "fabCorner",
+    )
+    val hPad by animateDpAsState(
+        targetValue = if (active) 18.dp else 0.dp,
+        animationSpec = spring(dampingRatio = 0.8f, stiffness = 420f),
+        label = "fabHPad",
     )
     val bg by animateColorAsState(
         targetValue = if (active) scheme.errorContainer else scheme.primaryContainer,
@@ -713,7 +722,7 @@ private fun HomeActionFab(
             .graphicsLayer { scaleX = scale; scaleY = scale },
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = if (cancel) 18.dp else 0.dp),
+            modifier = Modifier.padding(horizontal = hPad),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center,
         ) {
@@ -727,9 +736,9 @@ private fun HomeActionFab(
                     .graphicsLayer { rotationZ = rot },
             )
             AnimatedVisibility(
-                visible = cancel,
-                enter = expandHorizontally(spring(dampingRatio = 0.72f, stiffness = 420f)) + fadeIn(tween(140)),
-                exit = shrinkHorizontally(tween(150)) + fadeOut(tween(100)),
+                visible = active,
+                enter = expandHorizontally(spring(dampingRatio = 0.8f, stiffness = 420f)) + fadeIn(tween(140)),
+                exit = shrinkHorizontally(spring(dampingRatio = 0.9f, stiffness = 520f)) + fadeOut(tween(100)),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Spacer(Modifier.width(8.dp))
@@ -746,8 +755,9 @@ private fun HomeActionFab(
 }
 
 /**
- * FileManager'daki alt bar ile aynı HorizontalFloatingToolbar + ToolbarPillButton.
- * [compact] açıkken (İptal hapı görünürken) sadece seçili sekmenin yazısı görünür.
+ * Çerçeveli, sabit 56.dp yüksekliğinde HorizontalFloatingToolbar.
+ * Seçili sekmeyi gösteren, ince çerçeveli gösterge sekmeler arasında kayar.
+ * [compact] açıkken sadece seçili sekmenin yazısı görünür.
  */
 @Composable
 private fun HomeFloatingToolbar(
@@ -756,29 +766,116 @@ private fun HomeFloatingToolbar(
     onTabChange: (Tab) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val scheme = MaterialTheme.colorScheme
+    val density = LocalDensity.current
+
+    var sendRect by remember { mutableStateOf(IntRect.Zero) }
+    var recvRect by remember { mutableStateOf(IntRect.Zero) }
+    val target = if (tab == Tab.Send) sendRect else recvRect
+
+    // İlk ölçümde göstergeyi animasyonsuz yerine oturt, sonra kaydır.
+    var ready by remember { mutableStateOf(false) }
+    LaunchedEffect(target.width > 0) { if (target.width > 0) ready = true }
+    val moveSpec = if (ready) spring<Float>(dampingRatio = 0.72f, stiffness = 450f) else snap<Float>()
+    val ix by animateFloatAsState(target.left.toFloat(), moveSpec, label = "tabIndicatorX")
+    val iw by animateFloatAsState(target.width.toFloat(), moveSpec, label = "tabIndicatorW")
+
     HorizontalFloatingToolbar(
         expanded = false,
         colors = FloatingToolbarDefaults.standardFloatingToolbarColors(),
-        modifier = modifier,
+        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+        modifier = modifier
+            .height(56.dp)
+            .border(1.dp, scheme.outline.copy(alpha = 0.5f), CircleShape),
+    ) {
+        Box(contentAlignment = Alignment.CenterStart) {
+            if (target.width > 0) {
+                Box(
+                    modifier = Modifier
+                        .offset { IntOffset(ix.roundToInt(), target.top) }
+                        .size(
+                            width = with(density) { iw.toDp() },
+                            height = with(density) { target.height.toDp() },
+                        )
+                        .background(scheme.secondaryContainer, CircleShape)
+                        .border(1.dp, scheme.primary.copy(alpha = 0.45f), CircleShape),
+                )
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                HomeTabItem(
+                    selected = tab == Tab.Send,
+                    label = stringResource(R.string.tab_send),
+                    showLabel = !compact || tab == Tab.Send,
+                    icon = { tint -> SendDockGlyph(18.dp, tint) },
+                    onClick = { onTabChange(Tab.Send) },
+                    onBounds = { sendRect = it },
+                )
+                HomeTabItem(
+                    selected = tab == Tab.Receive,
+                    label = stringResource(R.string.tab_receive),
+                    showLabel = !compact || tab == Tab.Receive,
+                    icon = { tint -> ReceiveDockGlyph(18.dp, tint) },
+                    onClick = { onTabChange(Tab.Receive) },
+                    onBounds = { recvRect = it },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeTabItem(
+    selected: Boolean,
+    label: String,
+    showLabel: Boolean,
+    icon: @Composable (Color) -> Unit,
+    onClick: () -> Unit,
+    onBounds: (IntRect) -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
+    val fg by animateColorAsState(
+        targetValue = if (selected) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+        animationSpec = motion.fastEffectsSpec(),
+        label = "tabFg",
+    )
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = Color.Transparent,
+        contentColor = fg,
+        modifier = Modifier
+            .height(44.dp)
+            .onPlaced { c ->
+                val p = c.positionInParent()
+                val l = p.x.roundToInt()
+                val t = p.y.roundToInt()
+                onBounds(IntRect(l, t, l + c.size.width, t + c.size.height))
+            },
     ) {
         Row(
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            ToolbarPillButton(
-                active = tab == Tab.Send,
-                label = stringResource(R.string.tab_send),
-                icon = { tint -> SendDockGlyph(18.dp, tint) },
-                onClick = { onTabChange(Tab.Send) },
-                showLabel = !compact || tab == Tab.Send,
-            )
-            ToolbarPillButton(
-                active = tab == Tab.Receive,
-                label = stringResource(R.string.tab_receive),
-                icon = { tint -> ReceiveDockGlyph(18.dp, tint) },
-                onClick = { onTabChange(Tab.Receive) },
-                showLabel = !compact || tab == Tab.Receive,
-            )
+            icon(fg)
+            AnimatedVisibility(
+                visible = showLabel,
+                enter = expandHorizontally(spring(dampingRatio = 0.8f, stiffness = 420f)) + fadeIn(),
+                exit = shrinkHorizontally(spring(dampingRatio = 0.9f, stiffness = 520f)) + fadeOut(),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        maxLines = 1,
+                    )
+                }
+            }
         }
     }
 }
