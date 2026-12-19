@@ -34,6 +34,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -52,6 +54,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -63,11 +66,14 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -78,7 +84,10 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -95,6 +104,7 @@ import java.util.Locale
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -120,6 +130,7 @@ fun AppPicker(
     val scheme = MaterialTheme.colorScheme
     val motion = MaterialTheme.motionScheme
     val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
     val hazeState = remember { HazeState() }
     val barColor = if (scheme.background.luminance() < 0.5f) Color.Black else scheme.background
 
@@ -273,11 +284,76 @@ fun AppPicker(
                     )
                 }
             } else {
+                val gridState = rememberLazyGridState()
+                val currentSelection by rememberUpdatedState(selected)
+                val currentExporting by rememberUpdatedState(exporting)
+                var autoScrollSpeed by remember { mutableFloatStateOf(0f) }
+
+                LaunchedEffect(autoScrollSpeed) {
+                    if (autoScrollSpeed == 0f) return@LaunchedEffect
+                    while (true) {
+                        gridState.scrollBy(autoScrollSpeed)
+                        delay(16)
+                    }
+                }
+
                 LazyVerticalGrid(
+                    state = gridState,
                     columns = GridCells.Fixed(3),
                     modifier = Modifier
                         .fillMaxSize()
-                        .hazeSource(state = hazeState),
+                        .hazeSource(state = hazeState)
+                        .pointerInput(Unit) {
+                            var dragAdding = true
+                            var lastPkg: String? = null
+
+                            fun hitPackage(xPx: Float, yPx: Float): String? {
+                                val info = gridState.layoutInfo
+                                val x = xPx.toInt()
+                                val y = yPx.toInt() - info.beforeContentPadding
+                                val hit = info.visibleItemsInfo.firstOrNull { item ->
+                                    x in item.offset.x..(item.offset.x + item.size.width) &&
+                                        y in item.offset.y..(item.offset.y + item.size.height)
+                                }
+                                return hit?.key as? String
+                            }
+
+                            detectDragGesturesAfterLongPress(
+                                onDragStart = { offset ->
+                                    if (currentExporting) return@detectDragGesturesAfterLongPress
+                                    val pkg = hitPackage(offset.x, offset.y) ?: return@detectDragGesturesAfterLongPress
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    dragAdding = pkg !in currentSelection
+                                    lastPkg = pkg
+                                    selected = if (dragAdding) currentSelection + pkg else currentSelection - pkg
+                                },
+                                onDragCancel = {
+                                    lastPkg = null
+                                    autoScrollSpeed = 0f
+                                },
+                                onDragEnd = {
+                                    lastPkg = null
+                                    autoScrollSpeed = 0f
+                                },
+                                onDrag = { change, _ ->
+                                    if (currentExporting) return@detectDragGesturesAfterLongPress
+                                    change.consume()
+                                    val y = change.position.y
+                                    val h = size.height.toFloat()
+                                    autoScrollSpeed = when {
+                                        y < 180f -> -18f
+                                        y > h - 220f -> 18f
+                                        else -> 0f
+                                    }
+                                    val pkg = hitPackage(change.position.x, y) ?: return@detectDragGesturesAfterLongPress
+                                    if (pkg != lastPkg) {
+                                        lastPkg = pkg
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        selected = if (dragAdding) currentSelection + pkg else currentSelection - pkg
+                                    }
+                                },
+                            )
+                        },
                     contentPadding = PaddingValues(
                         start = 14.dp,
                         end = 14.dp,
@@ -291,7 +367,12 @@ fun AppPicker(
                         AppGridTile(
                             app = app,
                             selected = app.packageName in selected,
-                            onClick = { if (!exporting) toggle(app.packageName) },
+                            onClick = {
+                                if (!exporting) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    toggle(app.packageName)
+                                }
+                            },
                         )
                     }
                 }
@@ -319,12 +400,6 @@ fun AppPicker(
 
 private val BarHeight = 58.dp
 
-/**
- * Altta yüzen frosted glass arama barı + sağında yuvarlak buton:
- * - Seçim yokken opak, soluk tonlu devre dışı Gönder butonu.
- * - Seçim varken primary Gönder butonu.
- * - Yazı yazılırken kırmızı tonlu çarpıya dönüşüp yazıyı temizler.
- */
 @Composable
 private fun SearchSendBar(
     query: String,
