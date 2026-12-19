@@ -27,10 +27,12 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
@@ -84,6 +86,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -188,6 +191,9 @@ fun FileManager(
     var tick by remember { mutableIntStateOf(0) }
     var selection by remember { mutableStateOf(setOf<String>()) }
 
+    // Klasör önbelleği: geçişlerde titreme ve yükleme animasyonu olmadan anında liste gösterilir
+    val dirCache = remember { mutableStateMapOf<String, List<FileEntry>>() }
+
     var searchOpen by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf(FileFilter.All) }
@@ -212,6 +218,11 @@ fun FileManager(
         access = FileBrowser.hasAllFilesAccess()
         tick++
         onPauseOrDispose { }
+    }
+
+    LaunchedEffect(dir, tick) {
+        val loaded = withContext(Dispatchers.IO) { FileBrowser.list(dir) }
+        dirCache[dir.path] = loaded
     }
 
     LaunchedEffect(searchOpen) {
@@ -247,12 +258,8 @@ fun FileManager(
         }
     }
 
-    val rawEntries by produceState<List<FileEntry>?>(initialValue = null, dir, tick) {
-        value = withContext(Dispatchers.IO) { FileBrowser.list(dir) }
-    }
-
-    val visibleEntries = remember(rawEntries, query, filter, sortField, sortAsc) {
-        val list = rawEntries ?: return@remember null
+    fun computeVisible(source: List<FileEntry>?): List<FileEntry>? {
+        val list = source ?: return null
         val q = query.trim().lowercase(Locale.getDefault())
         val filtered = list.filter { e ->
             filter.matches(e) && (q.isEmpty() || e.name.lowercase(Locale.getDefault()).contains(q))
@@ -263,7 +270,12 @@ fun FileManager(
             SortField.Size -> compareBy<FileEntry> { it.size }
         }
         val ordered = if (sortAsc) cmp else cmp.reversed()
-        filtered.sortedWith(compareByDescending<FileEntry> { it.isDir }.then(ordered))
+        return filtered.sortedWith(compareByDescending<FileEntry> { it.isDir }.then(ordered))
+    }
+
+    val rawEntries = dirCache[dir.path]
+    val visibleEntries = remember(rawEntries, query, filter, sortField, sortAsc) {
+        computeVisible(rawEntries)
     }
 
     val picked = rawEntries.orEmpty().filter { it.file.path in selection }
@@ -279,59 +291,161 @@ fun FileManager(
         selection = if (allSelected) emptySet() else allVisiblePaths
     }
 
+    val quickFolders = remember(root) {
+        listOf(
+            R.string.chip_storage to root,
+            R.string.chip_downloads to File(root, "Download"),
+            null to File(root, "Download/K-Share"),
+            R.string.chip_camera to File(root, "DCIM"),
+            R.string.chip_documents to File(root, "Documents"),
+        )
+    }
+
     Scaffold(
         containerColor = scheme.background,
         topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text(
-                            text = if (selection.isNotEmpty()) {
-                                stringResource(R.string.files_selected_count, selection.size)
-                            } else if (dir == root) {
-                                stringResource(R.string.action_pick_files)
-                            } else {
-                                dir.name
-                            },
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            fontWeight = FontWeight.SemiBold,
+            // AMOLED siyah transparan üst bar + sabit hızlı klasör kartları:
+            // Alttaki dosya listesi bu katmanın arkasından kayarak geçer; klasör değişince üst şerit oynamaz.
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .topBarFade(color = Color.Black, fadeHeight = 32.dp, maxAlpha = 0.76f) { 1f },
+            ) {
+                TopAppBar(
+                    title = {
+                        val titleKey = Triple(selection.size, dir == root, dir.name)
+                        Column {
+                            AnimatedContent(
+                                targetState = titleKey,
+                                transitionSpec = {
+                                    val countUp = targetState.first >= initialState.first
+                                    val slideSpec = spring<IntOffset>(dampingRatio = 0.78f, stiffness = 460f)
+                                    val fadeSpec = motion.fastEffectsSpec<Float>()
+                                    if (countUp) {
+                                        (slideInVertically(slideSpec) { it / 2 } + fadeIn(fadeSpec)) togetherWith
+                                            (slideOutVertically(slideSpec) { -it / 2 } + fadeOut(fadeSpec))
+                                    } else {
+                                        (slideInVertically(slideSpec) { -it / 2 } + fadeIn(fadeSpec)) togetherWith
+                                            (slideOutVertically(slideSpec) { it / 2 } + fadeOut(fadeSpec))
+                                    }
+                                },
+                                label = "fileManagerTitle",
+                            ) { (selCount, isRoot, dirName) ->
+                                Text(
+                                    text = when {
+                                        selCount > 0 -> stringResource(R.string.files_selected_count, selCount)
+                                        isRoot -> stringResource(R.string.action_pick_files)
+                                        else -> dirName
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+
+                            AnimatedVisibility(
+                                visible = selection.isEmpty(),
+                                enter = expandVertically(motion.fastSpatialSpec()) + fadeIn(motion.fastEffectsSpec()),
+                                exit = shrinkVertically(motion.fastSpatialSpec()) + fadeOut(motion.fastEffectsSpec()),
+                            ) {
+                                Text(
+                                    text = dir.absolutePath.removePrefix(root.absolutePath).ifEmpty { "/" },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = scheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = {
+                            if (selection.isNotEmpty()) selection = emptySet() else goUp()
+                        }) {
+                            AnimatedContent(
+                                targetState = selection.isNotEmpty(),
+                                transitionSpec = {
+                                    (scaleIn(spring(dampingRatio = 0.6f, stiffness = 420f), initialScale = 0.65f) +
+                                        fadeIn(motion.fastEffectsSpec())) togetherWith
+                                        (scaleOut(motion.fastSpatialSpec(), targetScale = 0.65f) +
+                                            fadeOut(motion.fastEffectsSpec()))
+                                },
+                                label = "navIconSwitch",
+                            ) { selectingNow ->
+                                Icon(
+                                    imageVector = if (selectingNow) Icons.Filled.Close else Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = null,
+                                )
+                            }
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = Color.Transparent,
+                        scrolledContainerColor = Color.Transparent,
+                    ),
+                )
+
+                // Sabit M3 Expressive hızlı klasör kartları
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    quickFolders.forEach { (resId, folder) ->
+                        val label = if (resId != null) stringResource(resId) else "K-Share"
+                        ExpressiveFolderChip(
+                            label = label,
+                            selected = dir == folder,
+                            onClick = { navigateTo(folder) },
                         )
-                        if (selection.isEmpty()) {
-                            Text(
-                                text = dir.absolutePath.removePrefix(root.absolutePath).ifEmpty { "/" },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = scheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                    }
+                }
+
+                // Aktif filtre / sıralama rozetleri (varsa sabit üstte durur)
+                AnimatedVisibility(
+                    visible = filter != FileFilter.All || sortField != SortField.Name || !sortAsc,
+                    enter = expandVertically(motion.fastSpatialSpec()) + fadeIn(motion.fastEffectsSpec()),
+                    exit = shrinkVertically(motion.fastSpatialSpec()) + fadeOut(motion.fastEffectsSpec()),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 16.dp, bottom = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (filter != FileFilter.All) {
+                            InputChip(
+                                selected = true,
+                                onClick = { filter = FileFilter.All },
+                                label = { Text(filter.label()) },
+                                trailingIcon = {
+                                    Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(16.dp))
+                                },
+                            )
+                        }
+                        if (sortField != SortField.Name || !sortAsc) {
+                            AssistChip(
+                                onClick = { showSortSheet = true },
+                                label = { Text("${sortField.label()} · ${if (sortAsc) "↑" else "↓"}") },
                             )
                         }
                     }
-                },
-                navigationIcon = {
-                    IconButton(onClick = {
-                        if (selection.isNotEmpty()) selection = emptySet() else goUp()
-                    }) {
-                        Icon(
-                            imageVector = if (selection.isNotEmpty()) Icons.Filled.Close else Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = null,
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = scheme.background),
-            )
+                }
+            }
         },
     ) { pad ->
-        Box(
-            modifier = Modifier
-                .padding(top = pad.calculateTopPadding())
-                .fillMaxSize(),
-        ) {
+        // İçerik tüm alanı kaplar; üst boşluk sadece LazyColumn contentPadding'inde verilir
+        // ki dosyalar AMOLED siyah transparan üst barın altından kayarak geçsin.
+        Box(modifier = Modifier.fillMaxSize()) {
             AnimatedContent(
                 targetState = stack,
                 transitionSpec = {
                     val forward = targetState.size >= initialState.size
-                    val slideSpec = spring<IntOffset>(dampingRatio = 0.72f, stiffness = 380f)
+                    val slideSpec = spring<IntOffset>(dampingRatio = 0.78f, stiffness = 420f)
                     val fadeSpec = motion.fastEffectsSpec<Float>()
                     if (forward) {
                         (slideInHorizontally(slideSpec) { it / 4 } + fadeIn(fadeSpec)) togetherWith
@@ -344,12 +458,16 @@ fun FileManager(
                 label = "folderTransition",
             ) { currentStack ->
                 val activeDir = currentStack.last()
+                val list = remember(dirCache[activeDir.path], query, filter, sortField, sortAsc) {
+                    computeVisible(dirCache[activeDir.path])
+                }
+
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
                         start = 16.dp,
                         end = 16.dp,
-                        top = 6.dp,
+                        top = pad.calculateTopPadding() + 8.dp,
                         bottom = pad.calculateBottomPadding() + if (selection.isNotEmpty()) 176.dp else 112.dp,
                     ),
                 ) {
@@ -374,64 +492,7 @@ fun FileManager(
                         }
                     }
 
-                    item {
-                        Row(
-                            Modifier
-                                .horizontalScroll(rememberScrollState())
-                                .padding(bottom = 8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            listOf(
-                                stringResource(R.string.chip_storage) to root,
-                                stringResource(R.string.chip_downloads) to File(root, "Download"),
-                                "K-Share" to File(root, "Download/K-Share"),
-                                stringResource(R.string.chip_camera) to File(root, "DCIM"),
-                                stringResource(R.string.chip_documents) to File(root, "Documents"),
-                            ).forEach { (label, f) ->
-                                FilterChip(
-                                    selected = activeDir == f,
-                                    onClick = { navigateTo(f) },
-                                    label = { Text(label) },
-                                )
-                            }
-                        }
-                    }
-
-                    if (filter != FileFilter.All || sortField != SortField.Name || !sortAsc) {
-                        item {
-                            Row(
-                                modifier = Modifier.padding(bottom = 8.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                if (filter != FileFilter.All) {
-                                    InputChip(
-                                        selected = true,
-                                        onClick = { filter = FileFilter.All },
-                                        label = { Text(filter.label()) },
-                                        trailingIcon = {
-                                            Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        },
-                                    )
-                                }
-                                if (sortField != SortField.Name || !sortAsc) {
-                                    AssistChip(
-                                        onClick = { showSortSheet = true },
-                                        label = { Text("${sortField.label()} · ${if (sortAsc) "↑" else "↓"}") },
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    val list = if (activeDir == dir) visibleEntries else null
-                    if (list == null) {
-                        item {
-                            Box(Modifier.fillMaxWidth().padding(vertical = 32.dp), contentAlignment = Alignment.Center) {
-                                LoadingIndicator(Modifier.size(44.dp))
-                            }
-                        }
-                    } else if (list.isEmpty()) {
+                    if (list != null && list.isEmpty()) {
                         item {
                             Text(
                                 text = if (query.isNotBlank() || filter != FileFilter.All) {
@@ -444,7 +505,7 @@ fun FileManager(
                                 modifier = Modifier.padding(vertical = 24.dp, horizontal = 8.dp),
                             )
                         }
-                    } else {
+                    } else if (list != null) {
                         itemsIndexed(list, key = { _, e -> e.file.path }) { idx, e ->
                             val isSel = e.file.path in selection
                             val prevSel = idx > 0 && list[idx - 1].file.path in selection
@@ -473,9 +534,6 @@ fun FileManager(
                     }
                 }
             }
-
-            // Üst çubuğun altında liste sert kesilmesin: arka plana doğru yumuşak solma
-            TopFadeScrim(scheme.background, Modifier.align(Alignment.TopCenter))
 
             // Tab barın arkasında alttan yukarı hafif solma gölgesi
             BottomFadeScrim(Modifier.align(Alignment.BottomCenter).imePadding())
@@ -583,7 +641,6 @@ fun FileManager(
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    // Yükseklik sabit (ana ekrandaki barla aynı): arama açılıp kapanınca kalınlaşmaz.
                     HorizontalFloatingToolbar(
                         expanded = false,
                         colors = FloatingToolbarDefaults.standardFloatingToolbarColors(),
@@ -799,6 +856,84 @@ fun FileManager(
             },
             onDismiss = { renaming = null },
         )
+    }
+}
+
+/**
+ * M3 Expressive hızlı klasör kartı:
+ * Seçili değilken hap (CircleShape) + ince çerçeve; seçiliyken yuvarlatılmış squircle (12.dp) + primaryContainer.
+ */
+@Composable
+private fun ExpressiveFolderChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.92f else 1f,
+        animationSpec = spring(dampingRatio = 0.5f, stiffness = 460f),
+        label = "chipScale",
+    )
+    val corner by animateDpAsState(
+        targetValue = when {
+            pressed -> 10.dp
+            selected -> 12.dp
+            else -> 20.dp
+        },
+        animationSpec = spring(dampingRatio = 0.62f, stiffness = 420f),
+        label = "chipCorner",
+    )
+    val bg by animateColorAsState(
+        targetValue = if (selected) scheme.primaryContainer else scheme.surfaceContainerHigh,
+        animationSpec = motion.fastEffectsSpec(),
+        label = "chipBg",
+    )
+    val fg by animateColorAsState(
+        targetValue = if (selected) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+        animationSpec = motion.fastEffectsSpec(),
+        label = "chipFg",
+    )
+    val borderCol by animateColorAsState(
+        targetValue = if (selected) Color.Transparent else scheme.outlineVariant.copy(alpha = 0.65f),
+        animationSpec = motion.fastEffectsSpec(),
+        label = "chipBorder",
+    )
+
+    Surface(
+        onClick = onClick,
+        interactionSource = interaction,
+        shape = RoundedCornerShape(corner),
+        color = bg,
+        contentColor = fg,
+        border = BorderStroke(1.dp, borderCol),
+        modifier = Modifier
+            .height(36.dp)
+            .graphicsLayer { scaleX = scale; scaleY = scale },
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (selected) {
+                Icon(
+                    imageVector = Icons.Filled.Check,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1,
+            )
+        }
     }
 }
 
