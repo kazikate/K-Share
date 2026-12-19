@@ -108,6 +108,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -123,6 +124,8 @@ import com.kshare.core.FileBrowser
 import com.kshare.core.FileEntry
 import com.kshare.core.FileStore
 import com.kshare.core.Thumbs
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeSource
 import java.io.File
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
@@ -183,6 +186,8 @@ fun FileManager(
     val motion = MaterialTheme.motionScheme
     val root = remember { FileBrowser.root }
     val cookie = MaterialShapes.Cookie9Sided.toShape()
+    val hazeState = remember { HazeState() }
+    val barColor = if (scheme.background.luminance() < 0.5f) Color.Black else scheme.background
 
     var access by remember { mutableStateOf(FileBrowser.hasAllFilesAccess()) }
     var stack by remember { mutableStateOf(listOf(root)) }
@@ -190,8 +195,6 @@ fun FileManager(
 
     var tick by remember { mutableIntStateOf(0) }
     var selection by remember { mutableStateOf(setOf<String>()) }
-
-    // Klasör önbelleği: geçişlerde titreme ve yükleme animasyonu olmadan anında liste gösterilir
     val dirCache = remember { mutableStateMapOf<String, List<FileEntry>>() }
 
     var searchOpen by remember { mutableStateOf(false) }
@@ -304,12 +307,16 @@ fun FileManager(
     Scaffold(
         containerColor = scheme.background,
         topBar = {
-            // AMOLED siyah transparan üst bar + sabit hızlı klasör kartları:
-            // Alttaki dosya listesi bu katmanın arkasından kayarak geçer; klasör değişince üst şerit oynamaz.
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .topBarFade(color = Color.Black, fadeHeight = 32.dp, maxAlpha = 0.76f) { 1f },
+                    .frostedBar(
+                        hazeState = hazeState,
+                        color = barColor,
+                        strength = 1f,
+                        tintAlpha = 0.54f,
+                        blurRadius = 24.dp,
+                    ),
             ) {
                 TopAppBar(
                     title = {
@@ -404,7 +411,7 @@ fun FileManager(
                     }
                 }
 
-                // Aktif filtre / sıralama rozetleri (varsa sabit üstte durur)
+                // Aktif filtre / sıralama rozetleri
                 AnimatedVisibility(
                     visible = filter != FileFilter.All || sortField != SortField.Name || !sortAsc,
                     enter = expandVertically(motion.fastSpatialSpec()) + fadeIn(motion.fastEffectsSpec()),
@@ -435,14 +442,20 @@ fun FileManager(
                         }
                     }
                 }
+
+                HorizontalDivider(
+                    thickness = 0.5.dp,
+                    color = scheme.outlineVariant.copy(alpha = 0.25f),
+                )
             }
         },
     ) { pad ->
-        // İçerik tüm alanı kaplar; üst boşluk sadece LazyColumn contentPadding'inde verilir
-        // ki dosyalar AMOLED siyah transparan üst barın altından kayarak geçsin.
         Box(modifier = Modifier.fillMaxSize()) {
             AnimatedContent(
                 targetState = stack,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .hazeSource(state = hazeState),
                 transitionSpec = {
                     val forward = targetState.size >= initialState.size
                     val slideSpec = spring<IntOffset>(dampingRatio = 0.78f, stiffness = 420f)
@@ -535,7 +548,7 @@ fun FileManager(
                 }
             }
 
-            // Tab barın arkasında alttan yukarı hafif solma gölgesi
+            // Tab barın arkasında çizgisiz yumuşak solma gölgesi
             BottomFadeScrim(Modifier.align(Alignment.BottomCenter).imePadding())
 
             Column(
