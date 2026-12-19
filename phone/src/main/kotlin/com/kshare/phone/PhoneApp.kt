@@ -20,17 +20,21 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -51,6 +55,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.CircleShape
@@ -354,7 +359,7 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                         targetState = tab,
                         transitionSpec = {
                             val toReceive = targetState == Tab.Receive
-                            val slideSpec = spring<IntOffset>(dampingRatio = 0.68f, stiffness = 360f)
+                            val slideSpec = spring<IntOffset>(dampingRatio = 0.72f, stiffness = 380f)
                             val fadeSpec = motion.defaultEffectsSpec<Float>()
                             if (toReceive) {
                                 (slideInHorizontally(slideSpec) { it / 4 } + fadeIn(fadeSpec)) togetherWith
@@ -458,7 +463,7 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                     )
                 }
 
-                // Yüzen SelectedBar (Floating Dock'un üstünde)
+                // Yüzen SelectedBar
                 AnimatedVisibility(
                     visible = barVisible,
                     enter = slideInVertically(spring(dampingRatio = 0.56f, stiffness = 380f)) { it / 2 } + fadeIn(motion.fastEffectsSpec()),
@@ -466,7 +471,7 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .navigationBarsPadding()
-                        .padding(bottom = 92.dp),
+                        .padding(bottom = 96.dp),
                 ) {
                     SelectedBar(
                         uris = selected,
@@ -475,14 +480,14 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                     )
                 }
 
-                // Altta: Solda resmi HorizontalFloatingToolbar, sağda resmi FloatingActionButtonMenu
-                Row(
+                // Alt kontrol katmanı:
+                // - Tab bar (54.dp) solda, 66.dp'lik FAB'ın tam dikey ortasında (bottom = 20.dp)
+                // - FAB Menu (66.dp) sağda (bottom = 14.dp); açılınca tab barı itmeden yukarı açılır ve "X İptal" olur
+                Box(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .navigationBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.Bottom,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        .fillMaxWidth()
+                        .navigationBarsPadding(),
                 ) {
                     HomeFloatingToolbar(
                         tab = tab,
@@ -490,51 +495,33 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                             fabMenuOpen = false
                             vm.setTab(it)
                         },
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(start = 16.dp, bottom = 20.dp),
                     )
 
                     if (cancelVisible) {
-                        FloatingActionButton(
+                        ExtendedActionFab(
+                            expanded = true,
                             onClick = { chosen = null; vm.cancel() },
-                            shape = RoundedCornerShape(18.dp),
-                            containerColor = scheme.errorContainer,
-                            contentColor = scheme.onErrorContainer,
-                            modifier = Modifier.size(60.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Close,
-                                contentDescription = stringResource(R.string.action_cancel_transfer),
-                                modifier = Modifier.size(26.dp),
-                            )
-                        }
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(end = 16.dp, bottom = 14.dp),
+                        )
                     } else {
                         FloatingActionButtonMenu(
                             expanded = fabMenuOpen,
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(end = 16.dp, bottom = 14.dp),
                             button = {
-                                ToggleFloatingActionButton(
-                                    checked = fabMenuOpen,
-                                    onCheckedChange = { open ->
+                                ExtendedActionFab(
+                                    expanded = fabMenuOpen,
+                                    onClick = {
                                         pendingPeer = null
-                                        fabMenuOpen = open
+                                        fabMenuOpen = !fabMenuOpen
                                     },
-                                    containerColor = ToggleFloatingActionButtonDefaults.containerColor(
-                                        initialColor = scheme.primary,
-                                        finalColor = scheme.errorContainer,
-                                    ),
-                                    containerCornerRadius = ToggleFloatingActionButtonDefaults.containerCornerRadius(
-                                        initialSize = 30.dp,
-                                        finalSize = 18.dp,
-                                    ),
-                                ) {
-                                    val tint = if (checkedProgress > 0.5f) scheme.onErrorContainer else scheme.onPrimary
-                                    Icon(
-                                        imageVector = Icons.Filled.Add,
-                                        contentDescription = stringResource(R.string.action_pick_files),
-                                        tint = tint,
-                                        modifier = Modifier
-                                            .size(26.dp)
-                                            .graphicsLayer { rotationZ = 45f * checkedProgress },
-                                    )
-                                }
+                                )
                             },
                         ) {
                             FloatingActionButtonMenuItem(
@@ -650,14 +637,105 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
 }
 
 /**
- * Resmi M3 Expressive HorizontalFloatingToolbar içinde:
- * - Kenarlardan taşmayan, asimetrik jöle sıkışmalı kayan belirteç
- * - Sekme değişiminde hareket yönüne doğru esneyip yaylanan bar fiziği
+ * 66.dp yüksekliğinde M3 Expressive aksiyon FAB'ı:
+ * - Kapalıyken: yuvarlak, primary renkte '+'
+ * - Açıkken / İptalde: kırmızı tonda yuvarlatılmış kare-hap, 'X' + 'İptal / Cancel'
+ */
+@Composable
+private fun ExtendedActionFab(
+    expanded: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.90f else 1f,
+        animationSpec = spring(dampingRatio = 0.5f, stiffness = 440f),
+        label = "fabScale",
+    )
+    val corner by animateDpAsState(
+        targetValue = if (expanded) 20.dp else 33.dp,
+        animationSpec = spring(dampingRatio = 0.65f, stiffness = 400f),
+        label = "fabCorner",
+    )
+    val bg by animateColorAsState(
+        targetValue = if (expanded) scheme.errorContainer else scheme.primary,
+        animationSpec = motion.fastEffectsSpec(),
+        label = "fabBg",
+    )
+    val fg by animateColorAsState(
+        targetValue = if (expanded) scheme.onErrorContainer else scheme.onPrimary,
+        animationSpec = motion.fastEffectsSpec(),
+        label = "fabFg",
+    )
+    val rot by animateFloatAsState(
+        targetValue = if (expanded) 45f else 0f,
+        animationSpec = spring(dampingRatio = 0.62f, stiffness = 400f),
+        label = "fabRot",
+    )
+
+    Surface(
+        onClick = onClick,
+        interactionSource = interaction,
+        shape = RoundedCornerShape(corner),
+        color = bg,
+        contentColor = fg,
+        border = BorderStroke(
+            1.dp,
+            if (expanded) scheme.error.copy(alpha = 0.28f) else scheme.primary.copy(alpha = 0.2f),
+        ),
+        shadowElevation = 8.dp,
+        modifier = modifier
+            .height(66.dp)
+            .widthIn(min = 66.dp)
+            .graphicsLayer { scaleX = scale; scaleY = scale },
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = if (expanded) 20.dp else 0.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Add,
+                contentDescription = stringResource(
+                    if (expanded) R.string.action_cancel else R.string.action_pick_files,
+                ),
+                modifier = Modifier
+                    .size(28.dp)
+                    .graphicsLayer { rotationZ = rot },
+            )
+            AnimatedVisibility(
+                visible = expanded,
+                enter = expandHorizontally(spring(dampingRatio = 0.72f, stiffness = 420f)) + fadeIn(tween(140)),
+                exit = shrinkHorizontally(tween(150)) + fadeOut(tween(100)),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.action_cancel),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Çerçeveli, 54.dp yüksekliğinde resmi M3 Expressive HorizontalFloatingToolbar.
+ * Belirteç iki sekme arasında sade ve akıcı şekilde kayar.
  */
 @Composable
 private fun HomeFloatingToolbar(
     tab: Tab,
     onTabChange: (Tab) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
     val density = LocalDensity.current
@@ -672,11 +750,6 @@ private fun HomeFloatingToolbar(
 
     val indX = remember { Animatable(0f) }
     val indW = remember { Animatable(0f) }
-    val startCorner = remember { Animatable(28f) }
-    val endCorner = remember { Animatable(28f) }
-    val barNudgeX = remember { Animatable(0f) }
-    val barStretchX = remember { Animatable(1f) }
-    var lastTab by remember { mutableStateOf(tab) }
 
     LaunchedEffect(tab, sendX, sendW, recvX, recvW) {
         val targetX = if (tab == Tab.Send) sendX else recvX
@@ -687,64 +760,32 @@ private fun HomeFloatingToolbar(
             indX.snapTo(targetX)
             indW.snapTo(targetW)
             measured = true
-            lastTab = tab
             return@LaunchedEffect
         }
 
-        val switched = tab != lastTab
-        val goingRight = tab == Tab.Receive
-        val dir = if (goingRight) 1f else -1f
-        lastTab = tab
-
-        launch { indX.animateTo(targetX, spring(dampingRatio = 0.56f, stiffness = 320f)) }
-        launch { indW.animateTo(targetW, spring(dampingRatio = 0.58f, stiffness = 340f)) }
-
-        if (switched) {
-            val trailing = if (goingRight) startCorner else endCorner
-            val leading = if (goingRight) endCorner else startCorner
-            launch {
-                trailing.animateTo(6f, tween(95))
-                trailing.animateTo(28f, spring(dampingRatio = 0.36f, stiffness = 250f))
-            }
-            launch { leading.animateTo(28f, tween(70)) }
-            launch {
-                val kickPx = with(density) { 12.dp.toPx() } * dir
-                barNudgeX.animateTo(kickPx, tween(105))
-                barNudgeX.animateTo(0f, spring(dampingRatio = 0.34f, stiffness = 220f))
-            }
-            launch {
-                barStretchX.animateTo(1.045f, tween(100))
-                barStretchX.animateTo(1f, spring(dampingRatio = 0.36f, stiffness = 240f))
-            }
-        }
+        launch { indX.animateTo(targetX, spring(dampingRatio = 0.78f, stiffness = 420f)) }
+        launch { indW.animateTo(targetW, spring(dampingRatio = 0.78f, stiffness = 420f)) }
     }
 
     HorizontalFloatingToolbar(
         expanded = false,
         colors = FloatingToolbarDefaults.standardFloatingToolbarColors(),
-        modifier = Modifier.graphicsLayer {
-            translationX = barNudgeX.value
-            scaleX = barStretchX.value
-        },
+        contentPadding = PaddingValues(horizontal = 5.dp, vertical = 4.dp),
+        modifier = modifier
+            .height(54.dp)
+            .border(1.2.dp, scheme.outlineVariant, CircleShape),
     ) {
-        Box {
+        Box(contentAlignment = Alignment.CenterStart) {
             if (measured && indW.value > 0f) {
                 val hPx = if (tab == Tab.Send) sendH else recvH
-                val insetPx = with(density) { 2.dp.toPx() }
-                val indShape = RoundedCornerShape(
-                    topStart = startCorner.value.dp,
-                    bottomStart = startCorner.value.dp,
-                    topEnd = endCorner.value.dp,
-                    bottomEnd = endCorner.value.dp,
-                )
                 Box(
                     modifier = Modifier
-                        .offset { IntOffset((indX.value + insetPx).roundToInt(), 0) }
+                        .offset { IntOffset(indX.value.roundToInt(), 0) }
                         .size(
-                            width = with(density) { (indW.value - insetPx * 2f).coerceAtLeast(0f).toDp() },
+                            width = with(density) { indW.value.toDp() },
                             height = with(density) { hPx.toDp() },
                         )
-                        .clip(indShape)
+                        .clip(CircleShape)
                         .background(scheme.secondaryContainer),
                 )
             }
@@ -756,7 +797,7 @@ private fun HomeFloatingToolbar(
                 DockTabItem(
                     selected = tab == Tab.Send,
                     label = stringResource(R.string.tab_send),
-                    icon = { tint -> SendDockGlyph(20.dp, tint) },
+                    icon = { tint -> SendDockGlyph(19.dp, tint) },
                     onClick = { onTabChange(Tab.Send) },
                     modifier = Modifier.onGloballyPositioned { coords ->
                         sendX = coords.positionInParent().x
@@ -767,7 +808,7 @@ private fun HomeFloatingToolbar(
                 DockTabItem(
                     selected = tab == Tab.Receive,
                     label = stringResource(R.string.tab_receive),
-                    icon = { tint -> ReceiveDockGlyph(20.dp, tint) },
+                    icon = { tint -> ReceiveDockGlyph(19.dp, tint) },
                     onClick = { onTabChange(Tab.Receive) },
                     modifier = Modifier.onGloballyPositioned { coords ->
                         recvX = coords.positionInParent().x
@@ -794,8 +835,8 @@ private fun DockTabItem(
     val pressed by interaction.collectIsPressedAsState()
 
     val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.90f else 1f,
-        animationSpec = spring(dampingRatio = 0.42f, stiffness = 440f),
+        targetValue = if (pressed) 0.92f else 1f,
+        animationSpec = spring(dampingRatio = 0.55f, stiffness = 450f),
         label = "dockItemScale",
     )
     val fg by animateColorAsState(
@@ -809,12 +850,12 @@ private fun DockTabItem(
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .clip(CircleShape)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 12.dp),
+            .padding(horizontal = 18.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center,
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
         ) {
             icon(fg)
             Text(
