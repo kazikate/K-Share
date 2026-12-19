@@ -66,6 +66,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -259,8 +262,8 @@ fun AppPicker(
                 }
             }
 
-            // Altta yüzen arama barı. Uygulama seçilince bar "boğumlanıp" ikiye ayrılır ve
-            // yuvarlak Gönder butonu çıkar; seçim iptal edilince yine aynı şekilde birleşir.
+            // Altta yüzen arama barı + sağında hep görünen Gönder butonu (seçim yokken soluk/devre dışı,
+            // yazı yazılırken çarpıya dönüşür).
             SearchSendBar(
                 query = query,
                 onQueryChange = { query = it },
@@ -278,73 +281,14 @@ fun AppPicker(
     }
 }
 
-private val SplitBarHeight = 58.dp
-private val SplitBarGap = 10.dp
-
-private fun smoothstep(a: Float, b: Float, x: Float): Float {
-    val t = ((x - a) / (b - a)).coerceIn(0f, 1f)
-    return t * t * (3f - 2f * t)
-}
+private val BarHeight = 58.dp
 
 /**
- * Arama barı + Gönder baloncuğunun ortak silüeti.
- * [p] = 0: tek parça tam genişlikte hap. [p] = 1: kısalmış hap + [SplitBarGap] boşlukla ayrı daire.
- * Arada baloncuk hapın sağ ucundan büyüyüp çıkar, aralarında incelen bir boğum (neck) oluşur
- * ve p ≈ 0.85'te boğum kopar. Animasyon ters oynayınca aynı şekilde birleşir.
+ * Altta yüzen arama barı + sağında yuvarlak buton:
+ * - Hiçbir şey yazılmamışken Gönder butonu: seçim yoksa soluk ve devre dışı, seçim varsa primary.
+ * - Bir şey yazılmaya başlayınca buton (Files'taki arama gibi) kırmızı tonlu çarpıya dönüşür
+ *   ve yazıyı temizler.
  */
-private class SplitBarShape(
-    private val p: Float,
-    private val sepPx: Float,
-) : Shape {
-    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
-        val w = size.width
-        val h = size.height
-        val r = h / 2f
-        val pp = p.coerceIn(0f, 1.2f)
-        val barW = (w - sepPx * pp).coerceAtLeast(h)
-
-        val base = Path().apply {
-            addRoundRect(RoundRect(0f, 0f, barW, h, CornerRadius(r, r)))
-        }
-        val rc = r * smoothstep(0f, 0.55f, pp.coerceIn(0f, 1f))
-        if (rc < 0.5f) return Outline.Generic(base)
-
-        val cx = w - r
-        var result = Path.combine(
-            PathOperation.Union,
-            base,
-            Path().apply { addOval(Rect(Offset(cx, r), rc)) },
-        )
-
-        // Boğum: hapın sağ ucunun merkezi ile baloncuğun merkezi arasında, ortası ince bir köprü.
-        val xs = barW - r
-        val len = cx - xs
-        val waist = min(r, rc) * (1f - smoothstep(0.30f, 0.97f, pp))
-        if (len > 1f && waist > 0.4f) {
-            val steps = 20
-            val neck = Path()
-            fun halfThickness(s: Float): Float {
-                val end = r + (rc - r) * s
-                val k = abs(2f * s - 1f)
-                return waist + (end - waist) * k * k
-            }
-            for (i in 0..steps) {
-                val s = i / steps.toFloat()
-                val x = xs + len * s
-                val y = r - halfThickness(s)
-                if (i == 0) neck.moveTo(x, y) else neck.lineTo(x, y)
-            }
-            for (i in steps downTo 0) {
-                val s = i / steps.toFloat()
-                neck.lineTo(xs + len * s, r + halfThickness(s))
-            }
-            neck.close()
-            result = Path.combine(PathOperation.Union, result, neck)
-        }
-        return Outline.Generic(result)
-    }
-}
-
 @Composable
 private fun SearchSendBar(
     query: String,
@@ -356,121 +300,147 @@ private fun SearchSendBar(
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val density = LocalDensity.current
+    val motion = MaterialTheme.motionScheme
+    val typing = query.isNotEmpty()
+    val sendEnabled = hasSelection && !exporting
 
-    val progress by animateFloatAsState(
-        targetValue = if (hasSelection) 1f else 0f,
-        animationSpec = tween(durationMillis = 680, easing = FastOutSlowInEasing),
-        label = "splitProgress",
-    )
-    val barColor = scheme.surfaceContainerHigh
-
-    BoxWithConstraints(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(SplitBarHeight),
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        val totalPx = with(density) { maxWidth.toPx() }
-        val heightPx = with(density) { SplitBarHeight.toPx() }
-        val sepPx = with(density) { (SplitBarHeight + SplitBarGap).toPx() }
-        val p = progress
-        val clamped = p.coerceIn(0f, 1f)
-        val shape = SplitBarShape(p, sepPx)
-        val barWidthPx = (totalPx - sepPx * p).coerceAtLeast(heightPx)
-        val barWidth = with(density) { barWidthPx.toDp() }
-        val bubbleColor = lerp(barColor, scheme.primary, smoothstep(0.35f, 0.9f, clamped))
-        // Boğum, hap renginden baloncuk rengine doğru geçiş yapan bir gradyanla boyanır
-        val capCenterX = barWidthPx - heightPx / 2f
-        val bubbleCenterX = totalPx - heightPx / 2f
-        val silhouetteBrush = Brush.horizontalGradient(
-            colors = listOf(barColor, bubbleColor),
-            startX = capCenterX,
-            endX = maxOf(bubbleCenterX, capCenterX + 1f),
-        )
-
-        // Silüet: gölge + dolgu + ince çerçeve (hap, boğum ve daire tek parça)
-        Box(
+        Surface(
+            shape = CircleShape,
+            color = scheme.surfaceContainerHigh,
+            border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.7f)),
+            tonalElevation = 6.dp,
+            shadowElevation = 8.dp,
             modifier = Modifier
-                .fillMaxSize()
-                .shadow(8.dp, shape, clip = false)
-                .background(silhouetteBrush, shape)
-                .border(1.dp, scheme.outlineVariant.copy(alpha = 0.7f), shape),
-        )
-
-        // Arama alanı (silüetin hap kısmı kadar genişlik)
-        Row(
-            modifier = Modifier
-                .width(barWidth)
-                .fillMaxHeight()
-                .padding(horizontal = 18.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                .weight(1f)
+                .height(BarHeight),
         ) {
-            Icon(
-                imageVector = Icons.Filled.Search,
-                contentDescription = null,
-                tint = scheme.onSurfaceVariant,
-                modifier = Modifier.size(20.dp),
-            )
-            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                if (query.isEmpty()) {
-                    Text(
-                        text = appTr("Uygulama ara…", "Search apps…"),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = scheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 18.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Search,
+                    contentDescription = null,
+                    tint = scheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                )
+                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                    if (query.isEmpty()) {
+                        Text(
+                            text = appTr("Uygulama ara…", "Search apps…"),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = scheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    BasicTextField(
+                        value = query,
+                        onValueChange = onQueryChange,
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = scheme.onSurface),
+                        cursorBrush = SolidColor(scheme.primary),
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
-                BasicTextField(
-                    value = query,
-                    onValueChange = onQueryChange,
-                    singleLine = true,
-                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = scheme.onSurface),
-                    cursorBrush = SolidColor(scheme.primary),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-            if (query.isNotEmpty()) {
-                IconButton(onClick = { onQueryChange("") }, modifier = Modifier.size(28.dp)) {
-                    Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(18.dp))
-                }
             }
         }
 
-        // Gönder baloncuğu: hapın sağ ucundan büyür, rengi hap renginden primary'ye döner
-        val grow = smoothstep(0f, 0.55f, clamped)
-        val iconAlpha = smoothstep(0.65f, 1f, clamped)
-        Box(
-            modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .size(SplitBarHeight)
-                .graphicsLayer { scaleX = grow; scaleY = grow }
-                .clip(CircleShape)
-                .background(bubbleColor)
-                .clickable(enabled = hasSelection && !exporting && grow > 0.8f, onClick = onSend),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (exporting) {
-                LoadingIndicator(Modifier.size(28.dp), color = scheme.onPrimary)
-            } else {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.Send,
-                    contentDescription = stringResource(R.string.tab_send),
-                    tint = scheme.onPrimary,
-                    modifier = Modifier
-                        .size(24.dp)
-                        .graphicsLayer { alpha = iconAlpha },
-                )
-            }
-        }
-        if (!exporting && selectedCount > 0 && clamped > 0.85f) {
-            Badge(
-                containerColor = scheme.tertiary,
-                contentColor = scheme.onTertiary,
-                modifier = Modifier.align(Alignment.TopEnd),
+        val interaction = remember { MutableInteractionSource() }
+        val pressed by interaction.collectIsPressedAsState()
+        val active = typing || sendEnabled
+
+        val scale by animateFloatAsState(
+            targetValue = if (pressed && active) 0.90f else 1f,
+            animationSpec = spring(dampingRatio = 0.5f, stiffness = 440f),
+            label = "sendScale",
+        )
+        val corner by animateDpAsState(
+            targetValue = if (typing) 18.dp else BarHeight / 2,
+            animationSpec = spring(dampingRatio = 0.62f, stiffness = 400f),
+            label = "sendCorner",
+        )
+        val container by animateColorAsState(
+            targetValue = when {
+                typing -> scheme.errorContainer
+                sendEnabled -> scheme.primary
+                else -> scheme.onSurface.copy(alpha = 0.12f)
+            },
+            animationSpec = motion.fastEffectsSpec(),
+            label = "sendContainer",
+        )
+        val content by animateColorAsState(
+            targetValue = when {
+                typing -> scheme.onErrorContainer
+                sendEnabled -> scheme.onPrimary
+                else -> scheme.onSurface.copy(alpha = 0.38f)
+            },
+            animationSpec = motion.fastEffectsSpec(),
+            label = "sendContent",
+        )
+        val elevation by animateDpAsState(
+            targetValue = if (active) 8.dp else 0.dp,
+            animationSpec = motion.fastEffectsSpec(),
+            label = "sendElevation",
+        )
+
+        Box {
+            Surface(
+                onClick = { if (typing) onQueryChange("") else onSend() },
+                enabled = active,
+                interactionSource = interaction,
+                shape = RoundedCornerShape(corner),
+                color = container,
+                contentColor = content,
+                shadowElevation = elevation,
+                modifier = Modifier
+                    .size(BarHeight)
+                    .graphicsLayer { scaleX = scale; scaleY = scale },
             ) {
-                Text(selectedCount.toString())
+                AnimatedContent(
+                    targetState = if (typing) 1 else if (exporting) 2 else 0,
+                    transitionSpec = {
+                        (scaleIn(spring(dampingRatio = 0.56f, stiffness = 400f), initialScale = 0.6f) +
+                            fadeIn(motion.fastEffectsSpec())) togetherWith
+                            (scaleOut(motion.fastSpatialSpec(), targetScale = 0.6f) +
+                                fadeOut(motion.fastEffectsSpec()))
+                    },
+                    contentAlignment = Alignment.Center,
+                    label = "sendOrClear",
+                ) { mode ->
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        when (mode) {
+                            1 -> Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = null,
+                                modifier = Modifier.size(24.dp),
+                            )
+                            2 -> LoadingIndicator(Modifier.size(28.dp), color = scheme.onPrimary)
+                            else -> Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Send,
+                                contentDescription = stringResource(R.string.tab_send),
+                                modifier = Modifier.size(24.dp),
+                            )
+                        }
+                    }
+                }
+            }
+            if (!typing && !exporting && selectedCount > 0) {
+                Badge(
+                    containerColor = scheme.tertiary,
+                    contentColor = scheme.onTertiary,
+                    modifier = Modifier.align(Alignment.TopEnd),
+                ) {
+                    Text(selectedCount.toString())
+                }
             }
         }
     }
