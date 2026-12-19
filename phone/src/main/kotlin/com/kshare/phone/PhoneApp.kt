@@ -175,10 +175,16 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
         onDispose { webServer.stop() }
     }
 
-    // Tamamlanan tüm aktarımları geçmişe otomatik kaydet
-    LaunchedEffect(state.transfers) {
+    // Tamamlanan Nearby aktarımları (gönderilen + alınan) ve Web'den gelen dosyaları geçmişe kaydet
+    LaunchedEffect(state.transfers, state.stage) {
         state.transfers.forEach { t ->
             if (t.finished) historyStore.record(t)
+        }
+    }
+
+    LaunchedEffect(webState.received) {
+        webState.received.forEach { item ->
+            historyStore.recordWebReceived(item)
         }
     }
 
@@ -772,8 +778,8 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
         if (showHistory) {
             TransferHistorySheet(
                 store = historyStore,
-                onResend = { uri ->
-                    vm.setSelected(listOf(uri))
+                onResend = { uris ->
+                    vm.setSelected(uris)
                     vm.setTab(Tab.Send)
                 },
                 onDismiss = { showHistory = false },
@@ -1228,14 +1234,12 @@ private fun HistoryGlyph(size: Dp, color: Color) {
             size = Size(w - inset * 2f, h - inset * 2f),
             style = Stroke(width = sw, cap = StrokeCap.Round),
         )
-        // Ok ucu (sol üst)
         val arrow = Path().apply {
             moveTo(w * 0.12f, h * 0.20f)
             lineTo(w * 0.14f, h * 0.38f)
             lineTo(w * 0.32f, h * 0.34f)
         }
         drawPath(arrow, color, style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
-        // Saat ibreleri
         drawLine(color, Offset(w * 0.50f, h * 0.50f), Offset(w * 0.50f, h * 0.30f), sw, StrokeCap.Round)
         drawLine(color, Offset(w * 0.50f, h * 0.50f), Offset(w * 0.66f, h * 0.58f), sw, StrokeCap.Round)
     }
