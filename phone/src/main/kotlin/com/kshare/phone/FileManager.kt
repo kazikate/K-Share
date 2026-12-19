@@ -318,13 +318,7 @@ fun FileManager(
                         )
                     }
                 },
-                actions = {
-                    if (selection.isNotEmpty()) {
-                        IconButton(onClick = { deleting = picked }) {
-                            Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.action_delete))
-                        }
-                    }
-                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = scheme.background),
             )
         },
     ) { pad ->
@@ -480,6 +474,9 @@ fun FileManager(
                 }
             }
 
+            // Üst çubuğun altında liste sert kesilmesin: arka plana doğru yumuşak solma
+            TopFadeScrim(scheme.background, Modifier.align(Alignment.TopCenter))
+
             // Tab barın arkasında alttan yukarı hafif solma gölgesi
             BottomFadeScrim(Modifier.align(Alignment.BottomCenter).imePadding())
 
@@ -526,6 +523,21 @@ fun FileManager(
                                 imageVector = Icons.Filled.CheckCircle,
                                 contentDescription = stringResource(R.string.cd_select_all),
                                 modifier = Modifier.size(26.dp),
+                            )
+                        }
+
+                        // Sil: ortada (solda tümünü seç, sağda gönder)
+                        SpringCircleButton(
+                            onClick = { deleting = picked },
+                            containerColor = scheme.errorContainer,
+                            contentColor = scheme.onErrorContainer,
+                            border = BorderStroke(1.dp, scheme.error.copy(alpha = 0.28f)),
+                            size = 56.dp,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Delete,
+                                contentDescription = stringResource(R.string.action_delete),
+                                modifier = Modifier.size(24.dp),
                             )
                         }
 
