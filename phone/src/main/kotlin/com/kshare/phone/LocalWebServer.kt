@@ -23,6 +23,8 @@ import java.nio.charset.StandardCharsets
 import java.security.SecureRandom
 import java.util.Locale
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -49,13 +51,14 @@ data class WebServerState(
     val url: String? = null,
     val allowUpload: Boolean = true,
     val sharedCount: Int = 0,
+    val remainingSeconds: Int = 0,
     val received: List<WebReceivedItem> = emptyList(),
     val error: String? = null,
 )
 
 /**
  * Sıfır bağımlılıklı, HEAD / Range (206) ve parça parça akış (streaming) destekli yerel HTTP sunucusu.
- * Büyük dosyaları RAM'i şişirmeden tam Wi-Fi hızında indirir ve Download/K-Share klasörüne kaydeder.
+ * Başlatıldıktan sonra 10 dakika boyunca aktif kalır, süre bitince otomatik kapanır.
  */
 class LocalWebServer(private val ctx: Context) {
     private val _state = MutableStateFlow(WebServerState())
@@ -65,10 +68,13 @@ class LocalWebServer(private val ctx: Context) {
     @Volatile private var sharedFiles: List<WebSharedFile> = emptyList()
     @Volatile private var allowUpload: Boolean = true
     @Volatile private var token: String = ""
+    @Volatile private var expiresAtMs: Long = 0L
 
     private val pool = Executors.newCachedThreadPool()
+    private val scheduler = Executors.newSingleThreadScheduledExecutor()
+    @Volatile private var timerTask: ScheduledFuture<*>? = null
 
-    fun start(uris: List<Uri>, allowUploads: Boolean = true) {
+    fun start(uris: List<Uri>, allowUploads: Boolean = true, durationSeconds: Int = 600) {
         stop()
         allowUpload = allowUploads
         sharedFiles = uris.mapIndexed { idx, uri -> resolveSharedFile(ctx, uri, idx) }
@@ -105,12 +111,28 @@ class LocalWebServer(private val ctx: Context) {
         }
 
         serverSocket = ss
+        expiresAtMs = System.currentTimeMillis() + durationSeconds * 1000L
         val url = "http://$ip:${ss.localPort}/$token"
         _state.value = WebServerState(
             running = true,
             url = url,
             allowUpload = allowUpload,
             sharedCount = sharedFiles.size,
+            remainingSeconds = durationSeconds,
+        )
+
+        timerTask = scheduler.scheduleAtFixedRate(
+            {
+                val rem = ((expiresAtMs - System.currentTimeMillis()) / 1000L).toInt()
+                if (rem <= 0) {
+                    stop()
+                } else {
+                    _state.update { it.copy(remainingSeconds = rem) }
+                }
+            },
+            1L,
+            1L,
+            TimeUnit.SECONDS,
         )
 
         pool.execute { acceptLoop(ss) }
@@ -127,10 +149,12 @@ class LocalWebServer(private val ctx: Context) {
     }
 
     fun stop() {
+        timerTask?.cancel(false)
+        timerTask = null
         val ss = serverSocket
         serverSocket = null
         runCatching { ss?.close() }
-        _state.update { it.copy(running = false, url = null) }
+        _state.update { it.copy(running = false, url = null, remainingSeconds = 0) }
     }
 
     private fun acceptLoop(ss: ServerSocket) {
