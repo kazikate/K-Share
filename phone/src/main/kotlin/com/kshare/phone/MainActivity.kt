@@ -81,10 +81,6 @@ class MainActivity : ComponentActivity() {
         }
         if (uris.isNotEmpty()) {
             vm.setSelected(uris)
-            val shortcutId = intent.getStringExtra(ShortcutManagerCompat.EXTRA_SHORTCUT_ID)
-            if (shortcutId == SHORTCUT_WEB_QR) {
-                KShareLaunchBus.pending.value = KShareLaunchAction.OpenWebShare
-            }
         }
     }
 
@@ -115,13 +111,10 @@ class MainActivity : ComponentActivity() {
             )
             .build()
 
-        // Hem Launcher kısayolu hem de Galeri Direct Share hedefi olarak çalışır
-        val webQrShortcut = ShortcutInfoCompat.Builder(this, SHORTCUT_WEB_QR)
+        val webQrShortcut = ShortcutInfoCompat.Builder(this, "kshare_web_qr")
             .setShortLabel(if (isTr) "QR Paylaş" else "QR Share")
             .setLongLabel(if (isTr) "Web / QR ile Paylaş" else "Share via Web / QR")
             .setIcon(IconCompat.createWithResource(this, R.drawable.ic_shortcut_qr))
-            .setLongLived(true)
-            .setCategories(setOf("com.kshare.phone.category.WEB_QR_SHARE"))
             .setIntent(
                 Intent(this, MainActivity::class.java).apply {
                     action = Intent.ACTION_VIEW
@@ -131,6 +124,7 @@ class MainActivity : ComponentActivity() {
             .build()
 
         runCatching {
+            ShortcutManagerCompat.removeAllDynamicShortcuts(this)
             ShortcutManagerCompat.setDynamicShortcuts(
                 this,
                 listOf(sendShortcut, receiveShortcut, webQrShortcut),
@@ -144,6 +138,5 @@ class MainActivity : ComponentActivity() {
         const val ACTION_SEND_TAB = "send"
         const val ACTION_RECEIVE = "receive"
         const val ACTION_WEB_QR = "web_qr"
-        const val SHORTCUT_WEB_QR = "kshare_direct_web_qr"
     }
 }
