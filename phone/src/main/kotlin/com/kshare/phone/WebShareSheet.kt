@@ -35,6 +35,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
@@ -63,6 +64,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
@@ -88,8 +90,6 @@ fun WebShareSheet(
     val state by server.state.collectAsStateWithLifecycle()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    // Sheet açıldığında sunucu kapalıysa 10 dakikalık başlat; açıksa paylaşılan dosya listesini güncelle.
-    // Sheet kapanınca sunucu kapanmaz, 10 dakika boyunca arka planda aktif kalır.
     LaunchedEffect(Unit) {
         if (!server.state.value.running) {
             server.start(uris, allowUploads = true, durationSeconds = 600)
@@ -140,26 +140,60 @@ fun WebShareSheet(
                 textAlign = TextAlign.Center,
             )
 
+            // Kalan süre + canlı indirme durumu çipleri
             if (state.running && state.remainingSeconds > 0) {
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(10.dp))
                 val mins = state.remainingSeconds / 60
                 val secs = state.remainingSeconds % 60
                 val timeText = String.format(Locale.US, "%02d:%02d", mins, secs)
-                Surface(
-                    shape = CircleShape,
-                    color = scheme.primaryContainer,
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = wsTr("Kalan süre: $timeText", "Time left: $timeText"),
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = scheme.onPrimaryContainer,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                    )
+                    Surface(shape = CircleShape, color = scheme.primaryContainer) {
+                        Text(
+                            text = wsTr("Kalan: $timeText", "Left: $timeText"),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = scheme.onPrimaryContainer,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                        )
+                    }
+                    if (state.activeDownload != null) {
+                        Surface(shape = CircleShape, color = scheme.tertiaryContainer) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                LoadingIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    color = scheme.onTertiaryContainer,
+                                )
+                                Text(
+                                    text = state.activeDownload.orEmpty(),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = scheme.onTertiaryContainer,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    } else if (state.downloadCount > 0) {
+                        Surface(shape = CircleShape, color = scheme.secondaryContainer) {
+                            Text(
+                                text = wsTr("${state.downloadCount} indirme", "${state.downloadCount} download(s)"),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = scheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                            )
+                        }
+                    }
                 }
             }
 
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(14.dp))
 
             val url = state.url
             if (url != null) {
@@ -170,14 +204,14 @@ fun WebShareSheet(
                 ) {
                     StyledQrCode(
                         content = url,
-                        size = 212.dp,
+                        size = 200.dp,
                         dotColor = Color(0xFF141218),
                         finderColor = Color(0xFF1E1B26),
-                        modifier = Modifier.padding(16.dp),
+                        modifier = Modifier.padding(14.dp),
                     )
                 }
 
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(12.dp))
 
                 Surface(
                     shape = CircleShape,
@@ -196,7 +230,7 @@ fun WebShareSheet(
                         color = scheme.onSecondaryContainer,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp),
                     )
                 }
             } else {
@@ -215,57 +249,106 @@ fun WebShareSheet(
                 }
             }
 
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(14.dp))
 
-            // Yüklemeye izin ver anahtarı
-            Surface(
-                shape = RoundedCornerShape(22.dp),
-                color = scheme.surfaceContainerHigh,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(22.dp))
-                    .clickable {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        server.setAllowUpload(!state.allowUpload)
-                    },
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+            // Ayarlar grubu: Yüklemeye izin ver + PIN koruması
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Surface(
+                    shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 6.dp, bottomEnd = 6.dp),
+                    color = scheme.surfaceContainerHigh,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 6.dp, bottomEnd = 6.dp))
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            server.setAllowUpload(!state.allowUpload)
+                        },
                 ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            text = wsTr("Tarayıcıdan yüklemeye izin ver", "Allow browser uploads"),
-                            style = MaterialTheme.typography.titleSmall,
-                            color = scheme.onSurface,
-                        )
-                        Text(
-                            text = wsTr("Gelen dosyalar Download/K-Share klasörüne iner", "Saved to Download/K-Share"),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = scheme.onSurfaceVariant,
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = wsTr("Tarayıcıdan yüklemeye izin ver", "Allow browser uploads"),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = scheme.onSurface,
+                            )
+                            Text(
+                                text = wsTr("Download/K-Share klasörüne kaydedilir", "Saved to Download/K-Share"),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = scheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = state.allowUpload,
+                            onCheckedChange = null,
+                            thumbContent = {
+                                Icon(
+                                    imageVector = if (state.allowUpload) Icons.Filled.Check else Icons.Filled.Close,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(SwitchDefaults.IconSize),
+                                )
+                            },
                         )
                     }
-                    Switch(
-                        checked = state.allowUpload,
-                        onCheckedChange = null,
-                        thumbContent = {
-                            Icon(
-                                imageVector = if (state.allowUpload) Icons.Filled.Check else Icons.Filled.Close,
-                                contentDescription = null,
-                                modifier = Modifier.size(SwitchDefaults.IconSize),
-                            )
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomStart = 22.dp, bottomEnd = 22.dp),
+                    color = scheme.surfaceContainerHigh,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomStart = 22.dp, bottomEnd = 22.dp))
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            server.setPinEnabled(!state.pinEnabled)
                         },
-                    )
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = wsTr("PIN koruması", "PIN protection"),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = scheme.onSurface,
+                            )
+                            Text(
+                                text = if (state.pinEnabled && state.pinCode != null) {
+                                    wsTr("4 haneli PIN: ${state.pinCode}", "4-digit PIN: ${state.pinCode}")
+                                } else {
+                                    wsTr("Ortak Wi-Fi ağları için 4 haneli şifre", "4-digit code for shared Wi-Fi")
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (state.pinEnabled) scheme.primary else scheme.onSurfaceVariant,
+                                fontWeight = if (state.pinEnabled) FontWeight.SemiBold else FontWeight.Normal,
+                                letterSpacing = if (state.pinEnabled) 1.sp else 0.sp,
+                            )
+                        }
+                        Switch(
+                            checked = state.pinEnabled,
+                            onCheckedChange = null,
+                            thumbContent = {
+                                Icon(
+                                    imageVector = if (state.pinEnabled) Icons.Filled.Check else Icons.Filled.Close,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(SwitchDefaults.IconSize),
+                                )
+                            },
+                        )
+                    }
                 }
             }
 
             // Tarayıcıdan gelen dosya veya metinler
             if (state.received.isNotEmpty()) {
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(10.dp))
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 160.dp),
+                        .heightIn(max = 140.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     items(state.received, key = { it.id }) { item ->
@@ -326,7 +409,7 @@ fun WebShareSheet(
                 }
             }
 
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(16.dp))
 
             Button(
                 onClick = {
@@ -350,7 +433,6 @@ fun WebShareSheet(
     }
 }
 
-/** Yuvarlatılmış noktalı ve squircle köşe desenli modern QR kod çizimi. */
 @Composable
 private fun StyledQrCode(
     content: String,
