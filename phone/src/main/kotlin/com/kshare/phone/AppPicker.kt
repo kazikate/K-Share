@@ -7,7 +7,6 @@ package com.kshare.phone
 
 import android.content.Context
 import android.content.Intent
-import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -16,16 +15,16 @@ import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -66,38 +65,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.togetherWith
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.FastOutSlowInEasing
-import kotlin.math.pow
-import kotlin.math.min
-import kotlin.math.abs
-import androidx.compose.ui.unit.LayoutDirection
-import androidx.compose.ui.unit.Density
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.PathOperation
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.Outline
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.geometry.RoundRect
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.draw.shadow
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.border
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -135,7 +109,6 @@ fun AppPicker(
 ) {
     val ctx = LocalContext.current
     val scheme = MaterialTheme.colorScheme
-    val motion = MaterialTheme.motionScheme
     val scope = rememberCoroutineScope()
 
     var query by remember { mutableStateOf("") }
@@ -262,8 +235,6 @@ fun AppPicker(
                 }
             }
 
-            // Altta yüzen arama barı + sağında hep görünen Gönder butonu (seçim yokken soluk/devre dışı,
-            // yazı yazılırken çarpıya dönüşür).
             SearchSendBar(
                 query = query,
                 onQueryChange = { query = it },
@@ -285,9 +256,9 @@ private val BarHeight = 58.dp
 
 /**
  * Altta yüzen arama barı + sağında yuvarlak buton:
- * - Hiçbir şey yazılmamışken Gönder butonu: seçim yoksa soluk ve devre dışı, seçim varsa primary.
- * - Bir şey yazılmaya başlayınca buton (Files'taki arama gibi) kırmızı tonlu çarpıya dönüşür
- *   ve yazıyı temizler.
+ * - Seçim yokken opak, soluk tonlu (arkayı göstermeyen) devre dışı Gönder butonu.
+ * - Seçim varken primary Gönder butonu.
+ * - Yazı yazılırken kırmızı tonlu çarpıya dönüşüp yazıyı temizler.
  */
 @Composable
 private fun SearchSendBar(
@@ -357,6 +328,7 @@ private fun SearchSendBar(
         val interaction = remember { MutableInteractionSource() }
         val pressed by interaction.collectIsPressedAsState()
         val active = typing || sendEnabled
+        val mutedContainer = lerp(scheme.surfaceContainerHigh, scheme.primary, 0.16f)
 
         val scale by animateFloatAsState(
             targetValue = if (pressed && active) 0.90f else 1f,
@@ -372,7 +344,7 @@ private fun SearchSendBar(
             targetValue = when {
                 typing -> scheme.errorContainer
                 sendEnabled -> scheme.primary
-                else -> scheme.onSurface.copy(alpha = 0.12f)
+                else -> mutedContainer
             },
             animationSpec = motion.fastEffectsSpec(),
             label = "sendContainer",
@@ -381,13 +353,18 @@ private fun SearchSendBar(
             targetValue = when {
                 typing -> scheme.onErrorContainer
                 sendEnabled -> scheme.onPrimary
-                else -> scheme.onSurface.copy(alpha = 0.38f)
+                else -> scheme.onSurfaceVariant.copy(alpha = 0.55f)
             },
             animationSpec = motion.fastEffectsSpec(),
             label = "sendContent",
         )
+        val borderCol by animateColorAsState(
+            targetValue = if (active) Color.Transparent else scheme.outlineVariant.copy(alpha = 0.6f),
+            animationSpec = motion.fastEffectsSpec(),
+            label = "sendBorder",
+        )
         val elevation by animateDpAsState(
-            targetValue = if (active) 8.dp else 0.dp,
+            targetValue = if (active) 8.dp else 2.dp,
             animationSpec = motion.fastEffectsSpec(),
             label = "sendElevation",
         )
@@ -400,6 +377,7 @@ private fun SearchSendBar(
                 shape = RoundedCornerShape(corner),
                 color = container,
                 contentColor = content,
+                border = BorderStroke(1.dp, borderCol),
                 shadowElevation = elevation,
                 modifier = Modifier
                     .size(BarHeight)
