@@ -641,7 +641,7 @@ fun FileManager(
                                     )
                                     ToolbarPillButton(
                                         active = false,
-                                        label = tr("Diğer", "Apps"),
+                                        label = tr("Diğer", "Other"),
                                         icon = { tint -> ExternalAppsGlyph(18.dp, tint) },
                                         onClick = { showExternalSheet = true },
                                     )
