@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.chrisbanes.haze.HazeProgressive
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeTint
@@ -21,15 +22,16 @@ import dev.chrisbanes.haze.hazeEffect
 import kotlin.math.roundToInt
 
 /**
- * Gerçek buzlu cam (frosted glass) üst çubuk efekti.
- * [strength] 0..1 arası (0 = tamamen şeffaf, 1 = tam frosted glass).
+ * Gerçek buzlu cam (frosted glass) efekti.
+ * [progressive] true ise yukarıda tam bulanıktan aşağıya doğru şeffaflaşarak erir (sert kesilme olmaz).
  */
 fun Modifier.frostedBar(
     hazeState: HazeState,
     color: Color,
     strength: Float = 1f,
-    tintAlpha: Float = 0.56f,
+    tintAlpha: Float = 0.54f,
     blurRadius: Dp = 22.dp,
+    progressive: Boolean = false,
 ): Modifier {
     val s = strength.coerceIn(0f, 1f)
     if (s <= 0.01f) return this
@@ -40,7 +42,14 @@ fun Modifier.frostedBar(
         blurRadius = radius,
         noiseFactor = 0.08f * s,
     )
-    return this.hazeEffect(state = hazeState, style = style)
+    return this.hazeEffect(state = hazeState, style = style) {
+        if (progressive) {
+            this.progressive = HazeProgressive.verticalGradient(
+                startIntensity = 1f,
+                endIntensity = 0f,
+            )
+        }
+    }
 }
 
 /**
