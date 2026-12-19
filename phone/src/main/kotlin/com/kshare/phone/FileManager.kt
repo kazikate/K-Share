@@ -484,7 +484,7 @@ fun FileManager(
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
                     .imePadding()
-                    .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                    .padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -561,36 +561,31 @@ fun FileManager(
                     }
                 }
 
-                // Alt satır: Solda [3'lü Bar <-> Arama Barı], en sağda ayrı yuvarlak [Ara / X]
+                // Resmi M3 Expressive HorizontalFloatingToolbar + Sağda Arama/Kapatma FAB'ı
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    AnimatedContent(
-                        targetState = searchOpen,
+                    HorizontalFloatingToolbar(
+                        expanded = false,
+                        colors = FloatingToolbarDefaults.standardFloatingToolbarColors(),
                         modifier = Modifier.weight(1f, fill = searchOpen),
-                        transitionSpec = {
-                            (scaleIn(spring(dampingRatio = 0.56f, stiffness = 400f), initialScale = 0.85f) + fadeIn(motion.fastEffectsSpec())) togetherWith
-                                (scaleOut(motion.fastSpatialSpec(), targetScale = 0.85f) + fadeOut(motion.fastEffectsSpec()))
-                        },
-                        label = "bottomBarSearchMorph",
-                    ) { isSearch ->
-                        if (isSearch) {
-                            Surface(
-                                shape = CircleShape,
-                                color = scheme.surfaceContainerHigh,
-                                border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.75f)),
-                                tonalElevation = 6.dp,
-                                shadowElevation = 8.dp,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(58.dp),
-                            ) {
+                    ) {
+                        AnimatedContent(
+                            targetState = searchOpen,
+                            transitionSpec = {
+                                (scaleIn(spring(dampingRatio = 0.56f, stiffness = 400f), initialScale = 0.88f) + fadeIn(motion.fastEffectsSpec())) togetherWith
+                                    (scaleOut(motion.fastSpatialSpec(), targetScale = 0.88f) + fadeOut(motion.fastEffectsSpec()))
+                            },
+                            label = "toolbarSearchMorph",
+                        ) { isSearch ->
+                            if (isSearch) {
                                 Row(
                                     modifier = Modifier
-                                        .fillMaxSize()
-                                        .padding(horizontal = 18.dp),
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .padding(horizontal = 12.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
@@ -621,17 +616,8 @@ fun FileManager(
                                         )
                                     }
                                 }
-                            }
-                        } else {
-                            Surface(
-                                shape = CircleShape,
-                                color = scheme.surfaceContainerHigh,
-                                border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.75f)),
-                                tonalElevation = 6.dp,
-                                shadowElevation = 8.dp,
-                            ) {
+                            } else {
                                 Row(
-                                    modifier = Modifier.padding(6.dp),
                                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
@@ -661,21 +647,26 @@ fun FileManager(
                     Spacer(Modifier.width(10.dp))
 
                     val searchBg by animateColorAsState(
-                        targetValue = if (searchOpen) scheme.primary else scheme.primaryContainer,
+                        targetValue = if (searchOpen) scheme.errorContainer else scheme.primaryContainer,
                         animationSpec = motion.fastEffectsSpec(),
                         label = "searchFabBg",
                     )
                     val searchFg by animateColorAsState(
-                        targetValue = if (searchOpen) scheme.onPrimary else scheme.onPrimaryContainer,
+                        targetValue = if (searchOpen) scheme.onErrorContainer else scheme.onPrimaryContainer,
                         animationSpec = motion.fastEffectsSpec(),
                         label = "searchFabFg",
                     )
-                    SpringCircleButton(
+                    val searchCorner by animateDpAsState(
+                        targetValue = if (searchOpen) 18.dp else 30.dp,
+                        animationSpec = spring(dampingRatio = 0.5f, stiffness = 400f),
+                        label = "searchFabCorner",
+                    )
+                    FloatingActionButton(
                         onClick = { searchOpen = !searchOpen },
+                        shape = RoundedCornerShape(searchCorner),
                         containerColor = searchBg,
                         contentColor = searchFg,
-                        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.5f)),
-                        size = 58.dp,
+                        modifier = Modifier.size(60.dp),
                     ) {
                         AnimatedContent(
                             targetState = searchOpen,
@@ -863,7 +854,6 @@ private fun ExternalAppsSheet(
                         )
                     }
 
-                    // En altta her zaman sistem dosya seçicisi fallback seçeneği
                     item(key = "system_chooser_fallback") {
                         SheetOptionRow(
                             title = tr("Sistem Dosya Seçicisi", "System File Picker"),
@@ -1019,7 +1009,7 @@ private fun ToolbarPillButton(
         modifier = Modifier.graphicsLayer { scaleX = scale; scaleY = scale },
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 13.dp, vertical = 12.dp),
+            modifier = Modifier.padding(horizontal = 13.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
