@@ -18,6 +18,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -52,7 +53,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -153,7 +154,7 @@ private fun SortField.label(): String = when (this) {
 @Composable
 fun FileManager(
     onPickFiles: (List<Uri>) -> Unit,
-    onExternalPicker: () -> Unit,
+    onExternalPicker: (ExternalPickKind) -> Unit,
     onBack: () -> Unit,
 ) {
     val ctx = LocalContext.current
@@ -177,6 +178,7 @@ fun FileManager(
 
     var showFilterSheet by remember { mutableStateOf(false) }
     var showSortSheet by remember { mutableStateOf(false) }
+    var showExternalSheet by remember { mutableStateOf(false) }
     var actionEntry by remember { mutableStateOf<FileEntry?>(null) }
     var deleting by remember { mutableStateOf<List<FileEntry>?>(null) }
     var renaming by remember { mutableStateOf<FileEntry?>(null) }
@@ -313,12 +315,12 @@ fun FileManager(
                 .padding(top = pad.calculateTopPadding())
                 .fillMaxSize(),
         ) {
-            // Klasör geçişlerinde M3 Expressive sağ/sol yaylı animasyon
+            // Klasör geçişlerinde M3 Expressive yaylı kayma
             AnimatedContent(
                 targetState = stack,
                 transitionSpec = {
                     val forward = targetState.size >= initialState.size
-                    val slideSpec = motion.defaultSpatialSpec<IntOffset>()
+                    val slideSpec = spring<IntOffset>(dampingRatio = 0.72f, stiffness = 380f)
                     val fadeSpec = motion.fastEffectsSpec<Float>()
                     if (forward) {
                         (slideInHorizontally(slideSpec) { it / 4 } + fadeIn(fadeSpec)) togetherWith
@@ -339,11 +341,13 @@ fun FileManager(
                         top = 6.dp,
                         bottom = pad.calculateBottomPadding() + if (selection.isNotEmpty()) 176.dp else 112.dp,
                     ),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     if (!access) {
                         item {
-                            Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge) {
+                            Card(
+                                Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                                shape = MaterialTheme.shapes.extraLarge,
+                            ) {
                                 Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                     Text(
                                         stringResource(R.string.files_access_needed),
@@ -362,7 +366,9 @@ fun FileManager(
                     // Hızlı klasör kısayolları
                     item {
                         Row(
-                            Modifier.horizontalScroll(rememberScrollState()),
+                            Modifier
+                                .horizontalScroll(rememberScrollState())
+                                .padding(bottom = 8.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             listOf(
@@ -384,6 +390,7 @@ fun FileManager(
                     if (filter != FileFilter.All || sortField != SortField.Name || !sortAsc) {
                         item {
                             Row(
+                                modifier = Modifier.padding(bottom = 8.dp),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
@@ -428,11 +435,17 @@ fun FileManager(
                             )
                         }
                     } else {
-                        items(list, key = { it.file.path }) { e ->
+                        itemsIndexed(list, key = { _, e -> e.file.path }) { idx, e ->
+                            val isSel = e.file.path in selection
+                            val prevSel = idx > 0 && list[idx - 1].file.path in selection
+                            val nextSel = idx < list.lastIndex && list[idx + 1].file.path in selection
                             EntryRow(
                                 e = e,
                                 shape = cookie,
-                                selected = e.file.path in selection,
+                                isFirst = idx == 0,
+                                selected = isSel,
+                                prevSelected = prevSel,
+                                nextSelected = nextSel,
                                 selecting = selection.isNotEmpty(),
                                 onClick = {
                                     if (selection.isNotEmpty()) {
@@ -451,7 +464,7 @@ fun FileManager(
                 }
             }
 
-            // Altta: basılı tutunca zıplayan 2 yuvarlak buton + çerçeveli 3'lü Floating Bar (veya altta Arama Barı) + Yuvarlak Arama/Kapatma
+            // Altta: basılı tutunca zıplayan 2 yuvarlak buton + çerçeveli 3'lü Floating Bar (veya Arama Barı) + Yuvarlak Ara/Kapatma
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -463,18 +476,17 @@ fun FileManager(
             ) {
                 AnimatedVisibility(
                     visible = selection.isNotEmpty(),
-                    enter = slideInVertically(motion.defaultSpatialSpec()) { it } +
-                        scaleIn(motion.defaultSpatialSpec(), initialScale = 0.6f) +
+                    enter = slideInVertically(spring(dampingRatio = 0.48f, stiffness = 380f)) { it } +
+                        scaleIn(spring(dampingRatio = 0.48f, stiffness = 380f), initialScale = 0.55f) +
                         fadeIn(motion.fastEffectsSpec()),
                     exit = slideOutVertically(motion.fastSpatialSpec()) { it } +
-                        scaleOut(motion.fastSpatialSpec(), targetScale = 0.6f) +
+                        scaleOut(motion.fastSpatialSpec(), targetScale = 0.55f) +
                         fadeOut(motion.fastEffectsSpec()),
                 ) {
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        // Tümünü Seç (tümü seçiliyken aktif renge geçer)
                         val selAllBg by animateColorAsState(
                             targetValue = if (allSelected) scheme.primaryContainer else scheme.secondaryContainer,
                             animationSpec = motion.fastEffectsSpec(),
@@ -499,7 +511,6 @@ fun FileManager(
                             )
                         }
 
-                        // Seçilenleri Gönder (rozetli)
                         Box {
                             SpringCircleButton(
                                 onClick = {
@@ -536,7 +547,7 @@ fun FileManager(
                     }
                 }
 
-                // Alt satır: Solda [3'lü Bar <-> Arama Barı], sağda ayrı yuvarlak [Ara / X]
+                // Alt satır: Solda [3'lü Bar <-> Arama Barı], en sağda ayrı yuvarlak [Ara / X]
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.Center,
@@ -546,13 +557,12 @@ fun FileManager(
                         targetState = searchOpen,
                         modifier = Modifier.weight(1f, fill = searchOpen),
                         transitionSpec = {
-                            (scaleIn(motion.fastSpatialSpec(), initialScale = 0.88f) + fadeIn(motion.fastEffectsSpec())) togetherWith
-                                (scaleOut(motion.fastSpatialSpec(), targetScale = 0.88f) + fadeOut(motion.fastEffectsSpec()))
+                            (scaleIn(spring(dampingRatio = 0.56f, stiffness = 400f), initialScale = 0.85f) + fadeIn(motion.fastEffectsSpec())) togetherWith
+                                (scaleOut(motion.fastSpatialSpec(), targetScale = 0.85f) + fadeOut(motion.fastEffectsSpec()))
                         },
                         label = "bottomBarSearchMorph",
                     ) { isSearch ->
                         if (isSearch) {
-                            // Altta açılan çerçeveli M3 Expressive Arama Barı
                             Surface(
                                 shape = CircleShape,
                                 color = scheme.surfaceContainerHigh,
@@ -599,7 +609,6 @@ fun FileManager(
                                 }
                             }
                         } else {
-                            // Çerçeveli 3'lü Floating Tab Bar
                             Surface(
                                 shape = CircleShape,
                                 color = scheme.surfaceContainerHigh,
@@ -628,7 +637,7 @@ fun FileManager(
                                         active = false,
                                         label = tr("Diğer", "Apps"),
                                         icon = { tint -> ExternalAppsGlyph(18.dp, tint) },
-                                        onClick = onExternalPicker,
+                                        onClick = { showExternalSheet = true },
                                     )
                                 }
                             }
@@ -637,7 +646,6 @@ fun FileManager(
 
                     Spacer(Modifier.width(10.dp))
 
-                    // En sağda ayrı yuvarlak Arama / Kapatma (X) butonu
                     val searchBg by animateColorAsState(
                         targetValue = if (searchOpen) scheme.primary else scheme.primaryContainer,
                         animationSpec = motion.fastEffectsSpec(),
@@ -658,8 +666,8 @@ fun FileManager(
                         AnimatedContent(
                             targetState = searchOpen,
                             transitionSpec = {
-                                (scaleIn(motion.fastSpatialSpec(), initialScale = 0.6f) + fadeIn(motion.fastEffectsSpec())) togetherWith
-                                    (scaleOut(motion.fastSpatialSpec(), targetScale = 0.6f) + fadeOut(motion.fastEffectsSpec()))
+                                (scaleIn(spring(dampingRatio = 0.5f, stiffness = 420f), initialScale = 0.55f) + fadeIn(motion.fastEffectsSpec())) togetherWith
+                                    (scaleOut(motion.fastSpatialSpec(), targetScale = 0.55f) + fadeOut(motion.fastEffectsSpec()))
                             },
                             label = "searchIconMorph",
                         ) { open ->
@@ -693,6 +701,16 @@ fun FileManager(
                 showSortSheet = false
             },
             onDismiss = { showSortSheet = false },
+        )
+    }
+
+    if (showExternalSheet) {
+        ExternalPickerSheet(
+            onSelect = { kind ->
+                showExternalSheet = false
+                onExternalPicker(kind)
+            },
+            onDismiss = { showExternalSheet = false },
         )
     }
 
@@ -767,17 +785,16 @@ private fun SpringCircleButton(
     size: Dp = 56.dp,
     content: @Composable () -> Unit,
 ) {
-    val motion = MaterialTheme.motionScheme
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.88f else 1f,
-        animationSpec = motion.fastSpatialSpec(),
+        targetValue = if (pressed) 0.85f else 1f,
+        animationSpec = spring(dampingRatio = 0.40f, stiffness = 420f),
         label = "circleBtnScale",
     )
     val corner by animateDpAsState(
-        targetValue = if (pressed) 18.dp else size / 2,
-        animationSpec = motion.fastSpatialSpec(),
+        targetValue = if (pressed) 16.dp else size / 2,
+        animationSpec = spring(dampingRatio = 0.45f, stiffness = 420f),
         label = "circleBtnCorner",
     )
     Surface(
@@ -809,13 +826,13 @@ private fun ToolbarPillButton(
     val pressed by interaction.collectIsPressedAsState()
 
     val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.90f else 1f,
-        animationSpec = motion.fastSpatialSpec(),
+        targetValue = if (pressed) 0.88f else 1f,
+        animationSpec = spring(dampingRatio = 0.42f, stiffness = 440f),
         label = "pillScale",
     )
     val corner by animateDpAsState(
         targetValue = if (pressed) 14.dp else 26.dp,
-        animationSpec = motion.fastSpatialSpec(),
+        animationSpec = spring(dampingRatio = 0.48f, stiffness = 440f),
         label = "pillCorner",
     )
     val bg by animateColorAsState(
@@ -852,11 +869,17 @@ private fun ToolbarPillButton(
     }
 }
 
+/**
+ * Yan yana seçilen satırların komşu köşeleri köşelileşip (6.dp) birbirine yaklaşır (2.dp) — M3 Expressive stacked list.
+ */
 @Composable
 private fun EntryRow(
     e: FileEntry,
     shape: Shape,
+    isFirst: Boolean,
     selected: Boolean,
+    prevSelected: Boolean,
+    nextSelected: Boolean,
     selecting: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
@@ -864,19 +887,57 @@ private fun EntryRow(
 ) {
     val scheme = MaterialTheme.colorScheme
     val motion = MaterialTheme.motionScheme
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+
+    val morphSpring = spring<Dp>(dampingRatio = 0.56f, stiffness = 420f)
+    val topGap by animateDpAsState(
+        targetValue = when {
+            isFirst -> 0.dp
+            selected && prevSelected -> 2.dp
+            else -> 8.dp
+        },
+        animationSpec = morphSpring,
+        label = "rowGap",
+    )
+    val topR by animateDpAsState(
+        targetValue = if (selected && prevSelected) 6.dp else 22.dp,
+        animationSpec = morphSpring,
+        label = "rowTopR",
+    )
+    val bottomR by animateDpAsState(
+        targetValue = if (selected && nextSelected) 6.dp else 22.dp,
+        animationSpec = morphSpring,
+        label = "rowBotR",
+    )
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed) 0.97f else 1f,
+        animationSpec = spring(dampingRatio = 0.45f, stiffness = 460f),
+        label = "rowPressScale",
+    )
     val rowBg by animateColorAsState(
         targetValue = if (selected) scheme.secondaryContainer else scheme.surfaceContainer,
         animationSpec = motion.fastEffectsSpec(),
         label = "rowBg",
     )
-    val rowShape = RoundedCornerShape(20.dp)
+    val rowShape = RoundedCornerShape(
+        topStart = topR,
+        topEnd = topR,
+        bottomStart = bottomR,
+        bottomEnd = bottomR,
+    )
+
     Surface(
         shape = rowShape,
         color = rowBg,
         modifier = Modifier
             .fillMaxWidth()
+            .padding(top = topGap)
+            .graphicsLayer { scaleX = pressScale; scaleY = pressScale }
             .clip(rowShape)
             .combinedClickable(
+                interactionSource = interaction,
+                indication = null,
                 onClick = onClick,
                 onLongClick = onLongClick,
             ),
@@ -938,7 +999,7 @@ private fun FileAvatar(e: FileEntry, shape: Shape, selected: Boolean) {
     val onContainer = if (e.isDir) scheme.onTertiaryContainer else scheme.onPrimaryContainer
     val checkScale by animateFloatAsState(
         targetValue = if (selected) 1f else 0f,
-        animationSpec = motion.fastSpatialSpec(),
+        animationSpec = spring(dampingRatio = 0.45f, stiffness = 420f),
         label = "checkPop",
     )
 
@@ -985,6 +1046,7 @@ private fun segShape(pos: SheetSegPos): RoundedCornerShape = when (pos) {
 private fun SheetOptionRow(
     title: String,
     pos: SheetSegPos,
+    subtitle: String? = null,
     selected: Boolean = false,
     destructive: Boolean = false,
     trailing: (@Composable () -> Unit)? = null,
@@ -1012,19 +1074,81 @@ private fun SheetOptionRow(
             .clickable(onClick = onClick),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp),
+            modifier = Modifier.padding(horizontal = 18.dp, vertical = 15.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                modifier = Modifier.weight(1f),
-            )
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                )
+                if (subtitle != null) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = fg.copy(alpha = 0.72f),
+                    )
+                }
+            }
             if (trailing != null) {
                 trailing()
             } else if (selected) {
                 Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(20.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExternalPickerSheet(
+    onSelect: (ExternalPickKind) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val options = listOf(
+        Triple(ExternalPickKind.Gallery, tr("Galeri (Fotoğraf & Video)", "Gallery (Photos & Videos)"), tr("Samsung Galeri, Google Fotoğraflar…", "Gallery, Google Photos…")),
+        Triple(ExternalPickKind.Images, tr("Görsel Uygulamaları", "Image Apps"), tr("Yalnızca fotoğraf ve görseller", "Photos and images only")),
+        Triple(ExternalPickKind.Videos, tr("Video Uygulamaları", "Video Apps"), tr("Yalnızca videolar", "Videos only")),
+        Triple(ExternalPickKind.Audio, tr("Ses & Müzik", "Audio & Music"), tr("Müzik ve ses kayıtları", "Music and voice recordings")),
+        Triple(ExternalPickKind.AllFiles, tr("Sistem Dosya Seçicisi & Drive", "System Files & Drive"), tr("Dosyalarım, Drive ve diğer sağlayıcılar", "Files, Drive, and other providers")),
+    )
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
+        containerColor = scheme.surfaceContainerLow,
+        dragHandle = { BottomSheetDefaults.DragHandle() },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 24.dp),
+        ) {
+            Text(
+                text = tr("Başka uygulamadan seç", "Pick from another app"),
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+            )
+            Spacer(Modifier.height(12.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                options.forEachIndexed { idx, (kind, title, sub) ->
+                    val pos = when (idx) {
+                        0 -> SheetSegPos.Top
+                        options.lastIndex -> SheetSegPos.Bottom
+                        else -> SheetSegPos.Middle
+                    }
+                    SheetOptionRow(
+                        title = title,
+                        subtitle = sub,
+                        pos = pos,
+                        onClick = { onSelect(kind) },
+                    )
+                }
             }
         }
     }
