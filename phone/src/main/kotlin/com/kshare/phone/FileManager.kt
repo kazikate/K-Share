@@ -6,8 +6,16 @@
 
 package com.kshare.phone
 
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.Canvas as AndroidCanvas
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
 import android.net.Uri
+import android.provider.MediaStore
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -47,6 +55,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -120,6 +129,14 @@ private enum class FileFilter { All, Images, Videos, Audio, Documents, Apks }
 private enum class SortField { Name, Date, Size }
 private enum class SheetSegPos { Single, Top, Middle, Bottom }
 
+private data class ExternalPickerApp(
+    val packageName: String,
+    val activityName: String,
+    val label: String,
+    val icon: Bitmap?,
+    val intent: Intent,
+)
+
 private fun tr(trText: String, enText: String): String =
     if (Locale.getDefault().language == "tr") trText else enText
 
@@ -154,7 +171,7 @@ private fun SortField.label(): String = when (this) {
 @Composable
 fun FileManager(
     onPickFiles: (List<Uri>) -> Unit,
-    onExternalPicker: (ExternalPickKind) -> Unit,
+    onLaunchExternal: (Intent) -> Unit,
     onBack: () -> Unit,
 ) {
     val ctx = LocalContext.current
@@ -315,7 +332,6 @@ fun FileManager(
                 .padding(top = pad.calculateTopPadding())
                 .fillMaxSize(),
         ) {
-            // Klasör geçişlerinde M3 Expressive yaylı kayma
             AnimatedContent(
                 targetState = stack,
                 transitionSpec = {
@@ -363,7 +379,6 @@ fun FileManager(
                         }
                     }
 
-                    // Hızlı klasör kısayolları
                     item {
                         Row(
                             Modifier
@@ -464,7 +479,6 @@ fun FileManager(
                 }
             }
 
-            // Altta: basılı tutunca zıplayan 2 yuvarlak buton + çerçeveli 3'lü Floating Bar (veya Arama Barı) + Yuvarlak Ara/Kapatma
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -705,10 +719,10 @@ fun FileManager(
     }
 
     if (showExternalSheet) {
-        ExternalPickerSheet(
-            onSelect = { kind ->
+        ExternalAppsSheet(
+            onLaunch = { intent ->
                 showExternalSheet = false
-                onExternalPicker(kind)
+                onLaunchExternal(intent)
             },
             onDismiss = { showExternalSheet = false },
         )
@@ -774,6 +788,157 @@ fun FileManager(
             onDismiss = { renaming = null },
         )
     }
+}
+
+/** Telefondaki dosya/medya seçebilen gerçek uygulamaları (Galeri, Dosyalarım, Drive vb.) listeler. */
+@Composable
+private fun ExternalAppsSheet(
+    onLaunch: (Intent) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val ctx = LocalContext.current
+    val scheme = MaterialTheme.colorScheme
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    val apps by produceState<List<ExternalPickerApp>?>(initialValue = null) {
+        value = withContext(Dispatchers.IO) { queryExternalPickerApps(ctx) }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
+        containerColor = scheme.surfaceContainerLow,
+        dragHandle = { BottomSheetDefaults.DragHandle() },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 24.dp),
+        ) {
+            Text(
+                text = tr("Başka uygulamadan seç", "Pick from another app"),
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+            )
+            Spacer(Modifier.height(12.dp))
+
+            val list = apps
+            if (list == null) {
+                Box(Modifier.fillMaxWidth().padding(vertical = 28.dp), contentAlignment = Alignment.Center) {
+                    LoadingIndicator(Modifier.size(40.dp))
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 380.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    val total = list.size + 1
+                    itemsIndexed(list, key = { _, a -> "${a.packageName}/${a.activityName}" }) { idx, app ->
+                        val pos = when {
+                            total == 1 -> SheetSegPos.Single
+                            idx == 0 -> SheetSegPos.Top
+                            else -> SheetSegPos.Middle
+                        }
+                        SheetOptionRow(
+                            title = app.label,
+                            pos = pos,
+                            leading = {
+                                val bmp = app.icon
+                                if (bmp != null) {
+                                    Image(
+                                        bitmap = bmp.asImageBitmap(),
+                                        contentDescription = null,
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .clip(RoundedCornerShape(10.dp)),
+                                    )
+                                }
+                            },
+                            onClick = { onLaunch(app.intent) },
+                        )
+                    }
+
+                    // En altta her zaman sistem dosya seçicisi fallback seçeneği
+                    item(key = "system_chooser_fallback") {
+                        SheetOptionRow(
+                            title = tr("Sistem Dosya Seçicisi", "System File Picker"),
+                            pos = if (list.isEmpty()) SheetSegPos.Single else SheetSegPos.Bottom,
+                            onClick = {
+                                val fallback = Intent(Intent.ACTION_GET_CONTENT).apply {
+                                    type = "*/*"
+                                    addCategory(Intent.CATEGORY_OPENABLE)
+                                    putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                                }
+                                onLaunch(Intent.createChooser(fallback, ctx.getString(R.string.action_pick_files)))
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun queryExternalPickerApps(ctx: Context): List<ExternalPickerApp> {
+    val pm = ctx.packageManager
+    val probes = listOf(
+        Intent(Intent.ACTION_GET_CONTENT).apply {
+            type = "*/*"
+            addCategory(Intent.CATEGORY_OPENABLE)
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        },
+        Intent(Intent.ACTION_PICK, MediaStore.Images.Media.EXTERNAL_CONTENT_URI).apply {
+            type = "image/*"
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        },
+        Intent(Intent.ACTION_GET_CONTENT).apply {
+            type = "audio/*"
+            addCategory(Intent.CATEGORY_OPENABLE)
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        },
+    )
+
+    val seen = HashSet<String>()
+    val result = ArrayList<ExternalPickerApp>()
+
+    for (probe in probes) {
+        val matches = pm.queryIntentActivities(probe, PackageManager.MATCH_DEFAULT_ONLY)
+        for (ri in matches) {
+            val ai = ri.activityInfo ?: continue
+            if (ai.packageName == ctx.packageName) continue
+            if (!seen.add(ai.packageName)) continue
+
+            val label = ri.loadLabel(pm)?.toString()?.ifBlank { ai.packageName } ?: ai.packageName
+            val bmp = runCatching { pickerDrawableToBitmap(ri.loadIcon(pm), 96) }.getOrNull()
+            val targeted = Intent(probe).apply {
+                component = ComponentName(ai.packageName, ai.name)
+            }
+            result += ExternalPickerApp(
+                packageName = ai.packageName,
+                activityName = ai.name,
+                label = label,
+                icon = bmp,
+                intent = targeted,
+            )
+        }
+    }
+    return result.sortedBy { it.label.lowercase(Locale.getDefault()) }
+}
+
+private fun pickerDrawableToBitmap(drawable: Drawable, sizePx: Int): Bitmap {
+    if (drawable is BitmapDrawable && drawable.bitmap != null) {
+        return Bitmap.createScaledBitmap(drawable.bitmap, sizePx, sizePx, true)
+    }
+    val bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+    val canvas = AndroidCanvas(bmp)
+    drawable.setBounds(0, 0, sizePx, sizePx)
+    drawable.draw(canvas)
+    return bmp
 }
 
 @Composable
@@ -869,9 +1034,6 @@ private fun ToolbarPillButton(
     }
 }
 
-/**
- * Yan yana seçilen satırların komşu köşeleri köşelileşip (6.dp) birbirine yaklaşır (2.dp) — M3 Expressive stacked list.
- */
 @Composable
 private fun EntryRow(
     e: FileEntry,
@@ -1049,6 +1211,7 @@ private fun SheetOptionRow(
     subtitle: String? = null,
     selected: Boolean = false,
     destructive: Boolean = false,
+    leading: (@Composable () -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
     onClick: () -> Unit,
 ) {
@@ -1074,20 +1237,26 @@ private fun SheetOptionRow(
             .clickable(onClick = onClick),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 18.dp, vertical = 15.dp),
+            modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            if (leading != null) leading()
             Column(Modifier.weight(1f)) {
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 if (subtitle != null) {
                     Text(
                         text = subtitle,
                         style = MaterialTheme.typography.bodySmall,
                         color = fg.copy(alpha = 0.72f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
@@ -1095,60 +1264,6 @@ private fun SheetOptionRow(
                 trailing()
             } else if (selected) {
                 Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(20.dp))
-            }
-        }
-    }
-}
-
-@Composable
-private fun ExternalPickerSheet(
-    onSelect: (ExternalPickKind) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val scheme = MaterialTheme.colorScheme
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val options = listOf(
-        Triple(ExternalPickKind.Gallery, tr("Galeri (Fotoğraf & Video)", "Gallery (Photos & Videos)"), tr("Samsung Galeri, Google Fotoğraflar…", "Gallery, Google Photos…")),
-        Triple(ExternalPickKind.Images, tr("Görsel Uygulamaları", "Image Apps"), tr("Yalnızca fotoğraf ve görseller", "Photos and images only")),
-        Triple(ExternalPickKind.Videos, tr("Video Uygulamaları", "Video Apps"), tr("Yalnızca videolar", "Videos only")),
-        Triple(ExternalPickKind.Audio, tr("Ses & Müzik", "Audio & Music"), tr("Müzik ve ses kayıtları", "Music and voice recordings")),
-        Triple(ExternalPickKind.AllFiles, tr("Sistem Dosya Seçicisi & Drive", "System Files & Drive"), tr("Dosyalarım, Drive ve diğer sağlayıcılar", "Files, Drive, and other providers")),
-    )
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
-        containerColor = scheme.surfaceContainerLow,
-        dragHandle = { BottomSheetDefaults.DragHandle() },
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 24.dp),
-        ) {
-            Text(
-                text = tr("Başka uygulamadan seç", "Pick from another app"),
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
-            )
-            Spacer(Modifier.height(12.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                options.forEachIndexed { idx, (kind, title, sub) ->
-                    val pos = when (idx) {
-                        0 -> SheetSegPos.Top
-                        options.lastIndex -> SheetSegPos.Bottom
-                        else -> SheetSegPos.Middle
-                    }
-                    SheetOptionRow(
-                        title = title,
-                        subtitle = sub,
-                        pos = pos,
-                        onClick = { onSelect(kind) },
-                    )
-                }
             }
         }
     }
