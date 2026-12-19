@@ -22,8 +22,9 @@ object TransferServiceBridge {
 
 /**
  * Arka plan dosya transfer servisi.
- * - Android 16 / One UI 8+ üzerinde resmi Live Updates API'si ile Now Bar ve durum çubuğu çipinde görünür.
- * - Alt sürümlerde sessiz, ilerleme çubuklu ve anlık hız (MB/s) gösteren standart bildirim gösterir.
+ * - Android 16 / One UI 8+ üzerinde resmi Live Updates API'si (ProgressStyle + Segment) ile
+ *   Now Bar ve durum çubuğu çipinde canlı görünür.
+ * - Servis ayaktayken Intent spam'i yapmadan doğrudan bildirim günceller (rate limit'e takılmaz).
  */
 class TransferForegroundService : Service() {
 
@@ -33,6 +34,17 @@ class TransferForegroundService : Service() {
     private var startedForeground = false
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        instance = this
+    }
+
+    override fun onDestroy() {
+        if (instance === this) instance = null
+        startedForeground = false
+        super.onDestroy()
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
@@ -46,35 +58,46 @@ class TransferForegroundService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_UPDATE -> {
-                ensureChannel()
-                val title = intent.getStringExtra(EXTRA_TITLE) ?: "K-Share"
-                val fileName = intent.getStringExtra(EXTRA_FILE_NAME).orEmpty()
-                val done = intent.getLongExtra(EXTRA_DONE, 0L)
-                val total = intent.getLongExtra(EXTRA_TOTAL, 0L)
-                val percent = intent.getIntExtra(EXTRA_PERCENT, 0).coerceIn(0, 100)
-                val indeterminate = intent.getBooleanExtra(EXTRA_INDETERMINATE, false)
-
-                val speedText = computeSpeedText(done, indeterminate)
-                val notif = buildNotification(
-                    title = title,
-                    fileName = fileName,
-                    done = done,
-                    total = total,
-                    percent = percent,
-                    indeterminate = indeterminate,
-                    speedText = speedText,
+                postUpdate(
+                    title = intent.getStringExtra(EXTRA_TITLE) ?: "K-Share",
+                    fileName = intent.getStringExtra(EXTRA_FILE_NAME).orEmpty(),
+                    done = intent.getLongExtra(EXTRA_DONE, 0L),
+                    total = intent.getLongExtra(EXTRA_TOTAL, 0L),
+                    percent = intent.getIntExtra(EXTRA_PERCENT, 0).coerceIn(0, 100),
+                    indeterminate = intent.getBooleanExtra(EXTRA_INDETERMINATE, false),
                 )
-
-                if (!startedForeground) {
-                    startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-                    startedForeground = true
-                } else {
-                    val nm = getSystemService(NotificationManager::class.java)
-                    nm.notify(NOTIF_ID, notif)
-                }
             }
         }
         return START_NOT_STICKY
+    }
+
+    internal fun postUpdate(
+        title: String,
+        fileName: String,
+        done: Long,
+        total: Long,
+        percent: Int,
+        indeterminate: Boolean,
+    ) {
+        ensureChannel()
+        val speedText = computeSpeedText(done, indeterminate)
+        val notif = buildNotification(
+            title = title,
+            fileName = fileName,
+            done = done,
+            total = total,
+            percent = percent.coerceIn(0, 100),
+            indeterminate = indeterminate,
+            speedText = speedText,
+        )
+
+        if (!startedForeground) {
+            startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            startedForeground = true
+        } else {
+            val nm = getSystemService(NotificationManager::class.java)
+            nm.notify(NOTIF_ID, notif)
+        }
     }
 
     private fun computeSpeedText(done: Long, indeterminate: Boolean): String? {
@@ -87,9 +110,9 @@ class TransferForegroundService : Service() {
         val now = System.currentTimeMillis()
         if (lastTimeMs > 0L && done >= lastBytes) {
             val dt = now - lastTimeMs
-            if (dt >= 350L) {
+            if (dt >= 300L) {
                 val instBps = ((done - lastBytes) * 1000.0) / dt.toDouble()
-                smoothedBps = if (smoothedBps <= 0.0) instBps else (smoothedBps * 0.65 + instBps * 0.35)
+                smoothedBps = if (smoothedBps <= 0.0) instBps else (smoothedBps * 0.6 + instBps * 0.4)
                 lastBytes = done
                 lastTimeMs = now
             }
@@ -141,7 +164,7 @@ class TransferForegroundService : Service() {
             svcTr("Bağlanılıyor…", "Connecting…")
         }
 
-        val chipText = if (indeterminate) "…" else "$percent%"
+        val chipText = if (indeterminate) "K-Share" else "$percent%"
 
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_kshare_tile)
@@ -160,6 +183,8 @@ class TransferForegroundService : Service() {
 
         if (Build.VERSION.SDK_INT >= 36) {
             val style = NotificationCompat.ProgressStyle()
+                .addProgressSegment(NotificationCompat.ProgressStyle.Segment(100))
+                .setStyledByProgress(true)
                 .setProgressIndeterminate(indeterminate)
             if (!indeterminate) {
                 style.setProgress(percent)
@@ -175,7 +200,6 @@ class TransferForegroundService : Service() {
     private fun ensureChannel() {
         val nm = getSystemService(NotificationManager::class.java)
         if (nm.getNotificationChannel(CHANNEL_ID) != null) return
-        // Live Updates / Now Bar promosyonu için önem düzeyi en az IMPORTANCE_DEFAULT olmalı (ses/titreşim kapalı)
         val ch = NotificationChannel(
             CHANNEL_ID,
             svcTr("Dosya Aktarımları", "File Transfers"),
@@ -214,6 +238,8 @@ class TransferForegroundService : Service() {
         private const val EXTRA_PERCENT = "percent"
         private const val EXTRA_INDETERMINATE = "indeterminate"
 
+        @Volatile private var instance: TransferForegroundService? = null
+
         fun update(
             ctx: Context,
             title: String,
@@ -223,6 +249,11 @@ class TransferForegroundService : Service() {
             percent: Int,
             indeterminate: Boolean,
         ) {
+            val running = instance
+            if (running != null && running.startedForeground) {
+                running.postUpdate(title, fileName, done, total, percent, indeterminate)
+                return
+            }
             val intent = Intent(ctx, TransferForegroundService::class.java).apply {
                 action = ACTION_UPDATE
                 putExtra(EXTRA_TITLE, title)
@@ -236,6 +267,11 @@ class TransferForegroundService : Service() {
         }
 
         fun stop(ctx: Context) {
+            val running = instance
+            if (running != null) {
+                running.stopSelfClean()
+                return
+            }
             val intent = Intent(ctx, TransferForegroundService::class.java).apply {
                 action = ACTION_STOP
             }
