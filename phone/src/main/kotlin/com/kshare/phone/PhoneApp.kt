@@ -23,6 +23,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
@@ -149,6 +151,13 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
     val deviceName by vm.deviceNameFlow.collectAsStateWithLifecycle()
     val hazeState = remember { HazeState() }
 
+    // 10 dakika boyunca arka planda aktif kalabilen yerel web sunucusu
+    val webServer = remember { LocalWebServer(ctx.applicationContext) }
+    val webState by webServer.state.collectAsStateWithLifecycle()
+    DisposableEffect(Unit) {
+        onDispose { webServer.stop() }
+    }
+
     LaunchedEffect(Unit) { onReady() }
     LaunchedEffect(rawTab) {
         if (rawTab == Tab.Files) vm.setTab(Tab.Send)
@@ -206,13 +215,23 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
     ) { granted = KSharePermissions.granted(ctx) }
 
     var pendingPeer by remember { mutableStateOf<Peer?>(null) }
+    var pendingWebShare by remember { mutableStateOf(false) }
 
     fun applyPickedUris(uris: List<Uri>) {
         val peer = pendingPeer
+        val openWeb = pendingWebShare
         pendingPeer = null
+        pendingWebShare = false
         if (uris.isNotEmpty()) {
             vm.setSelected(uris)
-            if (peer != null) {
+            if (openWeb) {
+                if (!webServer.state.value.running) {
+                    webServer.start(uris, allowUploads = true, durationSeconds = 600)
+                } else {
+                    webServer.updateSharedUris(uris)
+                }
+                showWebShare = true
+            } else if (peer != null) {
                 val live = vm.state.value.peers.firstOrNull {
                     it.id == peer.id || (it.name == peer.name && it.isWatch == peer.isWatch)
                 }
@@ -350,15 +369,32 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                         }
                     },
                     actions = {
-                        FilledTonalIconButton(
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                fabMenuOpen = false
-                                showWebShare = true
-                            },
-                            modifier = Modifier.padding(end = 4.dp),
+                        // Sadece dosya seçildiğinde (veya 10 dakikalık sunucu aktifken) görünür
+                        AnimatedVisibility(
+                            visible = selected.isNotEmpty() || webState.running,
+                            enter = scaleIn(spring(dampingRatio = 0.65f, stiffness = 420f), initialScale = 0.7f) +
+                                fadeIn(motion.fastEffectsSpec()),
+                            exit = scaleOut(motion.fastSpatialSpec(), targetScale = 0.7f) +
+                                fadeOut(motion.fastEffectsSpec()),
                         ) {
-                            QrCodeGlyph(20.dp, LocalContentColor.current)
+                            FilledTonalIconButton(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    fabMenuOpen = false
+                                    showWebShare = true
+                                },
+                                colors = if (webState.running) {
+                                    IconButtonDefaults.filledTonalIconButtonColors(
+                                        containerColor = scheme.primaryContainer,
+                                        contentColor = scheme.onPrimaryContainer,
+                                    )
+                                } else {
+                                    IconButtonDefaults.filledTonalIconButtonColors()
+                                },
+                                modifier = Modifier.padding(end = 4.dp),
+                            ) {
+                                QrCodeGlyph(20.dp, LocalContentColor.current)
+                            }
                         }
                         FilledTonalIconButton(
                             onClick = {
@@ -566,7 +602,12 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                                     if (abs(d) > 0.5f) menuShiftPx += d
                                 }
                             },
-                            onClick = { fabMenuOpen = false; showWebShare = true },
+                            onClick = {
+                                fabMenuOpen = false
+                                pendingPeer = null
+                                pendingWebShare = true
+                                showFilePicker = true
+                            },
                             text = { Text(homeTr("Web / QR Paylaş", "Web / QR Share")) },
                             icon = { QrCodeGlyph(20.dp, LocalContentColor.current) },
                         )
@@ -630,6 +671,7 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
 
         if (showWebShare) {
             WebShareSheet(
+                server = webServer,
                 uris = selected,
                 onDismiss = { showWebShare = false },
             )
@@ -659,6 +701,7 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                 },
                 onBack = {
                     pendingPeer = null
+                    pendingWebShare = false
                     showFilePicker = false
                 },
             )
@@ -676,6 +719,7 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                 },
                 onBack = {
                     pendingPeer = null
+                    pendingWebShare = false
                     showAppPicker = false
                 },
             )
