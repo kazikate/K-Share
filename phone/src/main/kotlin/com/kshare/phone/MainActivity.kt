@@ -10,6 +10,7 @@ import androidx.activity.viewModels
 import androidx.core.content.IntentCompat
 import com.kshare.core.KShareViewModel
 import com.kshare.core.SplashGate
+import com.kshare.core.Tab
 import com.kshare.core.installKShareSplash
 
 class MainActivity : ComponentActivity() {
@@ -17,21 +18,24 @@ class MainActivity : ComponentActivity() {
     private val splashGate = SplashGate()
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        // Sistem splash ekranı: ilk kare hazır olana kadar görünür kalır
         installKShareSplash(splashGate)
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        handleShare(intent)
+        handleIntent(intent)
         val settings = AppSettings(this)
         setContent { KShareTheme(settings) { PhoneApp(vm, settings, onReady = splashGate::release) } }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        handleShare(intent)
+        handleIntent(intent)
     }
 
-    private fun handleShare(intent: Intent) {
+    private fun handleIntent(intent: Intent) {
+        if (intent.getBooleanExtra(EXTRA_OPEN_RECEIVE, false)) {
+            vm.setTab(Tab.Receive)
+            return
+        }
         val uris: List<Uri> = when (intent.action) {
             Intent.ACTION_SEND ->
                 listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
@@ -40,5 +44,9 @@ class MainActivity : ComponentActivity() {
             else -> return
         }
         if (uris.isNotEmpty()) vm.setSelected(uris)
+    }
+
+    companion object {
+        const val EXTRA_OPEN_RECEIVE = "com.kshare.phone.OPEN_RECEIVE"
     }
 }
