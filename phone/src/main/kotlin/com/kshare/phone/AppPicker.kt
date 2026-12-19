@@ -186,7 +186,7 @@ fun AppPicker(
             ) {
                 TopAppBar(
                     title = {
-                        Column {
+                        Column(modifier = Modifier.padding(start = 6.dp)) {
                             AnimatedContent(
                                 targetState = selected.size,
                                 transitionSpec = {
@@ -229,9 +229,10 @@ fun AppPicker(
                         }
                     },
                     navigationIcon = {
-                        IconButton(
+                        FilledTonalIconButton(
                             enabled = !exporting,
                             onClick = { if (selected.isNotEmpty()) selected = emptySet() else onBack() },
+                            modifier = Modifier.padding(start = 8.dp),
                         ) {
                             AnimatedContent(
                                 targetState = selected.isNotEmpty(),
@@ -245,7 +246,7 @@ fun AppPicker(
                             ) { selectingNow ->
                                 Icon(
                                     imageVector = if (selectingNow) Icons.Filled.Close else Icons.AutoMirrored.Filled.ArrowBack,
-                                    contentDescription = null,
+                                    contentDescription = stringResource(R.string.cd_back),
                                 )
                             }
                         }
@@ -445,11 +446,11 @@ private fun SearchSendBar(
                 onClick = { if (typing) onQueryChange("") else onSend() },
                 enabled = active,
                 interactionSource = interaction,
-                shape = RoundedCornerShape(corner),
+                shape = RoundedCornerShape(corner.coerceAtLeast(0.dp)),
                 color = container,
                 contentColor = content,
                 border = BorderStroke(1.dp, borderCol),
-                shadowElevation = elevation,
+                shadowElevation = elevation.coerceAtLeast(0.dp),
                 modifier = Modifier
                     .size(BarHeight)
                     .graphicsLayer { scaleX = scale; scaleY = scale },
