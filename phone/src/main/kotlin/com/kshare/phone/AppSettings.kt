@@ -34,6 +34,12 @@ class AppSettings(context: Context) {
     var keepScreenOn by mutableStateOf(prefs.getBoolean(KEY_KEEP_ON, true))
         private set
 
+    /** Onaysız otomatik kabul edilecek güvenilir cihaz adları. */
+    var trustedDevices by mutableStateOf(
+        prefs.getStringSet(KEY_TRUSTED_DEVICES, emptySet())?.toSet().orEmpty(),
+    )
+        private set
+
     fun updateThemeMode(value: Int) {
         themeMode = value
         prefs.edit().putInt(KEY_THEME, value).apply()
@@ -59,6 +65,25 @@ class AppSettings(context: Context) {
         prefs.edit().putBoolean(KEY_KEEP_ON, value).apply()
     }
 
+    fun isTrusted(deviceName: String): Boolean {
+        val clean = deviceName.trim()
+        return clean.isNotEmpty() && clean in trustedDevices
+    }
+
+    fun addTrustedDevice(deviceName: String) {
+        val clean = deviceName.trim()
+        if (clean.isEmpty()) return
+        val next = trustedDevices + clean
+        trustedDevices = next
+        prefs.edit().putStringSet(KEY_TRUSTED_DEVICES, next).apply()
+    }
+
+    fun removeTrustedDevice(deviceName: String) {
+        val next = trustedDevices - deviceName
+        trustedDevices = next
+        prefs.edit().putStringSet(KEY_TRUSTED_DEVICES, next).apply()
+    }
+
     companion object {
         const val THEME_SYSTEM = 0
         const val THEME_LIGHT = 1
@@ -69,5 +94,6 @@ class AppSettings(context: Context) {
         private const val KEY_AMOLED = "amoled_black"
         private const val KEY_AUTO_ACCEPT = "auto_accept"
         private const val KEY_KEEP_ON = "keep_screen_on"
+        private const val KEY_TRUSTED_DEVICES = "trusted_devices"
     }
 }
