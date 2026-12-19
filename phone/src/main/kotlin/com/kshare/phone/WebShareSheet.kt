@@ -43,7 +43,6 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -58,7 +57,6 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -80,19 +78,24 @@ private fun wsTr(trText: String, enText: String): String =
 
 @Composable
 fun WebShareSheet(
+    server: LocalWebServer,
     uris: List<Uri>,
     onDismiss: () -> Unit,
 ) {
     val ctx = LocalContext.current
     val scheme = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
-    val server = remember { LocalWebServer(ctx.applicationContext) }
     val state by server.state.collectAsStateWithLifecycle()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    DisposableEffect(Unit) {
-        server.start(uris, allowUploads = true)
-        onDispose { server.stop() }
+    // Sheet açıldığında sunucu kapalıysa 10 dakikalık başlat; açıksa paylaşılan dosya listesini güncelle.
+    // Sheet kapanınca sunucu kapanmaz, 10 dakika boyunca arka planda aktif kalır.
+    LaunchedEffect(Unit) {
+        if (!server.state.value.running) {
+            server.start(uris, allowUploads = true, durationSeconds = 600)
+        } else {
+            server.updateSharedUris(uris)
+        }
     }
 
     LaunchedEffect(uris) {
@@ -137,7 +140,26 @@ fun WebShareSheet(
                 textAlign = TextAlign.Center,
             )
 
-            Spacer(Modifier.height(18.dp))
+            if (state.running && state.remainingSeconds > 0) {
+                Spacer(Modifier.height(8.dp))
+                val mins = state.remainingSeconds / 60
+                val secs = state.remainingSeconds % 60
+                val timeText = String.format(Locale.US, "%02d:%02d", mins, secs)
+                Surface(
+                    shape = CircleShape,
+                    color = scheme.primaryContainer,
+                ) {
+                    Text(
+                        text = wsTr("Kalan süre: $timeText", "Time left: $timeText"),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = scheme.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(16.dp))
 
             val url = state.url
             if (url != null) {
@@ -184,7 +206,7 @@ fun WebShareSheet(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
-                        text = state.error ?: wsTr("Wi-Fi bağlantısı bekleniyor…", "Waiting for Wi-Fi…"),
+                        text = state.error ?: wsTr("Sunucu durduruldu veya süre doldu.", "Server stopped or expired."),
                         style = MaterialTheme.typography.bodyMedium,
                         color = scheme.onErrorContainer,
                         textAlign = TextAlign.Center,
@@ -307,7 +329,10 @@ fun WebShareSheet(
             Spacer(Modifier.height(18.dp))
 
             Button(
-                onClick = onDismiss,
+                onClick = {
+                    server.stop()
+                    onDismiss()
+                },
                 shape = CircleShape,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = scheme.errorContainer,
