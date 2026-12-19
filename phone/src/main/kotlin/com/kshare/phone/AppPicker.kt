@@ -179,8 +179,9 @@ fun AppPicker(
                         hazeState = hazeState,
                         color = barColor,
                         strength = 1f,
-                        tintAlpha = 0.54f,
-                        blurRadius = 24.dp,
+                        tintAlpha = 0.58f,
+                        blurRadius = 26.dp,
+                        progressive = true,
                     ),
             ) {
                 TopAppBar(
@@ -254,10 +255,6 @@ fun AppPicker(
                         scrolledContainerColor = Color.Transparent,
                     ),
                 )
-                HorizontalDivider(
-                    thickness = 0.5.dp,
-                    color = scheme.outlineVariant.copy(alpha = 0.25f),
-                )
             }
         },
     ) { pad ->
@@ -307,6 +304,7 @@ fun AppPicker(
                 hasSelection = selected.isNotEmpty(),
                 selectedCount = selected.size,
                 exporting = exporting,
+                hazeState = hazeState,
                 onSend = { exportSelected() },
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -321,7 +319,7 @@ fun AppPicker(
 private val BarHeight = 58.dp
 
 /**
- * Altta yüzen arama barı + sağında yuvarlak buton:
+ * Altta yüzen frosted glass arama barı + sağında yuvarlak buton:
  * - Seçim yokken opak, soluk tonlu devre dışı Gönder butonu.
  * - Seçim varken primary Gönder butonu.
  * - Yazı yazılırken kırmızı tonlu çarpıya dönüşüp yazıyı temizler.
@@ -333,6 +331,7 @@ private fun SearchSendBar(
     hasSelection: Boolean,
     selectedCount: Int,
     exporting: Boolean,
+    hazeState: HazeState,
     onSend: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -348,13 +347,19 @@ private fun SearchSendBar(
     ) {
         Surface(
             shape = CircleShape,
-            color = scheme.surfaceContainerHigh,
-            border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.7f)),
-            tonalElevation = 6.dp,
-            shadowElevation = 8.dp,
+            color = Color.Transparent,
+            border = BorderStroke(1.2.dp, scheme.outlineVariant.copy(alpha = 0.78f)),
             modifier = Modifier
                 .weight(1f)
-                .height(BarHeight),
+                .height(BarHeight)
+                .clip(CircleShape)
+                .frostedBar(
+                    hazeState = hazeState,
+                    color = scheme.surfaceContainerHigh,
+                    strength = 1f,
+                    tintAlpha = 0.56f,
+                    blurRadius = 20.dp,
+                ),
         ) {
             Row(
                 modifier = Modifier
