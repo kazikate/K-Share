@@ -10,16 +10,12 @@ import androidx.activity.BackEventCompat
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -32,6 +28,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -80,12 +77,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
@@ -94,15 +89,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.graphics.shapes.CornerRounding
-import androidx.graphics.shapes.Morph
-import androidx.graphics.shapes.RoundedPolygon
-import androidx.graphics.shapes.star
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kshare.core.FileActions
 import com.kshare.core.FileStore
@@ -127,26 +116,32 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
     val scope = rememberCoroutineScope()
     val state by vm.state.collectAsStateWithLifecycle()
     val selected by vm.selected.collectAsStateWithLifecycle()
-    val tab by vm.tab.collectAsStateWithLifecycle()
+    val rawTab by vm.tab.collectAsStateWithLifecycle()
+    val tab = if (rawTab == Tab.Files) Tab.Send else rawTab
     val deviceName by vm.deviceNameFlow.collectAsStateWithLifecycle()
 
     // İlk kompozisyon tamamlandı: sistem splash ekranı kalkabilir
     LaunchedEffect(Unit) { onReady() }
+    LaunchedEffect(rawTab) {
+        if (rawTab == Tab.Files) vm.setTab(Tab.Send)
+    }
 
     // Gönder/Al ekranlarında ekran açık kalır; yoksa Wi-Fi uykuya geçebilir
+    var showName by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
+    var showFilePicker by remember { mutableStateOf(false) }
+
     val view = LocalView.current
-    DisposableEffect(tab, settings.keepScreenOn) {
-        view.keepScreenOn = settings.keepScreenOn && tab != Tab.Files
+    DisposableEffect(showFilePicker, showSettings, settings.keepScreenOn) {
+        view.keepScreenOn = settings.keepScreenOn && !showFilePicker && !showSettings
         onDispose { view.keepScreenOn = false }
     }
 
-    var showName by remember { mutableStateOf(false) }
-    var showSettings by remember { mutableStateOf(false) }
     val backProgress = remember { Animatable(0f) }
     var backEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
 
     // Ayarlar ekranı için erken tepki veren Android Predictive Back hareketi
-    PredictiveBackHandler(enabled = showSettings && !showName) { progress ->
+    PredictiveBackHandler(enabled = showSettings && !showName && !showFilePicker) { progress ->
         try {
             progress.collect { event ->
                 backEdge = event.swipeEdge
@@ -171,20 +166,17 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
     var chosen by remember { mutableStateOf<Peer?>(null) }
     var timedOut by remember { mutableStateOf(false) }
     var searchKey by remember { mutableIntStateOf(0) }
-    var filesRefresh by remember { mutableIntStateOf(0) }
     var refreshing by remember { mutableStateOf(false) }
 
     var granted by remember { mutableStateOf(KSharePermissions.granted(ctx)) }
     val permLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { granted = KSharePermissions.granted(ctx) }
+
     // Cihaza dosya seçmeden dokunulduysa: dosyalar seçilince bağlantı kendiliğinden başlar
     var pendingPeer by remember { mutableStateOf<Peer?>(null) }
-    val picker = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult(),
-    ) { res ->
-        val data = res.data
-        val uris = if (res.resultCode == Activity.RESULT_OK && data != null) pickedUris(data) else emptyList()
+
+    fun applyPickedUris(uris: List<Uri>) {
         val peer = pendingPeer
         pendingPeer = null
         if (uris.isNotEmpty()) {
@@ -200,21 +192,28 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
             }
         }
     }
-    /** Galeri, Dosyalar, Drive vb. dosya sağlayabilen tüm uygulamaları listeleyen seçici. */
-    fun launchPicker() {
+
+    val externalPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { res ->
+        val data = res.data
+        val uris = if (res.resultCode == Activity.RESULT_OK && data != null) pickedUris(data) else emptyList()
+        applyPickedUris(uris)
+    }
+
+    /** Galeri, Dosyalar, Drive vb. başka bir uygulamadan dosya seçmek isteyenler için sistem seçicisi. */
+    fun launchExternalPicker() {
         val get = Intent(Intent.ACTION_GET_CONTENT).apply {
             type = "*/*"
             addCategory(Intent.CATEGORY_OPENABLE)
             putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
         }
-        picker.launch(Intent.createChooser(get, ctx.getString(R.string.action_pick_files)))
+        externalPicker.launch(Intent.createChooser(get, ctx.getString(R.string.action_pick_files)))
     }
 
     LaunchedEffect(Unit) { if (!granted) permLauncher.launch(KSharePermissions.required()) }
     LaunchedEffect(granted, tab) {
-        if (tab == Tab.Files) {
-            vm.stop()
-        } else if (granted) {
+        if (granted) {
             if (tab == Tab.Send) vm.startSending() else vm.startReceiving()
         }
     }
@@ -257,7 +256,7 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
             when (tab) {
                 Tab.Send -> restartSearch()
                 Tab.Receive -> vm.startReceiving()
-                Tab.Files -> filesRefresh++
+                Tab.Files -> Unit
             }
             delay(900)
             refreshing = false
@@ -266,11 +265,13 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
 
     val barVisible = tab == Tab.Send && selected.isNotEmpty() &&
         (phase == Phase.Searching || phase == Phase.NotFound || phase == Phase.Found)
+    val cancelVisible = (tab == Tab.Send && (phase == Phase.Connecting || phase == Phase.Sending)) ||
+        (tab == Tab.Receive && state.stage == Stage.Transferring &&
+            (state.transfers.isEmpty() || state.transfers.any { !it.finished }))
 
     Box(Modifier.fillMaxSize()) {
         Scaffold(
             topBar = {
-                // scrollBehavior yok: başlık hep büyük kalır
                 LargeFlexibleTopAppBar(
                     title = { Text("K-Share") },
                     subtitle = {
@@ -278,7 +279,7 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                             when (tab) {
                                 Tab.Send -> stringResource(R.string.subtitle_send)
                                 Tab.Receive -> stringResource(R.string.visible_as, deviceName)
-                                Tab.Files -> stringResource(R.string.subtitle_files)
+                                Tab.Files -> stringResource(R.string.subtitle_send)
                             },
                         )
                     },
@@ -292,85 +293,29 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                     },
                 )
             },
-            bottomBar = {
-                AnimatedVisibility(
-                    visible = barVisible,
-                    enter = slideInVertically { it } + fadeIn(),
-                    exit = slideOutVertically { it } + fadeOut(),
-                ) {
-                    SelectedBar(selected, onRemove = vm::remove, onClear = vm::clearSelected)
-                }
-            },
-            floatingActionButton = {
-                val pickVisible = tab == Tab.Send &&
-                    (phase == Phase.Searching || phase == Phase.NotFound || phase == Phase.Found)
-                val cancelVisible = (tab == Tab.Send && (phase == Phase.Connecting || phase == Phase.Sending)) ||
-                    (tab == Tab.Receive && state.stage == Stage.Transferring &&
-                        (state.transfers.isEmpty() || state.transfers.any { !it.finished }))
-                Box {
-                    AnimatedVisibility(
-                        visible = pickVisible,
-                        enter = scaleIn() + fadeIn(),
-                        exit = scaleOut() + fadeOut(),
-                    ) {
-                        ExtendedFloatingActionButton(
-                            onClick = { launchPicker() },
-                            icon = { Icon(Icons.Filled.Add, contentDescription = null) },
-                            text = {
-                                Text(
-                                    stringResource(
-                                        if (selected.isEmpty()) R.string.action_pick_files else R.string.action_add_files,
-                                    ),
-                                )
-                            },
-                        )
-                    }
-                    AnimatedVisibility(
-                        visible = cancelVisible,
-                        enter = scaleIn() + fadeIn(),
-                        exit = scaleOut() + fadeOut(),
-                    ) {
-                        ExtendedFloatingActionButton(
-                            onClick = {
-                                chosen = null
-                                vm.cancel()
-                            },
-                            icon = { Icon(Icons.Filled.Close, contentDescription = null) },
-                            text = { Text(stringResource(R.string.action_cancel_transfer)) },
-                            containerColor = MaterialTheme.colorScheme.errorContainer,
-                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                        )
-                    }
-                }
-            },
         ) { pad ->
-            PullToRefreshBox(
-                isRefreshing = refreshing,
-                onRefresh = { refresh() },
-                modifier = Modifier.padding(top = pad.calculateTopPadding()).fillMaxSize(),
+            Box(
+                modifier = Modifier
+                    .padding(top = pad.calculateTopPadding())
+                    .fillMaxSize(),
             ) {
-                if (tab == Tab.Files) {
-                    FileManager(
-                        vm = vm,
-                        contentPadding = PaddingValues(
-                            start = 16.dp, end = 16.dp, top = 8.dp,
-                            bottom = pad.calculateBottomPadding() + 16.dp,
-                        ),
-                        refreshKey = filesRefresh,
-                    ) { TabToggle(tab) { vm.setTab(it) } }
-                } else {
+                PullToRefreshBox(
+                    isRefreshing = refreshing,
+                    onRefresh = { refresh() },
+                    modifier = Modifier.fillMaxSize(),
+                ) {
                     BoxWithConstraints(Modifier.fillMaxSize()) {
-                        val minStageHeight = maxHeight * 0.7f
+                        val minStageHeight = maxHeight * 0.68f
                         LazyColumn(
                             modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(
-                                start = 16.dp, end = 16.dp, top = 8.dp,
-                                bottom = pad.calculateBottomPadding() + 96.dp,
+                                start = 16.dp,
+                                end = 16.dp,
+                                top = 8.dp,
+                                bottom = pad.calculateBottomPadding() + if (barVisible) 224.dp else 116.dp,
                             ),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            item { TabToggle(tab) { vm.setTab(it) } }
-
                             if (!granted) {
                                 item {
                                     Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge) {
@@ -401,7 +346,7 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                                         onPeer = { p ->
                                             if (selected.isEmpty()) {
                                                 pendingPeer = p
-                                                launchPicker()
+                                                showFilePicker = true
                                             } else {
                                                 chosen = p
                                                 vm.sendTo(p)
@@ -430,6 +375,48 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                         }
                     }
                 }
+
+                // Altta yüzen SelectedBar + M3 Expressive Floating Tab Bar & Yuvarlak Dosya Seç/İptal Butonu
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(bottom = 16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    AnimatedVisibility(
+                        visible = barVisible,
+                        enter = slideInVertically(
+                            animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
+                            initialOffsetY = { it / 2 },
+                        ) + fadeIn(tween(180)),
+                        exit = slideOutVertically(
+                            animationSpec = tween(180),
+                            targetOffsetY = { it / 2 },
+                        ) + fadeOut(tween(140)),
+                    ) {
+                        SelectedBar(
+                            uris = selected,
+                            onRemove = vm::remove,
+                            onClear = vm::clearSelected,
+                        )
+                    }
+
+                    HomeFloatingDock(
+                        tab = tab,
+                        cancelVisible = cancelVisible,
+                        onTabChange = { vm.setTab(it) },
+                        onPickFiles = {
+                            pendingPeer = null
+                            showFilePicker = true
+                        },
+                        onCancel = {
+                            chosen = null
+                            vm.cancel()
+                        },
+                    )
+                }
             }
         }
 
@@ -438,6 +425,34 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                 req = req,
                 onAccept = vm::accept,
                 onDecline = vm::decline,
+            )
+        }
+
+        // Dahili Dosya Gezgini tam ekran katmanı
+        AnimatedVisibility(
+            visible = showFilePicker,
+            enter = slideInVertically(
+                animationSpec = spring(dampingRatio = 0.82f, stiffness = 420f),
+                initialOffsetY = { it / 5 },
+            ) + fadeIn(tween(200)),
+            exit = slideOutVertically(
+                animationSpec = tween(180),
+                targetOffsetY = { it / 5 },
+            ) + fadeOut(tween(160)),
+        ) {
+            FileManager(
+                onPickFiles = { uris ->
+                    showFilePicker = false
+                    applyPickedUris(uris)
+                },
+                onExternalPicker = {
+                    showFilePicker = false
+                    launchExternalPicker()
+                },
+                onBack = {
+                    pendingPeer = null
+                    showFilePicker = false
+                },
             )
         }
 
@@ -479,6 +494,187 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                 onDismiss = { showName = false },
             )
         }
+    }
+}
+
+/**
+ * M3 Expressive Floating Alt Bar (Gönder | Al) + yanında ayrı yuvarlak Floating Dosya Seç / İptal butonu.
+ */
+@Composable
+private fun HomeFloatingDock(
+    tab: Tab,
+    cancelVisible: Boolean,
+    onTabChange: (Tab) -> Unit,
+    onPickFiles: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = scheme.surfaceContainerHigh,
+            tonalElevation = 6.dp,
+            shadowElevation = 8.dp,
+        ) {
+            Row(
+                modifier = Modifier.padding(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                DockTabItem(
+                    selected = tab == Tab.Send,
+                    label = stringResource(R.string.tab_send),
+                    icon = { tint -> SendDockGlyph(20.dp, tint) },
+                    onClick = { onTabChange(Tab.Send) },
+                )
+                DockTabItem(
+                    selected = tab == Tab.Receive,
+                    label = stringResource(R.string.tab_receive),
+                    icon = { tint -> ReceiveDockGlyph(20.dp, tint) },
+                    onClick = { onTabChange(Tab.Receive) },
+                )
+            }
+        }
+
+        AnimatedContent(
+            targetState = cancelVisible,
+            transitionSpec = {
+                (scaleIn(spring(dampingRatio = 0.65f, stiffness = 450f), initialScale = 0.7f) + fadeIn(tween(160))) togetherWith
+                    (scaleOut(tween(120), targetScale = 0.7f) + fadeOut(tween(120)))
+            },
+            label = "dockActionFab",
+        ) { isCancel ->
+            if (isCancel) {
+                Surface(
+                    onClick = onCancel,
+                    shape = CircleShape,
+                    color = scheme.errorContainer,
+                    contentColor = scheme.onErrorContainer,
+                    shadowElevation = 8.dp,
+                    modifier = Modifier.size(60.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = stringResource(R.string.action_cancel_transfer),
+                            modifier = Modifier.size(26.dp),
+                        )
+                    }
+                }
+            } else {
+                Surface(
+                    onClick = onPickFiles,
+                    shape = CircleShape,
+                    color = scheme.primary,
+                    contentColor = scheme.onPrimary,
+                    shadowElevation = 8.dp,
+                    modifier = Modifier.size(60.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Filled.Add,
+                            contentDescription = stringResource(R.string.action_pick_files),
+                            modifier = Modifier.size(28.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DockTabItem(
+    selected: Boolean,
+    label: String,
+    icon: @Composable (Color) -> Unit,
+    onClick: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val bg by animateColorAsState(
+        targetValue = if (selected) scheme.secondaryContainer else Color.Transparent,
+        animationSpec = tween(200),
+        label = "dockBg",
+    )
+    val fg by animateColorAsState(
+        targetValue = if (selected) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+        animationSpec = tween(200),
+        label = "dockFg",
+    )
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = bg,
+        contentColor = fg,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 13.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            icon(fg)
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SendDockGlyph(size: Dp, color: Color) {
+    Canvas(Modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val stroke = w * 0.105f
+        val st = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        drawLine(color, Offset(w * 0.5f, h * 0.64f), Offset(w * 0.5f, h * 0.16f), strokeWidth = stroke, cap = StrokeCap.Round)
+        val head = Path().apply {
+            moveTo(w * 0.27f, h * 0.39f)
+            lineTo(w * 0.50f, h * 0.16f)
+            lineTo(w * 0.73f, h * 0.39f)
+        }
+        drawPath(head, color, style = st)
+        val tray = Path().apply {
+            moveTo(w * 0.18f, h * 0.64f)
+            lineTo(w * 0.18f, h * 0.78f)
+            quadraticTo(w * 0.18f, h * 0.84f, w * 0.25f, h * 0.84f)
+            lineTo(w * 0.75f, h * 0.84f)
+            quadraticTo(w * 0.82f, h * 0.84f, w * 0.82f, h * 0.78f)
+            lineTo(w * 0.82f, h * 0.64f)
+        }
+        drawPath(tray, color, style = st)
+    }
+}
+
+@Composable
+private fun ReceiveDockGlyph(size: Dp, color: Color) {
+    Canvas(Modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val stroke = w * 0.105f
+        val st = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        drawLine(color, Offset(w * 0.5f, h * 0.16f), Offset(w * 0.5f, h * 0.62f), strokeWidth = stroke, cap = StrokeCap.Round)
+        val head = Path().apply {
+            moveTo(w * 0.27f, h * 0.40f)
+            lineTo(w * 0.50f, h * 0.63f)
+            lineTo(w * 0.73f, h * 0.40f)
+        }
+        drawPath(head, color, style = st)
+        val tray = Path().apply {
+            moveTo(w * 0.18f, h * 0.64f)
+            lineTo(w * 0.18f, h * 0.78f)
+            quadraticTo(w * 0.18f, h * 0.84f, w * 0.25f, h * 0.84f)
+            lineTo(w * 0.75f, h * 0.84f)
+            quadraticTo(w * 0.82f, h * 0.84f, w * 0.82f, h * 0.78f)
+            lineTo(w * 0.82f, h * 0.64f)
+        }
+        drawPath(tray, color, style = st)
     }
 }
 
@@ -840,23 +1036,6 @@ private fun NameSheet(
                     Text(stringResource(R.string.action_save), fontWeight = FontWeight.SemiBold)
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun TabToggle(tab: Tab, onChange: (Tab) -> Unit) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf(
-            Tab.Send to stringResource(R.string.tab_send),
-            Tab.Receive to stringResource(R.string.tab_receive),
-            Tab.Files to stringResource(R.string.tab_files),
-        ).forEach { (t, label) ->
-            ToggleButton(
-                checked = tab == t,
-                onCheckedChange = { onChange(t) },
-                modifier = Modifier.weight(1f),
-            ) { Text(label) }
         }
     }
 }
