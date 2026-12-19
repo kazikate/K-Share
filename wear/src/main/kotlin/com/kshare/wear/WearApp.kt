@@ -1295,7 +1295,13 @@ private fun BoxScope.IncomingButtons(inc: IncomingRequest?, onAccept: () -> Unit
     }
 }
 
-private data class FNav(val dir: File, val detail: File?, val actions: Boolean = false)
+private data class FNav(
+    val stack: List<File>,
+    val detail: File? = null,
+    val actions: Boolean = false,
+) {
+    val dir: File get() = stack.last()
+}
 
 @Composable
 private fun FilesScreen(
@@ -1306,13 +1312,13 @@ private fun FilesScreen(
     val scheme = MaterialTheme.colorScheme
     val root = remember { FileBrowser.root }
     var access by remember { mutableStateOf(FileBrowser.hasAllFilesAccess()) }
-    var nav by remember { mutableStateOf(FNav(root, null)) }
+    var nav by remember { mutableStateOf(FNav(listOf(root))) }
     var tick by remember { mutableIntStateOf(0) }
     var selection by remember { mutableStateOf(setOf<String>()) }
 
     val consent = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
         selection = emptySet()
-        nav = FNav(nav.dir, null)
+        nav = nav.copy(detail = null, actions = false)
         tick++
     }
 
@@ -1321,11 +1327,11 @@ private fun FilesScreen(
         tick++
         onPauseOrDispose { }
     }
-    BackHandler(enabled = nav.actions || nav.detail != null || nav.dir != root) {
+    BackHandler(enabled = nav.actions || nav.detail != null || nav.stack.size > 1) {
         nav = when {
             nav.actions -> nav.copy(actions = false)
             nav.detail != null -> nav.copy(detail = null)
-            else -> FNav(nav.dir.parentFile ?: root, null)
+            else -> FNav(nav.stack.dropLast(1))
         }
     }
     BackHandler(enabled = selection.isNotEmpty() && !nav.actions) { selection = emptySet() }
@@ -1349,7 +1355,7 @@ private fun FilesScreen(
         when (val r = FileBrowser.deleteMany(ctx, picked.map { it.file })) {
             DeleteResult.Done -> {
                 selection = emptySet()
-                nav = FNav(nav.dir, null)
+                nav = nav.copy(detail = null, actions = false)
                 tick++
             }
             DeleteResult.Failed ->
@@ -1362,7 +1368,7 @@ private fun FilesScreen(
         SlideSwitch(
             target = nav,
             depth = { n ->
-                n.dir.absolutePath.removePrefix(root.absolutePath).count { it == '/' } * 3 +
+                (n.stack.size - 1) * 3 +
                     (if (n.detail != null) 1 else 0) + (if (n.actions) 1 else 0)
             },
         ) { n ->
@@ -1444,7 +1450,7 @@ private fun FilesScreen(
                                 onClick = {
                                     when (val r = FileBrowser.deleteOrRequest(ctx, d)) {
                                         DeleteResult.Done -> {
-                                            nav = FNav(n.dir, null)
+                                            nav = n.copy(detail = null)
                                             tick++
                                         }
                                         DeleteResult.Failed ->
@@ -1492,7 +1498,7 @@ private fun FilesScreen(
                         item {
                             KButton(
                                 spec,
-                                onClick = { nav = FNav(File(root, "Download/K-Share"), null) },
+                                onClick = { nav = FNav(n.stack + File(root, "Download/K-Share")) },
                                 icon = { FolderGlyph() },
                                 secondary = { Text(stringResource(R.string.kshare_folder_sub)) },
                                 label = { Text(stringResource(R.string.kshare_folder)) },
@@ -1526,7 +1532,7 @@ private fun FilesScreen(
                                         if (selection.isNotEmpty()) {
                                             toggle(e.file.path)
                                         } else {
-                                            nav = if (e.isDir) FNav(e.file, null) else FNav(n.dir, e.file)
+                                            nav = if (e.isDir) FNav(n.stack + e.file) else n.copy(detail = e.file)
                                         }
                                     },
                                     onLongClick = { toggle(e.file.path) },
