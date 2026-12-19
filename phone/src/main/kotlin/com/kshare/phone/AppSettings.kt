@@ -40,6 +40,14 @@ class AppSettings(context: Context) {
     )
         private set
 
+    /** Paket yükleyici tercihi ([INSTALLER_DEFAULT] .. [INSTALLER_INSTALLERX]). */
+    var installerMode by mutableIntStateOf(prefs.getInt(KEY_INSTALLER_MODE, INSTALLER_DEFAULT))
+        private set
+
+    /** K-Share Paket Yükleyici'de sistem onay penceresini atlama yöntemi ([BYPASS_NONE], [BYPASS_ROOT], [BYPASS_SHIZUKU]). */
+    var bypassBackend by mutableIntStateOf(prefs.getInt(KEY_BYPASS_BACKEND, BYPASS_NONE))
+        private set
+
     fun updateThemeMode(value: Int) {
         themeMode = value
         prefs.edit().putInt(KEY_THEME, value).apply()
@@ -63,6 +71,16 @@ class AppSettings(context: Context) {
     fun updateKeepScreenOn(value: Boolean) {
         keepScreenOn = value
         prefs.edit().putBoolean(KEY_KEEP_ON, value).apply()
+    }
+
+    fun updateInstallerMode(value: Int) {
+        installerMode = value
+        prefs.edit().putInt(KEY_INSTALLER_MODE, value).apply()
+    }
+
+    fun updateBypassBackend(value: Int) {
+        bypassBackend = value
+        prefs.edit().putInt(KEY_BYPASS_BACKEND, value).apply()
     }
 
     fun isTrusted(deviceName: String): Boolean {
@@ -89,11 +107,25 @@ class AppSettings(context: Context) {
         const val THEME_LIGHT = 1
         const val THEME_DARK = 2
 
+        const val INSTALLER_DEFAULT = 0
+        const val INSTALLER_SYSTEM = 1
+        const val INSTALLER_KSHARE = 2
+        const val INSTALLER_ROOT = 3
+        const val INSTALLER_SHIZUKU = 4
+        const val INSTALLER_DHIZUKU = 5
+        const val INSTALLER_INSTALLERX = 6
+
+        const val BYPASS_NONE = 0
+        const val BYPASS_ROOT = 1
+        const val BYPASS_SHIZUKU = 2
+
         private const val KEY_THEME = "theme"
         private const val KEY_DYNAMIC = "dynamic_color"
         private const val KEY_AMOLED = "amoled_black"
         private const val KEY_AUTO_ACCEPT = "auto_accept"
         private const val KEY_KEEP_ON = "keep_screen_on"
         private const val KEY_TRUSTED_DEVICES = "trusted_devices"
+        private const val KEY_INSTALLER_MODE = "installer_mode"
+        private const val KEY_BYPASS_BACKEND = "bypass_backend"
     }
 }
