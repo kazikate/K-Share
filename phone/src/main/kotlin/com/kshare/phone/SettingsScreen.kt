@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
@@ -64,7 +65,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LargeTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -73,7 +73,9 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -91,9 +93,11 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -102,6 +106,8 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp
+import androidx.compose.ui.unit.sp
 import androidx.graphics.shapes.CornerRounding
 import androidx.graphics.shapes.Morph
 import androidx.graphics.shapes.RoundedPolygon
@@ -168,39 +174,15 @@ fun SettingsScreen(
             .fillMaxSize()
             .nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
-            LargeTopAppBar(
-                title = {
-                    Text(
-                        stringResource(R.string.settings_title),
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                },
-                navigationIcon = {
-                    FilledTonalIconButton(
-                        onClick = onBack,
-                        modifier = Modifier.padding(start = 8.dp),
-                    ) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(R.string.cd_back),
-                        )
-                    }
-                },
-                // Çubuk rengi şeffaf; kaydırınca Material rengi (surfaceContainer) arkadan boyanır
-                // ve alt kenarı sert kesilmek yerine yumuşakça solar.
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = Color.Transparent,
-                    scrolledContainerColor = Color.Transparent,
-                ),
-                modifier = Modifier.topBarFade(scheme.surfaceContainer) {
-                    val st = scrollBehavior.state
-                    if (st.collapsedFraction > 0.99f) st.overlappedFraction else 0f
-                },
+            SettingsCollapsingTopBar(
+                title = stringResource(R.string.settings_title),
                 scrollBehavior = scrollBehavior,
+                onBack = onBack,
             )
         },
     ) { pad ->
         LazyColumn(
+            modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
                 start = 16.dp,
                 end = 16.dp,
@@ -443,6 +425,71 @@ fun SettingsScreen(
             onDismiss = { dialog = null },
         )
         null -> Unit
+    }
+}
+
+/**
+ * Tek bir başlık metni: kaydırdıkça aşağıdan yukarı kayıp küçülerek geri butonunun yanına oturur.
+ * Koyu temada AMOLED siyah transparan + alt kenar yumuşak solmalıdır.
+ */
+@Composable
+private fun SettingsCollapsingTopBar(
+    title: String,
+    scrollBehavior: TopAppBarScrollBehavior,
+    onBack: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val density = LocalDensity.current
+    val collapsedHeight = 64.dp
+    val expandedHeight = 144.dp
+    val maxOffsetPx = with(density) { (expandedHeight - collapsedHeight).toPx() }
+
+    SideEffect {
+        if (scrollBehavior.state.heightOffsetLimit != -maxOffsetPx) {
+            scrollBehavior.state.heightOffsetLimit = -maxOffsetPx
+        }
+    }
+
+    val fraction = scrollBehavior.state.collapsedFraction.coerceIn(0f, 1f)
+    val currentHeight = lerp(expandedHeight, collapsedHeight, fraction)
+    val titleSize = lerp(34.sp, 22.sp, fraction)
+    val titleStart = lerp(20.dp, 64.dp, fraction)
+    val titleBottom = lerp(16.dp, 19.dp, fraction)
+    val barColor = if (scheme.background.luminance() < 0.5f) Color.Black else scheme.background
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .topBarFade(color = barColor, fadeHeight = 36.dp, maxAlpha = 0.76f) {
+                val st = scrollBehavior.state
+                maxOf(fraction, st.overlappedFraction)
+            }
+            .statusBarsPadding()
+            .height(currentHeight),
+    ) {
+        FilledTonalIconButton(
+            onClick = onBack,
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(start = 8.dp, top = 12.dp),
+        ) {
+            Icon(
+                Icons.AutoMirrored.Filled.ArrowBack,
+                contentDescription = stringResource(R.string.cd_back),
+            )
+        }
+
+        Text(
+            text = title,
+            fontSize = titleSize,
+            fontWeight = FontWeight.SemiBold,
+            color = scheme.onBackground,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(start = titleStart, end = 16.dp, bottom = titleBottom),
+        )
     }
 }
 
