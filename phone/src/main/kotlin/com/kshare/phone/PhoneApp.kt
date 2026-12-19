@@ -2,11 +2,13 @@
 
 package com.kshare.phone
 
+import android.Manifest
 import android.app.Activity
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.provider.MediaStore
 import android.widget.Toast
 import androidx.activity.BackEventCompat
@@ -144,6 +146,14 @@ private enum class TransferSegPos { Single, Top, Middle, Bottom }
 private fun homeTr(trText: String, enText: String): String =
     if (Locale.getDefault().language == "tr") trText else enText
 
+private fun allRequiredPermissions(): Array<String> {
+    val base = KSharePermissions.required().toMutableList()
+    if (Build.VERSION.SDK_INT >= 33) {
+        base += Manifest.permission.POST_NOTIFICATIONS
+    }
+    return base.distinct().toTypedArray()
+}
+
 @Composable
 fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {}) {
     val ctx = LocalContext.current
@@ -205,14 +215,60 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
         if (!showSettings) backProgress.snapTo(0f)
     }
 
-    LaunchedEffect(state.incoming, settings.autoAccept) {
-        if (settings.autoAccept && state.incoming != null) vm.accept()
+    // Otomatik kabul veya Güvenilir Cihaz kontrolü
+    LaunchedEffect(state.incoming, settings.autoAccept, settings.trustedDevices) {
+        val req = state.incoming ?: return@LaunchedEffect
+        if (settings.autoAccept || settings.isTrusted(req.name)) {
+            vm.accept()
+        }
     }
 
     var chosen by remember { mutableStateOf<Peer?>(null) }
     var timedOut by remember { mutableStateOf(false) }
     var searchKey by remember { mutableIntStateOf(0) }
     var refreshing by remember { mutableStateOf(false) }
+
+    // Arka Plan Transfer Servisi + Now Bar / Live Updates senkronizasyonu
+    DisposableEffect(vm) {
+        TransferServiceBridge.onCancel = {
+            chosen = null
+            vm.cancel()
+        }
+        onDispose {
+            TransferServiceBridge.onCancel = null
+            TransferForegroundService.stop(ctx.applicationContext)
+        }
+    }
+
+    val transferOngoing = state.stage == Stage.Connecting ||
+        (state.stage == Stage.Transferring && (state.transfers.isEmpty() || state.transfers.any { !it.finished }))
+
+    LaunchedEffect(transferOngoing, state.stage, state.transfers, state.overall, tab) {
+        if (transferOngoing) {
+            val active = state.transfers.firstOrNull { !it.finished } ?: state.transfers.lastOrNull()
+            val sending = active?.sending ?: (tab == Tab.Send)
+            val total = state.transfers.sumOf { it.total.coerceAtLeast(0L) }
+            val done = state.transfers.sumOf { if (it.finished) it.total.coerceAtLeast(0L) else it.done.coerceAtLeast(0L) }
+            val indeterminate = state.stage == Stage.Connecting || state.transfers.isEmpty() || total <= 0L
+            val pct = if (total > 0L) ((done * 100L) / total).toInt().coerceIn(0, 100) else (state.overall * 100f).roundToInt().coerceIn(0, 100)
+            val title = if (sending) {
+                homeTr("K-Share · Gönderiliyor", "K-Share · Sending")
+            } else {
+                homeTr("K-Share · Alınıyor", "K-Share · Receiving")
+            }
+            TransferForegroundService.update(
+                ctx = ctx.applicationContext,
+                title = title,
+                fileName = active?.name.orEmpty(),
+                done = done,
+                total = total,
+                percent = pct,
+                indeterminate = indeterminate,
+            )
+        } else {
+            TransferForegroundService.stop(ctx.applicationContext)
+        }
+    }
 
     var granted by remember { mutableStateOf(KSharePermissions.granted(ctx)) }
     val permLauncher = rememberLauncherForActivityResult(
@@ -284,7 +340,7 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
         externalPicker.launch(Intent.createChooser(audio, homeTr("Müzik seç", "Pick music")))
     }
 
-    LaunchedEffect(Unit) { if (!granted) permLauncher.launch(KSharePermissions.required()) }
+    LaunchedEffect(Unit) { permLauncher.launch(allRequiredPermissions()) }
     LaunchedEffect(granted, tab) {
         if (granted) {
             if (tab == Tab.Send) vm.startSending() else vm.startReceiving()
@@ -460,7 +516,7 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                                                     stringResource(R.string.permission_nearby_needed),
                                                     style = MaterialTheme.typography.titleMedium,
                                                 )
-                                                Button(onClick = { permLauncher.launch(KSharePermissions.required()) }) {
+                                                Button(onClick = { permLauncher.launch(allRequiredPermissions()) }) {
                                                     Text(stringResource(R.string.action_grant_permission))
                                                 }
                                             }
@@ -534,7 +590,6 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
             }
         }
 
-        // FAB menüsü açıkken üst K-Share başlığı dâhil TÜM EKRANI kaplayan Frosted Glass + hafif karartı
         AnimatedVisibility(
             visible = fabMenuOpen,
             enter = fadeIn(tween(200)),
@@ -559,7 +614,6 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
             )
         }
 
-        // Alt kontrol katmanı: Tam ekran frosted glass katmanının ÜSTÜNDE net ve tıklanabilir kalır
         BoxWithConstraints(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -705,7 +759,10 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
         state.incoming?.let { req ->
             IncomingSheet(
                 req = req,
-                onAccept = vm::accept,
+                onAccept = { trustDevice ->
+                    if (trustDevice) settings.addTrustedDevice(req.name)
+                    vm.accept()
+                },
                 onDecline = vm::decline,
             )
         }
@@ -1447,11 +1504,12 @@ private fun TransferRow(t: TransferItem, pos: TransferSegPos) {
 @Composable
 private fun IncomingSheet(
     req: IncomingRequest,
-    onAccept: () -> Unit,
+    onAccept: (trustDevice: Boolean) -> Unit,
     onDecline: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var trustDevice by remember(req.name) { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = onDecline,
@@ -1503,7 +1561,49 @@ private fun IncomingSheet(
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
                 )
             }
-            Spacer(Modifier.height(24.dp))
+
+            Spacer(Modifier.height(16.dp))
+
+            // Güvenilir cihaz olarak kaydet seçeneği
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = scheme.surfaceContainerHigh,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp))
+                    .clickable { trustDevice = !trustDevice },
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = homeTr("Bu cihaza güven", "Trust this device"),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = scheme.onSurface,
+                        )
+                        Text(
+                            text = homeTr("Sonraki gönderimleri onaysız kabul et", "Auto-accept future transfers"),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = trustDevice,
+                        onCheckedChange = null,
+                        thumbContent = {
+                            Icon(
+                                imageVector = if (trustDevice) Icons.Filled.Check else Icons.Filled.Close,
+                                contentDescription = null,
+                                modifier = Modifier.size(SwitchDefaults.IconSize),
+                            )
+                        },
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(20.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1524,7 +1624,7 @@ private fun IncomingSheet(
                     Text(stringResource(R.string.action_decline), fontWeight = FontWeight.SemiBold)
                 }
                 Button(
-                    onClick = onAccept,
+                    onClick = { onAccept(trustDevice) },
                     shape = CircleShape,
                     modifier = Modifier
                         .weight(1f)
