@@ -322,7 +322,7 @@ fun FileManager(
                 TopAppBar(
                     title = {
                         val titleKey = Triple(selection.size, dir == root, dir.name)
-                        Column {
+                        Column(modifier = Modifier.padding(start = 6.dp)) {
                             AnimatedContent(
                                 targetState = titleKey,
                                 transitionSpec = {
@@ -367,9 +367,12 @@ fun FileManager(
                         }
                     },
                     navigationIcon = {
-                        IconButton(onClick = {
-                            if (selection.isNotEmpty()) selection = emptySet() else goUp()
-                        }) {
+                        FilledTonalIconButton(
+                            onClick = {
+                                if (selection.isNotEmpty()) selection = emptySet() else goUp()
+                            },
+                            modifier = Modifier.padding(start = 8.dp),
+                        ) {
                             AnimatedContent(
                                 targetState = selection.isNotEmpty(),
                                 transitionSpec = {
@@ -382,7 +385,7 @@ fun FileManager(
                             ) { selectingNow ->
                                 Icon(
                                     imageVector = if (selectingNow) Icons.Filled.Close else Icons.AutoMirrored.Filled.ArrowBack,
-                                    contentDescription = null,
+                                    contentDescription = stringResource(R.string.cd_back),
                                 )
                             }
                         }
@@ -763,7 +766,7 @@ fun FileManager(
                     )
                     FloatingActionButton(
                         onClick = { searchOpen = !searchOpen },
-                        shape = RoundedCornerShape(searchCorner),
+                        shape = RoundedCornerShape(searchCorner.coerceAtLeast(0.dp)),
                         containerColor = searchBg,
                         contentColor = searchFg,
                         modifier = Modifier.size(60.dp),
@@ -929,7 +932,7 @@ private fun ExpressiveFolderChip(
     Surface(
         onClick = onClick,
         interactionSource = interaction,
-        shape = RoundedCornerShape(corner),
+        shape = RoundedCornerShape(corner.coerceAtLeast(0.dp)),
         color = bg,
         contentColor = fg,
         border = BorderStroke(1.dp, borderCol),
@@ -1133,7 +1136,7 @@ private fun SpringCircleButton(
     Surface(
         onClick = onClick,
         interactionSource = interaction,
-        shape = RoundedCornerShape(corner),
+        shape = RoundedCornerShape(corner.coerceAtLeast(0.dp)),
         color = containerColor,
         contentColor = contentColor,
         border = border,
@@ -1181,7 +1184,7 @@ private fun ToolbarPillButton(
     Surface(
         onClick = onClick,
         interactionSource = interaction,
-        shape = RoundedCornerShape(corner),
+        shape = RoundedCornerShape(corner.coerceAtLeast(0.dp)),
         color = bg,
         contentColor = fg,
         modifier = Modifier.graphicsLayer { scaleX = scale; scaleY = scale },
@@ -1220,7 +1223,7 @@ private fun EntryRow(
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
 
-    val morphSpring = spring<Dp>(dampingRatio = 0.56f, stiffness = 420f)
+    val morphSpring = spring<Dp>(dampingRatio = 0.72f, stiffness = 440f)
     val topGap by animateDpAsState(
         targetValue = when {
             isFirst -> 0.dp
@@ -1251,10 +1254,10 @@ private fun EntryRow(
         label = "rowBg",
     )
     val rowShape = RoundedCornerShape(
-        topStart = topR,
-        topEnd = topR,
-        bottomStart = bottomR,
-        bottomEnd = bottomR,
+        topStart = topR.coerceAtLeast(0.dp),
+        topEnd = topR.coerceAtLeast(0.dp),
+        bottomStart = bottomR.coerceAtLeast(0.dp),
+        bottomEnd = bottomR.coerceAtLeast(0.dp),
     )
 
     Surface(
@@ -1262,7 +1265,7 @@ private fun EntryRow(
         color = rowBg,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = topGap)
+            .padding(top = topGap.coerceAtLeast(0.dp))
             .graphicsLayer { scaleX = pressScale; scaleY = pressScale }
             .clip(rowShape)
             .combinedClickable(
