@@ -10,6 +10,7 @@ coreSplashscreen = "1.2.0"
 lifecycle = "2.9.4"
 nearby = "19.3.0"
 coroutines = "1.10.2"
+haze = "1.5.2"
 
 [libraries]
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
@@ -29,6 +30,7 @@ play-services-nearby = { module = "com.google.android.gms:play-services-nearby",
 kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }
 graphics-shapes = { module = "androidx.graphics:graphics-shapes", version = "1.0.1" }
 compose-animation = { module = "androidx.compose.animation:animation" }
+haze = { module = "dev.chrisbanes.haze:haze", version.ref = "haze" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
