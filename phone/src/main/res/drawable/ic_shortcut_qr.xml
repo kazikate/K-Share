@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <!-- M3 Expressive sıcak pembe-şeftali zemin -->
+    <path
+        android:fillColor="#FFD8E4"
+        android:pathData="M24,2 A22,22 0 1,1 23.99,2 Z" />
+    <!-- Sol üst QR karesi -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M15,13 L20,13 Q22,13 22,15 L22,20 Q22,22 20,22 L15,22 Q13,22 13,20 L13,15 Q13,13 15,13 Z"
+        android:strokeWidth="2.6"
+        android:strokeColor="#31111D" />
+    <!-- Sağ üst QR karesi -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M28,13 L33,13 Q35,13 35,15 L35,20 Q35,22 33,22 L28,22 Q26,22 26,20 L26,15 Q26,13 28,13 Z"
+        android:strokeWidth="2.6"
+        android:strokeColor="#31111D" />
+    <!-- Sol alt QR karesi -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M15,26 L20,26 Q22,26 22,28 L22,33 Q22,35 20,35 L15,35 Q13,35 13,33 L13,28 Q13,26 15,26 Z"
+        android:strokeWidth="2.6"
+        android:strokeColor="#31111D" />
+    <!-- Sağ alt QR noktaları -->
+    <path
+        android:fillColor="#31111D"
+        android:pathData="M26,26.5 Q26,25.5 27,25.5 L29,25.5 Q30,25.5 30,26.5 L30,28.5 Q30,29.5 29,29.5 L27,29.5 Q26,29.5 26,28.5 Z" />
+    <path
+        android:fillColor="#31111D"
+        android:pathData="M32,26.5 Q32,25.5 33,25.5 L35,25.5 Q36,25.5 36,26.5 L36,28.5 Q36,29.5 35,29.5 L33,29.5 Q32,29.5 32,28.5 Z" />
+    <path
+        android:fillColor="#31111D"
+        android:pathData="M26,32.5 Q26,31.5 27,31.5 L29,31.5 Q30,31.5 30,32.5 L30,34.5 Q30,35.5 29,35.5 L27,35.5 Q26,35.5 26,34.5 Z" />
+    <path
+        android:fillColor="#31111D"
+        android:pathData="M32,32.5 Q32,31.5 33,31.5 L35,31.5 Q36,31.5 36,32.5 L36,34.5 Q36,35.5 35,35.5 L33,35.5 Q32,35.5 32,34.5 Z" />
+</vector>
