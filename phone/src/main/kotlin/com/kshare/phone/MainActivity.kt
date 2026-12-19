@@ -91,7 +91,8 @@ class MainActivity : ComponentActivity() {
 
     private fun registerShortcuts() {
         val isTr = Locale.getDefault().language == "tr"
-        val icon = IconCompat.createWithResource(this, R.mipmap.ic_launcher)
+        val iconRes = applicationInfo.icon.takeIf { it != 0 } ?: R.drawable.ic_kshare_tile
+        val icon = IconCompat.createWithResource(this, iconRes)
 
         val receiveShortcut = ShortcutInfoCompat.Builder(this, "kshare_receive")
             .setShortLabel(if (isTr) "Dosya Al" else "Receive")
