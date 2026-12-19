@@ -43,6 +43,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
@@ -569,10 +570,15 @@ fun FileManager(
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    // Yükseklik sabit: arama açılıp kapanınca bar kalınlaşmaz.
                     HorizontalFloatingToolbar(
                         expanded = false,
                         colors = FloatingToolbarDefaults.standardFloatingToolbarColors(),
-                        modifier = Modifier.weight(1f, fill = searchOpen),
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                        modifier = Modifier
+                            .weight(1f, fill = searchOpen)
+                            .height(56.dp)
+                            .border(1.dp, scheme.outline.copy(alpha = 0.5f), CircleShape),
                     ) {
                         AnimatedContent(
                             targetState = searchOpen,
@@ -620,6 +626,7 @@ fun FileManager(
                                 }
                             } else {
                                 Row(
+                                    modifier = Modifier.height(48.dp),
                                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
