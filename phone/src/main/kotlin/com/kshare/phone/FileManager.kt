@@ -14,16 +14,22 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -35,17 +41,30 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -55,15 +74,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -73,30 +99,79 @@ import com.kshare.core.FileActions
 import com.kshare.core.FileBrowser
 import com.kshare.core.FileEntry
 import com.kshare.core.FileStore
-import com.kshare.core.KShareViewModel
 import com.kshare.core.Thumbs
 import java.io.File
+import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
+private enum class FileFilter { All, Images, Videos, Audio, Documents, Apks }
+private enum class SortField { Name, Date, Size }
+private enum class SheetSegPos { Single, Top, Middle, Bottom }
+
+private fun tr(trText: String, enText: String): String =
+    if (Locale.getDefault().language == "tr") trText else enText
+
+private fun FileFilter.matches(e: FileEntry): Boolean {
+    if (this == FileFilter.All || e.isDir) return true
+    val ext = e.name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+    return when (this) {
+        FileFilter.All -> true
+        FileFilter.Images -> ext in setOf("jpg", "jpeg", "png", "webp", "gif", "heic", "heif", "bmp", "svg")
+        FileFilter.Videos -> ext in setOf("mp4", "mkv", "mov", "avi", "webm", "3gp", "m4v")
+        FileFilter.Audio -> ext in setOf("mp3", "m4a", "wav", "flac", "ogg", "opus", "aac")
+        FileFilter.Documents -> ext in setOf("pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "md", "csv", "zip", "rar", "7z")
+        FileFilter.Apks -> ext in setOf("apk", "apks", "xapk", "apkm")
+    }
+}
+
+private fun FileFilter.label(): String = when (this) {
+    FileFilter.All -> tr("Tümü", "All")
+    FileFilter.Images -> tr("Görseller", "Images")
+    FileFilter.Videos -> tr("Videolar", "Videos")
+    FileFilter.Audio -> tr("Ses", "Audio")
+    FileFilter.Documents -> tr("Belgeler & Arşiv", "Docs & Archives")
+    FileFilter.Apks -> tr("Uygulamalar (APK)", "Apps (APK)")
+}
+
+private fun SortField.label(): String = when (this) {
+    SortField.Name -> tr("Ada göre", "Name")
+    SortField.Date -> tr("Tarihe göre", "Date")
+    SortField.Size -> tr("Boyuta göre", "Size")
+}
+
 @Composable
 fun FileManager(
-    vm: KShareViewModel,
-    contentPadding: PaddingValues,
-    refreshKey: Int,
-    header: @Composable () -> Unit,
+    onPickFiles: (List<Uri>) -> Unit,
+    onExternalPicker: () -> Unit,
+    onBack: () -> Unit,
 ) {
     val ctx = LocalContext.current
+    val scheme = MaterialTheme.colorScheme
     val root = remember { FileBrowser.root }
     val cookie = MaterialShapes.Cookie9Sided.toShape()
+
     var access by remember { mutableStateOf(FileBrowser.hasAllFilesAccess()) }
-    var dir by remember { mutableStateOf(root) }
+    var stack by remember { mutableStateOf(listOf(root)) }
+    val dir = stack.last()
+
     var tick by remember { mutableIntStateOf(0) }
+    var selection by remember { mutableStateOf(setOf<String>()) }
+
+    var searchOpen by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    var filter by remember { mutableStateOf(FileFilter.All) }
+    var sortField by remember { mutableStateOf(SortField.Name) }
+    var sortAsc by remember { mutableStateOf(true) }
+
+    var showFilterSheet by remember { mutableStateOf(false) }
+    var showSortSheet by remember { mutableStateOf(false) }
+    var actionEntry by remember { mutableStateOf<FileEntry?>(null) }
     var deleting by remember { mutableStateOf<List<FileEntry>?>(null) }
     var renaming by remember { mutableStateOf<FileEntry?>(null) }
-    var selection by remember { mutableStateOf(setOf<String>()) }
-    var menu by remember { mutableStateOf(false) }
+
+    val searchFocus = remember { FocusRequester() }
 
     val consent = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
         selection = emptySet()
@@ -108,13 +183,61 @@ fun FileManager(
         tick++
         onPauseOrDispose { }
     }
-    BackHandler(enabled = dir != root) { dir = dir.parentFile ?: root }
-    BackHandler(enabled = selection.isNotEmpty()) { selection = emptySet() }
 
-    val entries by produceState<List<FileEntry>?>(initialValue = null, dir, tick, refreshKey) {
+    LaunchedEffect(searchOpen) {
+        if (searchOpen) {
+            delay(80)
+            runCatching { searchFocus.requestFocus() }
+        } else {
+            query = ""
+        }
+    }
+
+    fun navigateTo(target: File) {
+        if (target == dir) return
+        selection = emptySet()
+        stack = if (target == root) listOf(root) else stack + target
+    }
+
+    fun goUp() {
+        selection = emptySet()
+        if (stack.size > 1) {
+            stack = stack.dropLast(1)
+        } else {
+            onBack()
+        }
+    }
+
+    BackHandler {
+        when {
+            selection.isNotEmpty() -> selection = emptySet()
+            searchOpen -> searchOpen = false
+            stack.size > 1 -> goUp()
+            else -> onBack()
+        }
+    }
+
+    val rawEntries by produceState<List<FileEntry>?>(initialValue = null, dir, tick) {
         value = withContext(Dispatchers.IO) { FileBrowser.list(dir) }
     }
-    val picked = entries.orEmpty().filter { it.file.path in selection }
+
+    val visibleEntries = remember(rawEntries, query, filter, sortField, sortAsc) {
+        val list = rawEntries ?: return@remember null
+        val q = query.trim().lowercase(Locale.getDefault())
+        val filtered = list.filter { e ->
+            filter.matches(e) && (q.isEmpty() || e.name.lowercase(Locale.getDefault()).contains(q))
+        }
+        val cmp = when (sortField) {
+            SortField.Name -> compareBy<FileEntry> { it.name.lowercase(Locale.getDefault()) }
+            SortField.Date -> compareBy<FileEntry> { it.file.lastModified() }
+            SortField.Size -> compareBy<FileEntry> { it.size }
+        }
+        val ordered = if (sortAsc) cmp else cmp.reversed()
+        // Klasörler her zaman üstte kalır
+        filtered.sortedWith(compareByDescending<FileEntry> { it.isDir }.then(ordered))
+    }
+
+    val picked = rawEntries.orEmpty().filter { it.file.path in selection }
     val sendable = picked.filter { !it.isDir }
 
     fun toggle(path: String) {
@@ -122,182 +245,498 @@ fun FileManager(
     }
 
     fun selectAllOrNone() {
-        val all = entries.orEmpty().map { it.file.path }.toSet()
-        selection = if (all.isNotEmpty() && selection.containsAll(all)) emptySet() else all
+        val filesOnly = visibleEntries.orEmpty().filter { !it.isDir }.map { it.file.path }.toSet()
+        val target = filesOnly.ifEmpty { visibleEntries.orEmpty().map { it.file.path }.toSet() }
+        selection = if (target.isNotEmpty() && selection.containsAll(target)) emptySet() else target
     }
 
-    Box(Modifier.fillMaxSize()) {
-        LazyColumn(contentPadding = contentPadding, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            item { header() }
-
-            if (!access) {
-                item {
-                    Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge) {
-                        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Scaffold(
+        containerColor = scheme.background,
+        topBar = {
+            TopAppBar(
+                title = {
+                    Column {
+                        Text(
+                            text = if (selection.isNotEmpty()) {
+                                stringResource(R.string.files_selected_count, selection.size)
+                            } else if (dir == root) {
+                                stringResource(R.string.action_pick_files)
+                            } else {
+                                dir.name
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        if (selection.isEmpty()) {
                             Text(
-                                stringResource(R.string.files_access_needed),
-                                style = MaterialTheme.typography.titleMedium,
+                                text = dir.absolutePath.removePrefix(root.absolutePath).ifEmpty { "/" },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = scheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
-                            Button(onClick = {
-                                if (!FileBrowser.requestAccess(ctx)) {
-                                    Toast.makeText(ctx, ctx.getString(R.string.error_open_settings), Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                },
+                navigationIcon = {
+                    IconButton(onClick = {
+                        if (selection.isNotEmpty()) selection = emptySet() else goUp()
+                    }) {
+                        Icon(
+                            imageVector = if (selection.isNotEmpty()) Icons.Filled.Close else Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = null,
+                        )
+                    }
+                },
+                actions = {
+                    if (selection.isNotEmpty()) {
+                        IconButton(onClick = { deleting = picked }) {
+                            Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.action_delete))
+                        }
+                    }
+                },
+            )
+        },
+    ) { pad ->
+        Box(
+            modifier = Modifier
+                .padding(top = pad.calculateTopPadding())
+                .fillMaxSize(),
+        ) {
+            Column(Modifier.fillMaxSize()) {
+                // Arama çubuğu: sağdaki yuvarlak Arama butonuna basınca açılır
+                AnimatedVisibility(
+                    visible = searchOpen,
+                    enter = expandVertically(spring(dampingRatio = 0.78f, stiffness = 420f)) + fadeIn(),
+                    exit = shrinkVertically(tween(180)) + fadeOut(tween(140)),
+                ) {
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        singleLine = true,
+                        shape = CircleShape,
+                        placeholder = { Text(tr("Dosya veya klasör ara…", "Search files or folders…")) },
+                        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                        trailingIcon = {
+                            IconButton(onClick = {
+                                if (query.isNotEmpty()) query = "" else searchOpen = false
+                            }) {
+                                Icon(Icons.Filled.Close, contentDescription = null)
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp)
+                            .focusRequester(searchFocus),
+                    )
+                }
+
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        start = 16.dp,
+                        end = 16.dp,
+                        top = 6.dp,
+                        bottom = pad.calculateBottomPadding() + if (selection.isNotEmpty()) 172.dp else 110.dp,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (!access) {
+                        item {
+                            Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge) {
+                                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Text(
+                                        stringResource(R.string.files_access_needed),
+                                        style = MaterialTheme.typography.titleMedium,
+                                    )
+                                    Button(onClick = {
+                                        if (!FileBrowser.requestAccess(ctx)) {
+                                            Toast.makeText(ctx, ctx.getString(R.string.error_open_settings), Toast.LENGTH_SHORT).show()
+                                        }
+                                    }) { Text(stringResource(R.string.action_grant_access)) }
                                 }
-                            }) { Text(stringResource(R.string.action_grant_access)) }
+                            }
+                        }
+                    }
+
+                    // Hızlı klasör kısayolları
+                    item {
+                        Row(
+                            Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            listOf(
+                                stringResource(R.string.chip_storage) to root,
+                                stringResource(R.string.chip_downloads) to File(root, "Download"),
+                                "K-Share" to File(root, "Download/K-Share"),
+                                stringResource(R.string.chip_camera) to File(root, "DCIM"),
+                                stringResource(R.string.chip_documents) to File(root, "Documents"),
+                            ).forEach { (label, f) ->
+                                FilterChip(
+                                    selected = dir == f,
+                                    onClick = { navigateTo(f) },
+                                    label = { Text(label) },
+                                )
+                            }
+                        }
+                    }
+
+                    // Aktif filtre / sıralama göstergesi
+                    if (filter != FileFilter.All || sortField != SortField.Name || !sortAsc) {
+                        item {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (filter != FileFilter.All) {
+                                    InputChip(
+                                        selected = true,
+                                        onClick = { filter = FileFilter.All },
+                                        label = { Text(filter.label()) },
+                                        trailingIcon = {
+                                            Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        },
+                                    )
+                                }
+                                if (sortField != SortField.Name || !sortAsc) {
+                                    AssistChip(
+                                        onClick = { showSortSheet = true },
+                                        label = {
+                                            Text(
+                                                "${sortField.label()} · ${if (sortAsc) "↑" else "↓"}",
+                                            )
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    val list = visibleEntries
+                    if (list == null) {
+                        item {
+                            Box(Modifier.fillMaxWidth().padding(vertical = 32.dp), contentAlignment = Alignment.Center) {
+                                LoadingIndicator(Modifier.size(44.dp))
+                            }
+                        }
+                    } else if (list.isEmpty()) {
+                        item {
+                            Text(
+                                text = if (query.isNotBlank() || filter != FileFilter.All) {
+                                    tr("Eşleşen dosya bulunamadı.", "No matching files found.")
+                                } else {
+                                    stringResource(R.string.files_empty_or_no_access)
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = scheme.onSurfaceVariant,
+                                modifier = Modifier.padding(vertical = 24.dp, horizontal = 8.dp),
+                            )
+                        }
+                    } else {
+                        items(list, key = { it.file.path }) { e ->
+                            EntryRow(
+                                e = e,
+                                shape = cookie,
+                                selected = e.file.path in selection,
+                                selecting = selection.isNotEmpty(),
+                                onClick = {
+                                    if (selection.isNotEmpty()) {
+                                        toggle(e.file.path)
+                                    } else if (e.isDir) {
+                                        navigateTo(e.file)
+                                    } else {
+                                        // Tek dokunuş: doğrudan dosyayı seç ve gönderim ekranına dön
+                                        onPickFiles(listOf(Uri.fromFile(e.file)))
+                                    }
+                                },
+                                onLongClick = { toggle(e.file.path) },
+                                onMenu = { actionEntry = e },
+                            )
                         }
                     }
                 }
             }
 
-            item {
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(
-                        stringResource(R.string.chip_storage) to root,
-                        stringResource(R.string.chip_downloads) to File(root, "Download"),
-                        "K-Share" to File(root, "Download/K-Share"),
-                        stringResource(R.string.chip_camera) to File(root, "DCIM"),
-                        stringResource(R.string.chip_documents) to File(root, "Documents"),
-                    ).forEach { (label, f) ->
-                        FilterChip(selected = dir == f, onClick = { dir = f; selection = emptySet() }, label = { Text(label) })
+            // Altta: basılı tutunca zıplayan 2 yuvarlak seçim butonu + 3'lü Floating Bar + Yuvarlak Arama
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .imePadding()
+                    .padding(bottom = 16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                // Çoklu seçim modunda floating barın arkasından zıplayıp üstüne çıkan 2 yuvarlak buton
+                AnimatedVisibility(
+                    visible = selection.isNotEmpty(),
+                    enter = slideInVertically(
+                        animationSpec = spring(dampingRatio = 0.56f, stiffness = 420f),
+                        initialOffsetY = { it },
+                    ) + scaleIn(
+                        animationSpec = spring(dampingRatio = 0.56f, stiffness = 420f),
+                        initialScale = 0.65f,
+                    ) + fadeIn(tween(160)),
+                    exit = slideOutVertically(
+                        animationSpec = tween(160),
+                        targetOffsetY = { it },
+                    ) + scaleOut(tween(140), targetScale = 0.65f) + fadeOut(tween(120)),
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        // Tümünü Seç
+                        Surface(
+                            onClick = { selectAllOrNone() },
+                            shape = CircleShape,
+                            color = scheme.secondaryContainer,
+                            contentColor = scheme.onSecondaryContainer,
+                            shadowElevation = 6.dp,
+                            modifier = Modifier.size(56.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Filled.CheckCircle,
+                                    contentDescription = stringResource(R.string.cd_select_all),
+                                    modifier = Modifier.size(26.dp),
+                                )
+                            }
+                        }
+
+                        // Seçilenleri Gönder (rozetli)
+                        Box {
+                            Surface(
+                                onClick = {
+                                    if (sendable.isEmpty()) {
+                                        Toast.makeText(
+                                            ctx,
+                                            tr("Klasör gönderilemez, dosya seçin.", "Folders cannot be sent, pick files."),
+                                            Toast.LENGTH_SHORT,
+                                        ).show()
+                                    } else {
+                                        onPickFiles(sendable.map { Uri.fromFile(it.file) })
+                                    }
+                                },
+                                shape = CircleShape,
+                                color = scheme.primary,
+                                contentColor = scheme.onPrimary,
+                                shadowElevation = 6.dp,
+                                modifier = Modifier.size(56.dp),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.Send,
+                                        contentDescription = stringResource(R.string.tab_send),
+                                        modifier = Modifier.size(24.dp),
+                                    )
+                                }
+                            }
+                            if (sendable.isNotEmpty()) {
+                                Badge(
+                                    containerColor = scheme.tertiary,
+                                    contentColor = scheme.onTertiary,
+                                    modifier = Modifier.align(Alignment.TopEnd),
+                                ) {
+                                    Text(sendable.size.toString())
+                                }
+                            }
+                        }
                     }
                 }
-            }
-            item {
-                Text(
-                    if (selection.isNotEmpty()) {
-                        stringResource(R.string.files_selected_count, selection.size)
-                    } else {
-                        dir.absolutePath.removePrefix(root.absolutePath).ifEmpty { "/" }
-                    },
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
 
-            if (dir != root) {
-                item {
-                    Card(
-                        onClick = { dir = dir.parentFile ?: root; selection = emptySet() },
-                        shape = MaterialTheme.shapes.large,
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { Text(stringResource(R.string.files_parent_folder), Modifier.padding(16.dp)) }
-                }
-            }
+                // 3'lü birleşik Floating Tab Bar (Filtrele | Sırala | Diğer Uygulama) + Sağda Yuvarlak Arama
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = scheme.surfaceContainerHigh,
+                        tonalElevation = 6.dp,
+                        shadowElevation = 8.dp,
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            ToolbarPillButton(
+                                active = filter != FileFilter.All,
+                                label = tr("Filtrele", "Filter"),
+                                icon = { tint -> FilterGlyph(18.dp, tint) },
+                                onClick = { showFilterSheet = true },
+                            )
+                            ToolbarPillButton(
+                                active = sortField != SortField.Name || !sortAsc,
+                                label = tr("Sırala", "Sort"),
+                                icon = { tint -> SortGlyph(18.dp, tint) },
+                                onClick = { showSortSheet = true },
+                            )
+                            ToolbarPillButton(
+                                active = false,
+                                label = tr("Diğer", "Apps"),
+                                icon = { tint -> ExternalAppsGlyph(18.dp, tint) },
+                                onClick = onExternalPicker,
+                            )
+                        }
+                    }
 
-            val list = entries
-            if (list == null) {
-                item { LoadingIndicator(Modifier.size(40.dp)) }
-            } else if (list.isEmpty()) {
-                item { Text(stringResource(R.string.files_empty_or_no_access), style = MaterialTheme.typography.bodyMedium) }
-            } else {
-                items(list, key = { it.file.path }) { e ->
-                    EntryRow(
-                        e,
-                        cookie,
-                        selected = e.file.path in selection,
-                        selecting = selection.isNotEmpty(),
-                        onToggle = { toggle(e.file.path) },
-                        onOpenDir = { dir = e.file },
-                        onSend = { vm.setSelected(listOf(Uri.fromFile(e.file))) },
-                        onDelete = { deleting = listOf(e) },
-                        onRename = { renaming = e },
+                    // Sağda ayrı yuvarlak floating Arama butonu
+                    val searchBg by animateColorAsState(
+                        targetValue = if (searchOpen) scheme.primary else scheme.primaryContainer,
+                        animationSpec = tween(200),
+                        label = "searchFabBg",
                     )
+                    val searchFg by animateColorAsState(
+                        targetValue = if (searchOpen) scheme.onPrimary else scheme.onPrimaryContainer,
+                        animationSpec = tween(200),
+                        label = "searchFabFg",
+                    )
+                    Surface(
+                        onClick = { searchOpen = !searchOpen },
+                        shape = CircleShape,
+                        color = searchBg,
+                        contentColor = searchFg,
+                        shadowElevation = 8.dp,
+                        modifier = Modifier.size(58.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (searchOpen) Icons.Filled.Close else Icons.Filled.Search,
+                                contentDescription = tr("Ara", "Search"),
+                                modifier = Modifier.size(24.dp),
+                            )
+                        }
+                    }
                 }
             }
-            item { Spacer(Modifier.height(88.dp)) }
         }
+    }
 
-        SelectionBarPop(
-            visible = selection.isNotEmpty(),
-            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 20.dp),
-        ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                Box {
-                    FilledIconButton(onClick = { menu = true }, modifier = Modifier.size(56.dp)) {
-                        Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.cd_options))
-                    }
-                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.action_send_kshare_count, sendable.size)) },
-                            enabled = sendable.isNotEmpty(),
-                            onClick = {
-                                menu = false
-                                vm.setSelected(sendable.map { Uri.fromFile(it.file) })
-                                selection = emptySet()
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.action_delete_count, picked.size)) },
-                            onClick = { menu = false; deleting = picked },
-                        )
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.action_clear_selection)) },
-                            onClick = { menu = false; selection = emptySet() },
-                        )
-                    }
-                }
-                FilledTonalIconButton(onClick = { selectAllOrNone() }, modifier = Modifier.size(56.dp)) {
-                    Icon(Icons.Filled.CheckCircle, contentDescription = stringResource(R.string.cd_select_all))
-                }
-            }
-        }
+    // --- M3 Expressive Modal Bottom Sheets ---
+
+    if (showFilterSheet) {
+        FilterSheet(
+            current = filter,
+            onSelect = { filter = it; showFilterSheet = false },
+            onDismiss = { showFilterSheet = false },
+        )
+    }
+
+    if (showSortSheet) {
+        SortSheet(
+            field = sortField,
+            ascending = sortAsc,
+            onApply = { f, asc ->
+                sortField = f
+                sortAsc = asc
+                showSortSheet = false
+            },
+            onDismiss = { showSortSheet = false },
+        )
+    }
+
+    actionEntry?.let { e ->
+        FileActionSheet(
+            e = e,
+            onOpen = {
+                actionEntry = null
+                FileActions.open(ctx, e.file)?.let { Toast.makeText(ctx, it, Toast.LENGTH_LONG).show() }
+            },
+            onShare = {
+                actionEntry = null
+                FileActions.share(ctx, e.file)?.let { Toast.makeText(ctx, it, Toast.LENGTH_SHORT).show() }
+            },
+            onSend = {
+                actionEntry = null
+                onPickFiles(listOf(Uri.fromFile(e.file)))
+            },
+            onRename = {
+                actionEntry = null
+                renaming = e
+            },
+            onDelete = {
+                actionEntry = null
+                deleting = listOf(e)
+            },
+            onDismiss = { actionEntry = null },
+        )
     }
 
     deleting?.let { items ->
-        AlertDialog(
-            onDismissRequest = { deleting = null },
-            title = {
-                Text(
-                    if (items.size == 1) stringResource(R.string.delete_confirm_single)
-                    else stringResource(R.string.delete_confirm_multi, items.size),
-                )
-            },
-            text = {
-                Text(
-                    if (items.size == 1) items[0].name
-                    else stringResource(R.string.delete_confirm_multi_body),
-                )
-            },
-            confirmButton = {
-                Button(onClick = {
-                    when (val r = FileBrowser.deleteMany(ctx, items.map { it.file })) {
-                        DeleteResult.Done -> {
-                            selection = emptySet()
-                            tick++
-                        }
-                        DeleteResult.Failed ->
-                            Toast.makeText(ctx, ctx.getString(R.string.error_delete_failed), Toast.LENGTH_SHORT).show()
-                        is DeleteResult.NeedsConsent ->
-                            consent.launch(IntentSenderRequest.Builder(r.sender).build())
+        DeleteConfirmSheet(
+            items = items,
+            onConfirm = {
+                when (val r = FileBrowser.deleteMany(ctx, items.map { it.file })) {
+                    DeleteResult.Done -> {
+                        selection = emptySet()
+                        tick++
                     }
-                    deleting = null
-                }) { Text(stringResource(R.string.action_delete)) }
+                    DeleteResult.Failed ->
+                        Toast.makeText(ctx, ctx.getString(R.string.error_delete_failed), Toast.LENGTH_SHORT).show()
+                    is DeleteResult.NeedsConsent ->
+                        consent.launch(IntentSenderRequest.Builder(r.sender).build())
+                }
+                deleting = null
             },
-            dismissButton = {
-                TextButton(onClick = { deleting = null }) { Text(stringResource(R.string.action_cancel)) }
-            },
+            onDismiss = { deleting = null },
         )
     }
 
     renaming?.let { e ->
-        var text by remember(e) { mutableStateOf(e.name) }
-        AlertDialog(
-            onDismissRequest = { renaming = null },
-            title = { Text(stringResource(R.string.action_rename)) },
-            text = { OutlinedTextField(value = text, onValueChange = { text = it }, singleLine = true) },
-            confirmButton = {
-                Button(onClick = {
-                    if (!FileBrowser.rename(e.file, text.trim())) {
-                        Toast.makeText(ctx, ctx.getString(R.string.error_rename_failed), Toast.LENGTH_SHORT).show()
-                    }
-                    renaming = null
-                    tick++
-                }) { Text(stringResource(R.string.action_save)) }
+        RenameSheet(
+            entry = e,
+            onSave = { newName ->
+                if (!FileBrowser.rename(e.file, newName)) {
+                    Toast.makeText(ctx, ctx.getString(R.string.error_rename_failed), Toast.LENGTH_SHORT).show()
+                }
+                renaming = null
+                tick++
             },
-            dismissButton = {
-                TextButton(onClick = { renaming = null }) { Text(stringResource(R.string.action_cancel)) }
-            },
+            onDismiss = { renaming = null },
         )
+    }
+}
+
+@Composable
+private fun ToolbarPillButton(
+    active: Boolean,
+    label: String,
+    icon: @Composable (Color) -> Unit,
+    onClick: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val bg by animateColorAsState(
+        targetValue = if (active) scheme.secondaryContainer else Color.Transparent,
+        animationSpec = tween(180),
+        label = "pillBg",
+    )
+    val fg by animateColorAsState(
+        targetValue = if (active) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+        animationSpec = tween(180),
+        label = "pillFg",
+    )
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = bg,
+        contentColor = fg,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 13.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            icon(fg)
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1,
+            )
+        }
     }
 }
 
@@ -307,22 +746,12 @@ private fun EntryRow(
     shape: Shape,
     selected: Boolean,
     selecting: Boolean,
-    onToggle: () -> Unit,
-    onOpenDir: () -> Unit,
-    onSend: () -> Unit,
-    onDelete: () -> Unit,
-    onRename: () -> Unit,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    onMenu: () -> Unit,
 ) {
-    val ctx = LocalContext.current
     val scheme = MaterialTheme.colorScheme
-    var menu by remember { mutableStateOf(false) }
-    val isApk = e.name.endsWith(".apk", ignoreCase = true)
-
-    fun open() {
-        FileActions.open(ctx, e.file)?.let { Toast.makeText(ctx, it, Toast.LENGTH_LONG).show() }
-    }
-
-    val rowShape = MaterialTheme.shapes.large
+    val rowShape = RoundedCornerShape(20.dp)
     Surface(
         shape = rowShape,
         color = if (selected) scheme.secondaryContainer else scheme.surfaceContainer,
@@ -330,59 +759,32 @@ private fun EntryRow(
             .fillMaxWidth()
             .clip(rowShape)
             .combinedClickable(
-                onClick = {
-                    if (selecting) onToggle() else if (e.isDir) onOpenDir() else open()
-                },
-                onLongClick = onToggle,
+                onClick = onClick,
+                onLongClick = onLongClick,
             ),
     ) {
         Row(
-            Modifier.padding(start = 14.dp, top = 8.dp, bottom = 8.dp, end = 2.dp),
+            Modifier.padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             FileAvatar(e, shape, selected)
             Column(Modifier.weight(1f)) {
-                Text(e.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
-                    if (e.isDir) stringResource(R.string.file_folder) else FileStore.sizeText(e.size),
+                    text = e.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = if (e.isDir) stringResource(R.string.file_folder) else FileStore.sizeText(e.size),
                     style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant,
                 )
             }
             if (!selecting) {
-                Box {
-                    IconButton(onClick = { menu = true }) {
-                        Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.cd_menu))
-                    }
-                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                        if (!e.isDir) {
-                            DropdownMenuItem(
-                                text = {
-                                    Text(stringResource(if (isApk) R.string.action_install else R.string.action_open))
-                                },
-                                onClick = { menu = false; open() },
-                            )
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.action_share)) },
-                                onClick = {
-                                    menu = false
-                                    FileActions.share(ctx, e.file)?.let { Toast.makeText(ctx, it, Toast.LENGTH_SHORT).show() }
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.action_send_kshare)) },
-                                onClick = { menu = false; onSend() },
-                            )
-                        }
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.action_rename)) },
-                            onClick = { menu = false; onRename() },
-                        )
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.action_delete)) },
-                            onClick = { menu = false; onDelete() },
-                        )
-                    }
+                IconButton(onClick = onMenu) {
+                    Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.cd_menu))
                 }
             } else {
                 Spacer(Modifier.size(12.dp))
@@ -401,7 +803,7 @@ private fun FileAvatar(e: FileEntry, shape: Shape, selected: Boolean) {
         e.file.path,
     ) {
         if (!e.isDir && value == null) {
-            delay(120)
+            delay(100)
             value = Thumbs.loadAsync(ctx, uri, e.name, 128)
         }
     }
@@ -429,11 +831,432 @@ private fun FileAvatar(e: FileEntry, shape: Shape, selected: Boolean) {
             Text(
                 e.name.substringAfterLast('.', "?").take(4).uppercase(),
                 style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
                 color = onContainer,
             )
         }
     }
 }
+
+// ---------- M3 Expressive Bottom Sheet Bileşenleri ----------
+
+private fun segShape(pos: SheetSegPos): RoundedCornerShape = when (pos) {
+    SheetSegPos.Single -> RoundedCornerShape(22.dp)
+    SheetSegPos.Top -> RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 6.dp, bottomEnd = 6.dp)
+    SheetSegPos.Middle -> RoundedCornerShape(6.dp)
+    SheetSegPos.Bottom -> RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomStart = 22.dp, bottomEnd = 22.dp)
+}
+
+@Composable
+private fun SheetOptionRow(
+    title: String,
+    pos: SheetSegPos,
+    selected: Boolean = false,
+    destructive: Boolean = false,
+    trailing: (@Composable () -> Unit)? = null,
+    onClick: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val shape = segShape(pos)
+    val bg = when {
+        destructive -> scheme.errorContainer.copy(alpha = 0.55f)
+        selected -> scheme.secondaryContainer
+        else -> scheme.surfaceContainerHigh
+    }
+    val fg = when {
+        destructive -> scheme.onErrorContainer
+        selected -> scheme.onSecondaryContainer
+        else -> scheme.onSurface
+    }
+    Surface(
+        shape = shape,
+        color = bg,
+        contentColor = fg,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .clickable(onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                modifier = Modifier.weight(1f),
+            )
+            if (trailing != null) {
+                trailing()
+            } else if (selected) {
+                Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(20.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun FileActionSheet(
+    e: FileEntry,
+    onOpen: () -> Unit,
+    onShare: () -> Unit,
+    onSend: () -> Unit,
+    onRename: () -> Unit,
+    onDelete: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val isPkg = FileActions.isInstallable(e.name)
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
+        containerColor = scheme.surfaceContainerLow,
+        dragHandle = { BottomSheetDefaults.DragHandle() },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 24.dp),
+        ) {
+            Text(
+                text = e.name,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = if (e.isDir) stringResource(R.string.file_folder) else FileStore.sizeText(e.size),
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
+            Spacer(Modifier.height(16.dp))
+
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                if (!e.isDir) {
+                    SheetOptionRow(
+                        title = stringResource(R.string.action_send_kshare),
+                        pos = SheetSegPos.Top,
+                        selected = true,
+                        trailing = { Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(20.dp)) },
+                        onClick = onSend,
+                    )
+                    SheetOptionRow(
+                        title = stringResource(if (isPkg) R.string.action_install else R.string.action_open),
+                        pos = SheetSegPos.Middle,
+                        onClick = onOpen,
+                    )
+                    SheetOptionRow(
+                        title = stringResource(R.string.action_share),
+                        pos = SheetSegPos.Middle,
+                        trailing = { Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(20.dp)) },
+                        onClick = onShare,
+                    )
+                    SheetOptionRow(
+                        title = stringResource(R.string.action_rename),
+                        pos = SheetSegPos.Middle,
+                        trailing = { Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(20.dp)) },
+                        onClick = onRename,
+                    )
+                    SheetOptionRow(
+                        title = stringResource(R.string.action_delete),
+                        pos = SheetSegPos.Bottom,
+                        destructive = true,
+                        trailing = { Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(20.dp)) },
+                        onClick = onDelete,
+                    )
+                } else {
+                    SheetOptionRow(
+                        title = stringResource(R.string.action_rename),
+                        pos = SheetSegPos.Top,
+                        trailing = { Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(20.dp)) },
+                        onClick = onRename,
+                    )
+                    SheetOptionRow(
+                        title = stringResource(R.string.action_delete),
+                        pos = SheetSegPos.Bottom,
+                        destructive = true,
+                        trailing = { Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(20.dp)) },
+                        onClick = onDelete,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FilterSheet(
+    current: FileFilter,
+    onSelect: (FileFilter) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val all = FileFilter.entries
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
+        containerColor = scheme.surfaceContainerLow,
+        dragHandle = { BottomSheetDefaults.DragHandle() },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 24.dp),
+        ) {
+            Text(
+                text = tr("Dosya türüne göre filtrele", "Filter by file type"),
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+            )
+            Spacer(Modifier.height(12.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                all.forEachIndexed { idx, f ->
+                    val pos = when (idx) {
+                        0 -> SheetSegPos.Top
+                        all.lastIndex -> SheetSegPos.Bottom
+                        else -> SheetSegPos.Middle
+                    }
+                    SheetOptionRow(
+                        title = f.label(),
+                        pos = pos,
+                        selected = f == current,
+                        onClick = { onSelect(f) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SortSheet(
+    field: SortField,
+    ascending: Boolean,
+    onApply: (SortField, Boolean) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var selField by remember { mutableStateOf(field) }
+    var selAsc by remember { mutableStateOf(ascending) }
+    val all = SortField.entries
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
+        containerColor = scheme.surfaceContainerLow,
+        dragHandle = { BottomSheetDefaults.DragHandle() },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 24.dp),
+        ) {
+            Text(
+                text = tr("Sıralama", "Sort by"),
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+            )
+            Spacer(Modifier.height(12.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                all.forEachIndexed { idx, f ->
+                    val pos = when (idx) {
+                        0 -> SheetSegPos.Top
+                        all.lastIndex -> SheetSegPos.Bottom
+                        else -> SheetSegPos.Middle
+                    }
+                    SheetOptionRow(
+                        title = f.label(),
+                        pos = pos,
+                        selected = f == selField,
+                        onClick = { selField = f },
+                    )
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                FilterChip(
+                    selected = selAsc,
+                    onClick = { selAsc = true },
+                    label = { Text(tr("Artan (A→Z / Küçük)", "Ascending")) },
+                    modifier = Modifier.weight(1f),
+                )
+                FilterChip(
+                    selected = !selAsc,
+                    onClick = { selAsc = false },
+                    label = { Text(tr("Azalan (Z→A / Yeni)", "Descending")) },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Spacer(Modifier.height(18.dp))
+            Button(
+                onClick = { onApply(selField, selAsc) },
+                shape = CircleShape,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp),
+            ) {
+                Text(tr("Uygula", "Apply"), fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
+
+@Composable
+private fun RenameSheet(
+    entry: FileEntry,
+    onSave: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var text by remember(entry) { mutableStateOf(entry.name) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
+        containerColor = scheme.surfaceContainerLow,
+        dragHandle = { BottomSheetDefaults.DragHandle() },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .imePadding()
+                .navigationBarsPadding()
+                .padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 24.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.action_rename),
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(Modifier.height(14.dp))
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it },
+                singleLine = true,
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(20.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                FilledTonalButton(
+                    onClick = onDismiss,
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(52.dp),
+                ) {
+                    Text(stringResource(R.string.action_cancel), fontWeight = FontWeight.SemiBold)
+                }
+                Button(
+                    onClick = { onSave(text.trim()) },
+                    enabled = text.trim().isNotEmpty(),
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .weight(1.3f)
+                        .height(52.dp),
+                ) {
+                    Text(stringResource(R.string.action_save), fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DeleteConfirmSheet(
+    items: List<FileEntry>,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
+        containerColor = scheme.surfaceContainerLow,
+        dragHandle = { BottomSheetDefaults.DragHandle() },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 24.dp),
+        ) {
+            Text(
+                text = if (items.size == 1) stringResource(R.string.delete_confirm_single)
+                else stringResource(R.string.delete_confirm_multi, items.size),
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = if (items.size == 1) items[0].name else stringResource(R.string.delete_confirm_multi_body),
+                style = MaterialTheme.typography.bodyMedium,
+                color = scheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(22.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                FilledTonalButton(
+                    onClick = onDismiss,
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(52.dp),
+                ) {
+                    Text(stringResource(R.string.action_cancel), fontWeight = FontWeight.SemiBold)
+                }
+                Button(
+                    onClick = onConfirm,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = scheme.error,
+                        contentColor = scheme.onError,
+                    ),
+                    modifier = Modifier
+                        .weight(1.3f)
+                        .height(52.dp),
+                ) {
+                    Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(stringResource(R.string.action_delete), fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
+}
+
+// ---------- Özel M3 Vektör İkonları ----------
 
 @Composable
 private fun FolderGlyph(glyphSize: Dp, color: Color) {
@@ -447,12 +1270,59 @@ private fun FolderGlyph(glyphSize: Dp, color: Color) {
 }
 
 @Composable
-private fun SelectionBarPop(
-    visible: Boolean,
-    modifier: Modifier = Modifier,
-    enter: EnterTransition = fadeIn() + scaleIn(initialScale = 0.4f),
-    exit: ExitTransition = fadeOut() + scaleOut(targetScale = 0.4f),
-    content: @Composable () -> Unit,
-) {
-    AnimatedVisibility(visible = visible, modifier = modifier, enter = enter, exit = exit) { content() }
+private fun FilterGlyph(glyphSize: Dp, color: Color) {
+    Canvas(Modifier.size(glyphSize)) {
+        val w = size.width
+        val h = size.height
+        val sw = w * 0.11f
+        drawLine(color, Offset(w * 0.14f, h * 0.28f), Offset(w * 0.86f, h * 0.28f), sw, StrokeCap.Round)
+        drawLine(color, Offset(w * 0.26f, h * 0.52f), Offset(w * 0.74f, h * 0.52f), sw, StrokeCap.Round)
+        drawLine(color, Offset(w * 0.40f, h * 0.76f), Offset(w * 0.60f, h * 0.76f), sw, StrokeCap.Round)
+    }
+}
+
+@Composable
+private fun SortGlyph(glyphSize: Dp, color: Color) {
+    Canvas(Modifier.size(glyphSize)) {
+        val w = size.width
+        val h = size.height
+        val sw = w * 0.105f
+        val st = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        // Yukarı ok
+        drawLine(color, Offset(w * 0.32f, h * 0.78f), Offset(w * 0.32f, h * 0.22f), sw, StrokeCap.Round)
+        drawPath(
+            Path().apply {
+                moveTo(w * 0.16f, h * 0.38f)
+                lineTo(w * 0.32f, h * 0.22f)
+                lineTo(w * 0.48f, h * 0.38f)
+            },
+            color,
+            style = st,
+        )
+        // Aşağı ok
+        drawLine(color, Offset(w * 0.68f, h * 0.22f), Offset(w * 0.68f, h * 0.78f), sw, StrokeCap.Round)
+        drawPath(
+            Path().apply {
+                moveTo(w * 0.52f, h * 0.62f)
+                lineTo(w * 0.68f, h * 0.78f)
+                lineTo(w * 0.84f, h * 0.62f)
+            },
+            color,
+            style = st,
+        )
+    }
+}
+
+@Composable
+private fun ExternalAppsGlyph(glyphSize: Dp, color: Color) {
+    Canvas(Modifier.size(glyphSize)) {
+        val w = size.width
+        val h = size.height
+        val cell = w * 0.34f
+        val r = CornerRadius(w * 0.08f, w * 0.08f)
+        drawRoundRect(color, Offset(w * 0.12f, h * 0.12f), Size(cell, cell), r)
+        drawRoundRect(color, Offset(w * 0.54f, h * 0.12f), Size(cell, cell), r)
+        drawRoundRect(color, Offset(w * 0.12f, h * 0.54f), Size(cell, cell), r)
+        drawRoundRect(color, Offset(w * 0.54f, h * 0.54f), Size(cell, cell), r)
+    }
 }
