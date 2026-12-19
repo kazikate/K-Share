@@ -22,8 +22,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.shrinkHorizontally
-import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
@@ -570,15 +568,15 @@ fun FileManager(
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    // Yükseklik sabit: arama açılıp kapanınca bar kalınlaşmaz.
+                    // Yükseklik sabit (ana ekrandaki barla aynı): arama açılıp kapanınca kalınlaşmaz.
                     HorizontalFloatingToolbar(
                         expanded = false,
                         colors = FloatingToolbarDefaults.standardFloatingToolbarColors(),
                         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
                         modifier = Modifier
                             .weight(1f, fill = searchOpen)
-                            .height(56.dp)
-                            .border(1.dp, scheme.outline.copy(alpha = 0.5f), CircleShape),
+                            .height(54.dp)
+                            .border(1.2.dp, scheme.outlineVariant, CircleShape),
                     ) {
                         AnimatedContent(
                             targetState = searchOpen,
@@ -592,7 +590,7 @@ fun FileManager(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(48.dp)
+                                        .height(44.dp)
                                         .padding(horizontal = 12.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -626,7 +624,6 @@ fun FileManager(
                                 }
                             } else {
                                 Row(
-                                    modifier = Modifier.height(48.dp),
                                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
@@ -978,12 +975,11 @@ private fun SpringCircleButton(
 }
 
 @Composable
-internal fun ToolbarPillButton(
+private fun ToolbarPillButton(
     active: Boolean,
     label: String,
     icon: @Composable (Color) -> Unit,
     onClick: () -> Unit,
-    showLabel: Boolean = true,
 ) {
     val scheme = MaterialTheme.colorScheme
     val motion = MaterialTheme.motionScheme
@@ -1021,23 +1017,15 @@ internal fun ToolbarPillButton(
         Row(
             modifier = Modifier.padding(horizontal = 13.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             icon(fg)
-            AnimatedVisibility(
-                visible = showLabel,
-                enter = expandHorizontally(spring(dampingRatio = 0.8f, stiffness = 420f)) + fadeIn(),
-                exit = shrinkHorizontally(spring(dampingRatio = 0.8f, stiffness = 520f)) + fadeOut(),
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                        maxLines = 1,
-                    )
-                }
-            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1,
+            )
         }
     }
 }
