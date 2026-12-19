@@ -1,25 +1,32 @@
-@file:OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalMaterial3Api::class)
+@file:OptIn(
+    ExperimentalMaterial3ExpressiveApi::class,
+    ExperimentalMaterial3Api::class,
+    ExperimentalFoundationApi::class,
+)
 
 package com.kshare.phone
 
-import android.app.Activity
+import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas as AndroidCanvas
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.provider.MediaStore
 import android.widget.Toast
-import androidx.activity.BackEventCompat
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -33,759 +40,938 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.*
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import com.kshare.core.DeleteResult
 import com.kshare.core.FileActions
+import com.kshare.core.FileBrowser
+import com.kshare.core.FileEntry
 import com.kshare.core.FileStore
-import com.kshare.core.IncomingRequest
-import com.kshare.core.KSharePermissions
-import com.kshare.core.KShareViewModel
-import com.kshare.core.Peer
-import com.kshare.core.ShareState
-import com.kshare.core.Stage
-import com.kshare.core.Tab
-import com.kshare.core.TransferItem
-import com.kshare.core.WifiHelper
+import com.kshare.core.Thumbs
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.util.Locale
-import kotlin.math.abs
-import kotlin.math.roundToInt
-import kotlinx.coroutines.CancellationException
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
-private enum class TransferSegPos { Single, Top, Middle, Bottom }
+private enum class FileFilter { All, Images, Videos, Audio, Documents, Apks }
+private enum class SortField { Name, Date, Size }
+private enum class SheetSegPos { Single, Top, Middle, Bottom }
 
-private fun homeTr(trText: String, enText: String): String =
+private data class ExternalPickerApp(
+    val packageName: String,
+    val activityName: String,
+    val label: String,
+    val icon: Bitmap?,
+    val intent: Intent,
+)
+
+private fun tr(trText: String, enText: String): String =
     if (Locale.getDefault().language == "tr") trText else enText
 
+private fun FileFilter.matches(e: FileEntry): Boolean {
+    if (this == FileFilter.All || e.isDir) return true
+    val ext = e.name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+    return when (this) {
+        FileFilter.All -> true
+        FileFilter.Images -> ext in setOf("jpg", "jpeg", "png", "webp", "gif", "heic", "heif", "bmp", "svg")
+        FileFilter.Videos -> ext in setOf("mp4", "mkv", "mov", "avi", "webm", "3gp", "m4v")
+        FileFilter.Audio -> ext in setOf("mp3", "m4a", "wav", "flac", "ogg", "opus", "aac")
+        FileFilter.Documents -> ext in setOf("pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "md", "csv", "zip", "rar", "7z")
+        FileFilter.Apks -> ext in setOf("apk", "apks", "xapk", "apkm")
+    }
+}
+
+private fun FileFilter.label(): String = when (this) {
+    FileFilter.All -> tr("Tümü", "All")
+    FileFilter.Images -> tr("Görseller", "Images")
+    FileFilter.Videos -> tr("Videolar", "Videos")
+    FileFilter.Audio -> tr("Ses", "Audio")
+    FileFilter.Documents -> tr("Belgeler & Arşiv", "Docs & Archives")
+    FileFilter.Apks -> tr("Uygulamalar (APK)", "Apps (APK)")
+}
+
+private fun SortField.label(): String = when (this) {
+    SortField.Name -> tr("Ada göre", "Name")
+    SortField.Date -> tr("Tarihe göre", "Date")
+    SortField.Size -> tr("Boyuta göre", "Size")
+}
+
 @Composable
-fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {}) {
+fun FileManager(
+    onPickFiles: (List<Uri>) -> Unit,
+    onLaunchExternal: (Intent) -> Unit,
+    onBack: () -> Unit,
+) {
     val ctx = LocalContext.current
+    val scheme = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
-    val state by vm.state.collectAsStateWithLifecycle()
-    val selected by vm.selected.collectAsStateWithLifecycle()
-    val rawTab by vm.tab.collectAsStateWithLifecycle()
-    val tab = if (rawTab == Tab.Files) Tab.Send else rawTab
-    val deviceName by vm.deviceNameFlow.collectAsStateWithLifecycle()
+    val root = remember { FileBrowser.root }
+    val cookie = MaterialShapes.Cookie9Sided.toShape()
     val hazeState = remember { HazeState() }
+    val barColor = if (scheme.background.luminance() < 0.5f) Color.Black else scheme.background
 
-    // 10 dakika boyunca arka planda aktif kalabilen yerel web sunucusu
-    val webServer = remember { LocalWebServer(ctx.applicationContext) }
-    val webState by webServer.state.collectAsStateWithLifecycle()
-    DisposableEffect(Unit) {
-        onDispose { webServer.stop() }
+    var access by remember { mutableStateOf(FileBrowser.hasAllFilesAccess()) }
+    var stack by remember { mutableStateOf(listOf(root)) }
+    val dir = stack.last()
+
+    var tick by remember { mutableIntStateOf(0) }
+    var selection by remember { mutableStateOf(setOf<String>()) }
+    var zipping by remember { mutableStateOf(false) }
+    val dirCache = remember { mutableStateMapOf<String, List<FileEntry>>() }
+
+    var searchOpen by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    var filter by remember { mutableStateOf(FileFilter.All) }
+    var sortField by remember { mutableStateOf(SortField.Name) }
+    var sortAsc by remember { mutableStateOf(true) }
+
+    var showFilterSheet by remember { mutableStateOf(false) }
+    var showSortSheet by remember { mutableStateOf(false) }
+    var showExternalSheet by remember { mutableStateOf(false) }
+    var actionEntry by remember { mutableStateOf<FileEntry?>(null) }
+    var deleting by remember { mutableStateOf<List<FileEntry>?>(null) }
+    var renaming by remember { mutableStateOf<FileEntry?>(null) }
+
+    val searchFocus = remember { FocusRequester() }
+
+    val consent = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
+        selection = emptySet()
+        tick++
     }
 
-    LaunchedEffect(Unit) { onReady() }
-    LaunchedEffect(rawTab) {
-        if (rawTab == Tab.Files) vm.setTab(Tab.Send)
+    LifecycleResumeEffect(Unit) {
+        access = FileBrowser.hasAllFilesAccess()
+        tick++
+        onPauseOrDispose { }
     }
 
-    var showName by remember { mutableStateOf(false) }
-    var showSettings by remember { mutableStateOf(false) }
-    var showFilePicker by remember { mutableStateOf(false) }
-    var showAppPicker by remember { mutableStateOf(false) }
-    var showWebShare by remember { mutableStateOf(false) }
-    var fabMenuOpen by remember { mutableStateOf(false) }
-
-    val view = LocalView.current
-    DisposableEffect(showFilePicker, showAppPicker, showSettings, showWebShare, settings.keepScreenOn) {
-        view.keepScreenOn = settings.keepScreenOn && !showFilePicker && !showAppPicker && !showSettings
-        onDispose { view.keepScreenOn = false }
+    LaunchedEffect(dir, tick) {
+        val loaded = withContext(Dispatchers.IO) { FileBrowser.list(dir) }
+        dirCache[dir.path] = loaded.orEmpty()
     }
 
-    BackHandler(enabled = fabMenuOpen && !showFilePicker && !showAppPicker && !showSettings && !showWebShare) {
-        fabMenuOpen = false
-    }
-
-    val backProgress = remember { Animatable(0f) }
-    var backEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
-
-    PredictiveBackHandler(enabled = showSettings && !showName && !showFilePicker && !showAppPicker) { progress ->
-        try {
-            progress.collect { event ->
-                backEdge = event.swipeEdge
-                val raw = event.progress.coerceIn(0f, 1f)
-                val eased = 1f - (1f - raw) * (1f - raw)
-                backProgress.snapTo(eased)
-            }
-            showSettings = false
-        } catch (_: CancellationException) {
-            backProgress.animateTo(0f, spring(dampingRatio = 0.72f, stiffness = 520f))
-        }
-    }
-    LaunchedEffect(showSettings) {
-        if (!showSettings) backProgress.snapTo(0f)
-    }
-
-    LaunchedEffect(state.incoming, settings.autoAccept) {
-        if (settings.autoAccept && state.incoming != null) vm.accept()
-    }
-
-    var chosen by remember { mutableStateOf<Peer?>(null) }
-    var timedOut by remember { mutableStateOf(false) }
-    var searchKey by remember { mutableIntStateOf(0) }
-    var refreshing by remember { mutableStateOf(false) }
-
-    var granted by remember { mutableStateOf(KSharePermissions.granted(ctx)) }
-    val permLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions(),
-    ) { granted = KSharePermissions.granted(ctx) }
-
-    var pendingPeer by remember { mutableStateOf<Peer?>(null) }
-    var pendingWebShare by remember { mutableStateOf(false) }
-
-    fun applyPickedUris(uris: List<Uri>) {
-        val peer = pendingPeer
-        val openWeb = pendingWebShare
-        pendingPeer = null
-        pendingWebShare = false
-        if (uris.isNotEmpty()) {
-            vm.setSelected(uris)
-            if (openWeb) {
-                if (!webServer.state.value.running) {
-                    webServer.start(uris, allowUploads = true, durationSeconds = 600)
-                } else {
-                    webServer.updateSharedUris(uris)
-                }
-                showWebShare = true
-            } else if (peer != null) {
-                val live = vm.state.value.peers.firstOrNull {
-                    it.id == peer.id || (it.name == peer.name && it.isWatch == peer.isWatch)
-                }
-                if (live != null) {
-                    chosen = live
-                    vm.sendTo(live)
-                }
-            }
+    LaunchedEffect(searchOpen) {
+        if (searchOpen) {
+            delay(100)
+            runCatching { searchFocus.requestFocus() }
+        } else {
+            query = ""
         }
     }
 
-    val externalPicker = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult(),
-    ) { res ->
-        val data = res.data
-        val uris = if (res.resultCode == Activity.RESULT_OK && data != null) pickedUris(data) else emptyList()
-        applyPickedUris(uris)
+    fun navigateTo(target: File) {
+        if (target == dir) return
+        selection = emptySet()
+        stack = if (target == root) listOf(root) else stack + target
     }
 
-    fun launchGalleryOrImages() {
-        val gallery = Intent(Intent.ACTION_PICK, MediaStore.Images.Media.EXTERNAL_CONTENT_URI).apply {
-            type = "image/*"
-            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-        }
-        val launched = runCatching {
-            externalPicker.launch(gallery)
-            true
-        }.getOrDefault(false)
-        if (!launched) {
-            val fallback = Intent(Intent.ACTION_GET_CONTENT).apply {
-                type = "image/*"
-                addCategory(Intent.CATEGORY_OPENABLE)
-                putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-            }
-            externalPicker.launch(Intent.createChooser(fallback, ctx.getString(R.string.action_pick_files)))
+    fun goUp() {
+        selection = emptySet()
+        if (stack.size > 1) {
+            stack = stack.dropLast(1)
+        } else {
+            onBack()
         }
     }
 
-    fun launchMusicPicker() {
-        val audio = Intent(Intent.ACTION_GET_CONTENT).apply {
-            type = "audio/*"
-            addCategory(Intent.CATEGORY_OPENABLE)
-            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-        }
-        externalPicker.launch(Intent.createChooser(audio, homeTr("Müzik seç", "Pick music")))
-    }
-
-    LaunchedEffect(Unit) { if (!granted) permLauncher.launch(KSharePermissions.required()) }
-    LaunchedEffect(granted, tab) {
-        if (granted) {
-            if (tab == Tab.Send) vm.startSending() else vm.startReceiving()
-        }
-    }
-    LaunchedEffect(searchKey, tab) {
-        timedOut = false
-        if (tab == Tab.Send) {
-            delay(10_000)
-            if (vm.state.value.peers.isEmpty()) timedOut = true
+    BackHandler(enabled = !zipping) {
+        when {
+            selection.isNotEmpty() -> selection = emptySet()
+            searchOpen -> searchOpen = false
+            stack.size > 1 -> goUp()
+            else -> onBack()
         }
     }
 
-    val phase = when {
-        state.stage == Stage.Done -> Phase.Done
-        state.stage == Stage.Connecting -> Phase.Connecting
-        state.stage == Stage.Transferring -> if (state.transfers.isEmpty()) Phase.Connecting else Phase.Sending
-        state.peers.isNotEmpty() -> Phase.Found
-        timedOut -> Phase.NotFound
-        else -> Phase.Searching
-    }
-
-    LaunchedEffect(state.error, phase, tab) {
-        if (tab == Tab.Send && state.error == null && phase == Phase.Found && chosen != null) {
-            chosen = null
+    fun sendEntries(entries: List<FileEntry>) {
+        if (entries.isEmpty() || zipping) return
+        val hasDir = entries.any { it.isDir }
+        if (!hasDir) {
+            onPickFiles(entries.map { Uri.fromFile(it.file) })
+            return
         }
-    }
-    val holdingError = tab == Tab.Send && state.error != null && chosen != null && phase == Phase.Found
-
-    fun restartSearch() {
-        chosen = null
-        vm.startSending()
-        searchKey++
-    }
-
-    fun refresh() {
-        if (state.stage == Stage.Connecting || state.stage == Stage.Transferring) return
+        zipping = true
         scope.launch {
-            refreshing = true
-            when (tab) {
-                Tab.Send -> restartSearch()
-                Tab.Receive -> vm.startReceiving()
-                Tab.Files -> Unit
+            val uris = withContext(Dispatchers.IO) {
+                entries.mapNotNull { entry ->
+                    if (entry.isDir) zipFolderToCache(ctx, entry.file) else Uri.fromFile(entry.file)
+                }
             }
-            delay(900)
-            refreshing = false
+            zipping = false
+            if (uris.isNotEmpty()) {
+                onPickFiles(uris)
+            } else {
+                Toast.makeText(
+                    ctx,
+                    tr("Klasör boş veya sıkıştırılamadı.", "Folder is empty or could not be zipped."),
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
         }
     }
 
-    val barVisible = tab == Tab.Send && selected.isNotEmpty() && !fabMenuOpen &&
-        (phase == Phase.Searching || phase == Phase.NotFound || phase == Phase.Found)
-    val cancelVisible = (tab == Tab.Send && (phase == Phase.Connecting || phase == Phase.Sending)) ||
-        (tab == Tab.Receive && state.stage == Stage.Transferring &&
-            (state.transfers.isEmpty() || state.transfers.any { !it.finished }))
-
-    LaunchedEffect(cancelVisible) {
-        if (cancelVisible) fabMenuOpen = false
+    fun computeVisible(source: List<FileEntry>?): List<FileEntry>? {
+        val list = source ?: return null
+        val q = query.trim().lowercase(Locale.getDefault())
+        val filtered = list.filter { e ->
+            filter.matches(e) && (q.isEmpty() || e.name.lowercase(Locale.getDefault()).contains(q))
+        }
+        val cmp = when (sortField) {
+            SortField.Name -> compareBy<FileEntry> { it.name.lowercase(Locale.getDefault()) }
+            SortField.Date -> compareBy<FileEntry> { it.file.lastModified() }
+            SortField.Size -> compareBy<FileEntry> { it.size }
+        }
+        val ordered = if (sortAsc) cmp else cmp.reversed()
+        return filtered.sortedWith(compareByDescending<FileEntry> { it.isDir }.then(ordered))
     }
 
-    val motion = MaterialTheme.motionScheme
-    val scheme = MaterialTheme.colorScheme
+    val rawEntries = dirCache[dir.path]
+    val visibleEntries = remember(rawEntries, query, filter, sortField, sortAsc) {
+        computeVisible(rawEntries)
+    }
 
-    Box(Modifier.fillMaxSize()) {
-        Scaffold(
-            modifier = Modifier
-                .fillMaxSize()
-                .hazeSource(state = hazeState),
-            topBar = {
-                LargeFlexibleTopAppBar(
-                    title = { Text("K-Share") },
-                    subtitle = {
-                        AnimatedContent(
-                            targetState = tab,
-                            transitionSpec = {
-                                (fadeIn(motion.fastEffectsSpec()) + slideInVertically(motion.fastSpatialSpec()) { it / 3 }) togetherWith
-                                    (fadeOut(motion.fastEffectsSpec()) + slideOutVertically(motion.fastSpatialSpec()) { -it / 3 })
+    val picked = rawEntries.orEmpty().filter { it.file.path in selection }
+    val allVisiblePaths = visibleEntries.orEmpty().map { it.file.path }.toSet()
+    val allSelected = allVisiblePaths.isNotEmpty() && selection.containsAll(allVisiblePaths)
+
+    fun toggle(path: String) {
+        selection = if (path in selection) selection - path else selection + path
+    }
+
+    fun selectAllOrNone() {
+        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        selection = if (allSelected) emptySet() else allVisiblePaths
+    }
+
+    val quickFolders = remember(root) {
+        listOf(
+            R.string.chip_storage to root,
+            R.string.chip_downloads to File(root, "Download"),
+            null to File(root, "Download/K-Share"),
+            R.string.chip_camera to File(root, "DCIM"),
+            R.string.chip_documents to File(root, "Documents"),
+        )
+    }
+
+    Scaffold(
+        containerColor = scheme.background,
+        topBar = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .frostedBar(
+                        hazeState = hazeState,
+                        color = barColor,
+                        strength = 1f,
+                        tintAlpha = 0.58f,
+                        blurRadius = 26.dp,
+                        progressive = true,
+                    ),
+            ) {
+                TopAppBar(
+                    title = {
+                        val titleKey = Triple(selection.size, dir == root, dir.name)
+                        Column(modifier = Modifier.padding(start = 6.dp)) {
+                            AnimatedContent(
+                                targetState = titleKey,
+                                transitionSpec = {
+                                    val countUp = targetState.first >= initialState.first
+                                    val slideSpec = spring<IntOffset>(dampingRatio = 0.78f, stiffness = 460f)
+                                    val fadeSpec = motion.fastEffectsSpec<Float>()
+                                    if (countUp) {
+                                        (slideInVertically(slideSpec) { it / 2 } + fadeIn(fadeSpec)) togetherWith
+                                            (slideOutVertically(slideSpec) { -it / 2 } + fadeOut(fadeSpec))
+                                    } else {
+                                        (slideInVertically(slideSpec) { -it / 2 } + fadeIn(fadeSpec)) togetherWith
+                                            (slideOutVertically(slideSpec) { it / 2 } + fadeOut(fadeSpec))
+                                    }
+                                },
+                                label = "fileManagerTitle",
+                            ) { (selCount, isRoot, dirName) ->
+                                Text(
+                                    text = when {
+                                        selCount > 0 -> stringResource(R.string.files_selected_count, selCount)
+                                        isRoot -> stringResource(R.string.action_pick_files)
+                                        else -> dirName
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+
+                            AnimatedVisibility(
+                                visible = selection.isEmpty(),
+                                enter = expandVertically(motion.fastSpatialSpec()) + fadeIn(motion.fastEffectsSpec()),
+                                exit = shrinkVertically(motion.fastSpatialSpec()) + fadeOut(motion.fastEffectsSpec()),
+                            ) {
+                                Text(
+                                    text = dir.absolutePath.removePrefix(root.absolutePath).ifEmpty { "/" },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = scheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    },
+                    navigationIcon = {
+                        FilledTonalIconButton(
+                            enabled = !zipping,
+                            onClick = {
+                                if (selection.isNotEmpty()) selection = emptySet() else goUp()
                             },
-                            label = "subtitleSwitch",
-                        ) { activeTab ->
-                            Text(
-                                when (activeTab) {
-                                    Tab.Send -> stringResource(R.string.subtitle_send)
-                                    Tab.Receive -> stringResource(R.string.subtitle_receive)
-                                    Tab.Files -> stringResource(R.string.subtitle_send)
+                            modifier = Modifier.padding(start = 8.dp),
+                        ) {
+                            AnimatedContent(
+                                targetState = selection.isNotEmpty(),
+                                transitionSpec = {
+                                    (scaleIn(spring(dampingRatio = 0.6f, stiffness = 420f), initialScale = 0.65f) +
+                                        fadeIn(motion.fastEffectsSpec())) togetherWith
+                                        (scaleOut(motion.fastSpatialSpec(), targetScale = 0.65f) +
+                                            fadeOut(motion.fastEffectsSpec()))
+                                },
+                                label = "navIconSwitch",
+                            ) { selectingNow ->
+                                Icon(
+                                    imageVector = if (selectingNow) Icons.Filled.Close else Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = stringResource(R.string.cd_back),
+                                )
+                            }
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = Color.Transparent,
+                        scrolledContainerColor = Color.Transparent,
+                    ),
+                )
+
+                // Sabit M3 Expressive hızlı klasör kartları
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    quickFolders.forEach { (resId, folder) ->
+                        val label = if (resId != null) stringResource(resId) else "K-Share"
+                        ExpressiveFolderChip(
+                            label = label,
+                            selected = dir == folder,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                navigateTo(folder)
+                            },
+                        )
+                    }
+                }
+
+                // Aktif filtre / sıralama rozetleri
+                AnimatedVisibility(
+                    visible = filter != FileFilter.All || sortField != SortField.Name || !sortAsc,
+                    enter = expandVertically(motion.fastSpatialSpec()) + fadeIn(motion.fastEffectsSpec()),
+                    exit = shrinkVertically(motion.fastSpatialSpec()) + fadeOut(motion.fastEffectsSpec()),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 16.dp, bottom = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (filter != FileFilter.All) {
+                            InputChip(
+                                selected = true,
+                                onClick = { filter = FileFilter.All },
+                                label = { Text(filter.label()) },
+                                trailingIcon = {
+                                    Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(16.dp))
                                 },
                             )
                         }
-                    },
-                    actions = {
-                        // Sadece dosya seçildiğinde (veya 10 dakikalık sunucu aktifken) görünür
-                        AnimatedVisibility(
-                            visible = selected.isNotEmpty() || webState.running,
-                            enter = scaleIn(spring(dampingRatio = 0.65f, stiffness = 420f), initialScale = 0.7f) +
-                                fadeIn(motion.fastEffectsSpec()),
-                            exit = scaleOut(motion.fastSpatialSpec(), targetScale = 0.7f) +
-                                fadeOut(motion.fastEffectsSpec()),
-                        ) {
-                            FilledTonalIconButton(
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    fabMenuOpen = false
-                                    showWebShare = true
-                                },
-                                colors = if (webState.running) {
-                                    IconButtonDefaults.filledTonalIconButtonColors(
-                                        containerColor = scheme.primaryContainer,
-                                        contentColor = scheme.onPrimaryContainer,
-                                    )
-                                } else {
-                                    IconButtonDefaults.filledTonalIconButtonColors()
-                                },
-                                modifier = Modifier.padding(end = 4.dp),
-                            ) {
-                                QrCodeGlyph(20.dp, LocalContentColor.current)
-                            }
+                        if (sortField != SortField.Name || !sortAsc) {
+                            AssistChip(
+                                onClick = { showSortSheet = true },
+                                label = { Text("${sortField.label()} · ${if (sortAsc) "↑" else "↓"}") },
+                            )
                         }
-                        FilledTonalIconButton(
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                fabMenuOpen = false
-                                showSettings = true
-                            },
-                            modifier = Modifier.padding(end = 8.dp),
-                        ) {
-                            Icon(Icons.Filled.Settings, contentDescription = stringResource(R.string.settings_title))
-                        }
-                    },
-                )
-            },
-        ) { pad ->
-            Box(
+                    }
+                }
+            }
+        },
+    ) { pad ->
+        Box(modifier = Modifier.fillMaxSize()) {
+            AnimatedContent(
+                targetState = stack,
                 modifier = Modifier
-                    .padding(top = pad.calculateTopPadding())
-                    .fillMaxSize(),
-            ) {
-                PullToRefreshBox(
-                    isRefreshing = refreshing,
-                    onRefresh = { refresh() },
-                    modifier = Modifier.fillMaxSize(),
-                ) {
-                    AnimatedContent(
-                        targetState = tab,
-                        transitionSpec = {
-                            val toReceive = targetState == Tab.Receive
-                            val slideSpec = spring<IntOffset>(dampingRatio = 0.72f, stiffness = 380f)
-                            val fadeSpec = motion.defaultEffectsSpec<Float>()
-                            if (toReceive) {
-                                (slideInHorizontally(slideSpec) { it / 4 } + fadeIn(fadeSpec)) togetherWith
-                                    (slideOutHorizontally(slideSpec) { -it / 4 } + fadeOut(fadeSpec))
-                            } else {
-                                (slideInHorizontally(slideSpec) { -it / 4 } + fadeIn(fadeSpec)) togetherWith
-                                    (slideOutHorizontally(slideSpec) { it / 4 } + fadeOut(fadeSpec))
-                            }
-                        },
-                        label = "tabContentSwitch",
-                    ) { activeTab ->
-                        BoxWithConstraints(Modifier.fillMaxSize()) {
-                            val minStageHeight = maxHeight * 0.68f
-                            LazyColumn(
-                                modifier = Modifier.fillMaxSize(),
-                                contentPadding = PaddingValues(
-                                    start = 16.dp,
-                                    end = 16.dp,
-                                    top = 8.dp,
-                                    bottom = pad.calculateBottomPadding() + if (barVisible) 224.dp else 116.dp,
-                                ),
-                                verticalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                if (!granted) {
-                                    item {
-                                        Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge) {
-                                            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                                Text(
-                                                    stringResource(R.string.permission_nearby_needed),
-                                                    style = MaterialTheme.typography.titleMedium,
-                                                )
-                                                Button(onClick = { permLauncher.launch(KSharePermissions.required()) }) {
-                                                    Text(stringResource(R.string.action_grant_permission))
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                    .fillMaxSize()
+                    .hazeSource(state = hazeState),
+                transitionSpec = {
+                    val forward = targetState.size >= initialState.size
+                    val slideSpec = spring<IntOffset>(dampingRatio = 0.78f, stiffness = 420f)
+                    val fadeSpec = motion.fastEffectsSpec<Float>()
+                    if (forward) {
+                        (slideInHorizontally(slideSpec) { it / 4 } + fadeIn(fadeSpec)) togetherWith
+                            (slideOutHorizontally(slideSpec) { -it / 4 } + fadeOut(fadeSpec))
+                    } else {
+                        (slideInHorizontally(slideSpec) { -it / 4 } + fadeIn(fadeSpec)) togetherWith
+                            (slideOutHorizontally(slideSpec) { it / 4 } + fadeOut(fadeSpec))
+                    }
+                },
+                label = "folderTransition",
+            ) { currentStack ->
+                val activeDir = currentStack.last()
+                val list = remember(dirCache[activeDir.path], query, filter, sortField, sortAsc) {
+                    computeVisible(dirCache[activeDir.path])
+                }
 
-                                if (activeTab == Tab.Send) {
-                                    item {
-                                        PeerStage(
-                                            phase = phase,
-                                            peers = state.peers,
-                                            chosen = chosen,
-                                            progress = state.overall,
-                                            sentCount = state.sentCount,
-                                            needsFiles = selected.isEmpty(),
-                                            error = state.error,
-                                            holdingError = holdingError,
-                                            onPeer = { p ->
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                if (selected.isEmpty()) {
-                                                    pendingPeer = p
-                                                    fabMenuOpen = true
-                                                } else {
-                                                    chosen = p
-                                                    vm.sendTo(p)
-                                                }
-                                            },
-                                            onRetry = { restartSearch() },
-                                            modifier = Modifier.fillMaxWidth().heightIn(min = minStageHeight),
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        start = 16.dp,
+                        end = 16.dp,
+                        top = pad.calculateTopPadding() + 8.dp,
+                        bottom = pad.calculateBottomPadding() + if (selection.isNotEmpty()) 176.dp else 112.dp,
+                    ),
+                ) {
+                    if (!access) {
+                        item {
+                            Card(
+                                Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                                shape = MaterialTheme.shapes.extraLarge,
+                            ) {
+                                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Text(
+                                        stringResource(R.string.files_access_needed),
+                                        style = MaterialTheme.typography.titleMedium,
+                                    )
+                                    Button(onClick = {
+                                        if (!FileBrowser.requestAccess(ctx)) {
+                                            Toast.makeText(ctx, ctx.getString(R.string.error_open_settings), Toast.LENGTH_SHORT).show()
+                                        }
+                                    }) { Text(stringResource(R.string.action_grant_access)) }
+                                }
+                            }
+                        }
+                    }
+
+                    if (list != null && list.isEmpty()) {
+                        item {
+                            Text(
+                                text = if (query.isNotBlank() || filter != FileFilter.All) {
+                                    tr("Eşleşen dosya bulunamadı.", "No matching files found.")
+                                } else {
+                                    stringResource(R.string.files_empty_or_no_access)
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = scheme.onSurfaceVariant,
+                                modifier = Modifier.padding(vertical = 24.dp, horizontal = 8.dp),
+                            )
+                        }
+                    } else if (list != null) {
+                        itemsIndexed(list, key = { _, e -> e.file.path }) { idx, e ->
+                            val isSel = e.file.path in selection
+                            val prevSel = idx > 0 && list[idx - 1].file.path in selection
+                            val nextSel = idx < list.lastIndex && list[idx + 1].file.path in selection
+                            EntryRow(
+                                e = e,
+                                shape = cookie,
+                                isFirst = idx == 0,
+                                selected = isSel,
+                                prevSelected = prevSel,
+                                nextSelected = nextSel,
+                                selecting = selection.isNotEmpty(),
+                                onClick = {
+                                    if (zipping) return@EntryRow
+                                    if (selection.isNotEmpty()) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        toggle(e.file.path)
+                                    } else if (e.isDir) {
+                                        navigateTo(e.file)
+                                    } else {
+                                        onPickFiles(listOf(Uri.fromFile(e.file)))
+                                    }
+                                },
+                                onLongClick = {
+                                    if (zipping) return@EntryRow
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    toggle(e.file.path)
+                                },
+                                onMenu = { if (!zipping) actionEntry = e },
+                            )
+                        }
+                    }
+                }
+            }
+
+            BottomFadeScrim(Modifier.align(Alignment.BottomCenter).imePadding())
+
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .imePadding()
+                    .padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                AnimatedVisibility(
+                    visible = selection.isNotEmpty(),
+                    enter = slideInVertically(spring(dampingRatio = 0.48f, stiffness = 380f)) { it } +
+                        scaleIn(spring(dampingRatio = 0.48f, stiffness = 380f), initialScale = 0.55f) +
+                        fadeIn(motion.fastEffectsSpec()),
+                    exit = slideOutVertically(motion.fastSpatialSpec()) { it } +
+                        scaleOut(motion.fastSpatialSpec(), targetScale = 0.55f) +
+                        fadeOut(motion.fastEffectsSpec()),
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        val selAllBg by animateColorAsState(
+                            targetValue = if (allSelected) scheme.primaryContainer else scheme.secondaryContainer,
+                            animationSpec = motion.fastEffectsSpec(),
+                            label = "selAllBg",
+                        )
+                        val selAllFg by animateColorAsState(
+                            targetValue = if (allSelected) scheme.onPrimaryContainer else scheme.onSecondaryContainer,
+                            animationSpec = motion.fastEffectsSpec(),
+                            label = "selAllFg",
+                        )
+                        SpringCircleButton(
+                            onClick = { if (!zipping) selectAllOrNone() },
+                            containerColor = selAllBg,
+                            contentColor = selAllFg,
+                            border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.6f)),
+                            size = 56.dp,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.CheckCircle,
+                                contentDescription = stringResource(R.string.cd_select_all),
+                                modifier = Modifier.size(26.dp),
+                            )
+                        }
+
+                        // Sil: ortada
+                        SpringCircleButton(
+                            onClick = { if (!zipping) deleting = picked },
+                            containerColor = scheme.errorContainer,
+                            contentColor = scheme.onErrorContainer,
+                            border = BorderStroke(1.dp, scheme.error.copy(alpha = 0.28f)),
+                            size = 56.dp,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Delete,
+                                contentDescription = stringResource(R.string.action_delete),
+                                modifier = Modifier.size(24.dp),
+                            )
+                        }
+
+                        // Gönder: dosya + klasörleri (otomatik ZIP) gönderir
+                        Box {
+                            SpringCircleButton(
+                                onClick = { sendEntries(picked) },
+                                containerColor = scheme.primary,
+                                contentColor = scheme.onPrimary,
+                                size = 56.dp,
+                            ) {
+                                if (zipping) {
+                                    LoadingIndicator(Modifier.size(26.dp), color = scheme.onPrimary)
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.Send,
+                                        contentDescription = stringResource(R.string.tab_send),
+                                        modifier = Modifier.size(24.dp),
+                                    )
+                                }
+                            }
+                            if (!zipping && picked.isNotEmpty()) {
+                                Badge(
+                                    containerColor = scheme.tertiary,
+                                    contentColor = scheme.onTertiary,
+                                    modifier = Modifier.align(Alignment.TopEnd),
+                                ) {
+                                    Text(picked.size.toString())
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // M3 Expressive Frosted Glass HorizontalFloatingToolbar + Sağda Arama/Kapatma FAB'ı
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    HorizontalFloatingToolbar(
+                        expanded = false,
+                        colors = FloatingToolbarColors(
+                            toolbarContainerColor = Color.Transparent,
+                            toolbarContentColor = scheme.onSurface,
+                            fabContainerColor = scheme.primaryContainer,
+                            fabContentColor = scheme.onPrimaryContainer,
+                        ),
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                        modifier = Modifier
+                            .weight(1f, fill = searchOpen)
+                            .height(54.dp)
+                            .clip(CircleShape)
+                            .frostedBar(
+                                hazeState = hazeState,
+                                color = scheme.surfaceContainerHigh,
+                                strength = 1f,
+                                tintAlpha = 0.56f,
+                                blurRadius = 20.dp,
+                            )
+                            .border(1.2.dp, scheme.outlineVariant.copy(alpha = 0.78f), CircleShape),
+                    ) {
+                        AnimatedContent(
+                            targetState = searchOpen,
+                            transitionSpec = {
+                                (scaleIn(spring(dampingRatio = 0.56f, stiffness = 400f), initialScale = 0.88f) + fadeIn(motion.fastEffectsSpec())) togetherWith
+                                    (scaleOut(motion.fastSpatialSpec(), targetScale = 0.88f) + fadeOut(motion.fastEffectsSpec()))
+                            },
+                            label = "toolbarSearchMorph",
+                        ) { isSearch ->
+                            if (isSearch) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(44.dp)
+                                        .padding(horizontal = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Search,
+                                        contentDescription = null,
+                                        tint = scheme.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                    Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                                        if (query.isEmpty()) {
+                                            Text(
+                                                text = tr("Dosya ara…", "Search files…"),
+                                                style = MaterialTheme.typography.bodyLarge,
+                                                color = scheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                            )
+                                        }
+                                        BasicTextField(
+                                            value = query,
+                                            onValueChange = { query = it },
+                                            singleLine = true,
+                                            textStyle = MaterialTheme.typography.bodyLarge.copy(color = scheme.onSurface),
+                                            cursorBrush = SolidColor(scheme.primary),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .focusRequester(searchFocus),
                                         )
                                     }
-                                    if (state.isSlow && (phase == Phase.Connecting || phase == Phase.Sending)) {
-                                        item { SlowHint() }
-                                    }
-                                    if (phase == Phase.Done) {
-                                        item {
-                                            Button(onClick = { restartSearch() }, modifier = Modifier.fillMaxWidth()) {
-                                                Text(stringResource(R.string.action_new_transfer))
-                                            }
-                                        }
-                                    }
-                                } else {
-                                    state.error?.let { err ->
-                                        item { Text(err, color = MaterialTheme.colorScheme.error) }
-                                    }
-                                    receiveItems(state, deviceName)
+                                }
+                            } else {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    ToolbarPillButton(
+                                        active = filter != FileFilter.All,
+                                        label = tr("Filtrele", "Filter"),
+                                        icon = { tint -> FilterGlyph(18.dp, tint) },
+                                        onClick = { showFilterSheet = true },
+                                    )
+                                    ToolbarPillButton(
+                                        active = sortField != SortField.Name || !sortAsc,
+                                        label = tr("Sırala", "Sort"),
+                                        icon = { tint -> SortGlyph(18.dp, tint) },
+                                        onClick = { showSortSheet = true },
+                                    )
+                                    ToolbarPillButton(
+                                        active = false,
+                                        label = tr("Diğer", "Other"),
+                                        icon = { tint -> ExternalAppsGlyph(18.dp, tint) },
+                                        onClick = { showExternalSheet = true },
+                                    )
                                 }
                             }
                         }
                     }
-                }
 
-                BottomFadeScrim(Modifier.align(Alignment.BottomCenter))
+                    Spacer(Modifier.width(10.dp))
 
-                AnimatedVisibility(
-                    visible = barVisible,
-                    enter = slideInVertically(spring(dampingRatio = 0.56f, stiffness = 380f)) { it / 2 } + fadeIn(motion.fastEffectsSpec()),
-                    exit = slideOutVertically(motion.fastSpatialSpec()) { it / 2 } + fadeOut(motion.fastEffectsSpec()),
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .navigationBarsPadding()
-                        .padding(bottom = 96.dp),
-                ) {
-                    SelectedBar(
-                        uris = selected,
-                        onRemove = vm::remove,
-                        onClear = vm::clearSelected,
+                    val searchBg by animateColorAsState(
+                        targetValue = if (searchOpen) scheme.errorContainer else scheme.primaryContainer,
+                        animationSpec = motion.fastEffectsSpec(),
+                        label = "searchFabBg",
                     )
-                }
-            }
-        }
-
-        // FAB menüsü açıkken üst K-Share başlığı dâhil TÜM EKRANI kaplayan Frosted Glass + hafif karartı
-        AnimatedVisibility(
-            visible = fabMenuOpen,
-            enter = fadeIn(tween(200)),
-            exit = fadeOut(tween(160)),
-            modifier = Modifier.fillMaxSize(),
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .frostedBar(
-                        hazeState = hazeState,
-                        color = scheme.scrim,
-                        strength = 1f,
-                        tintAlpha = 0.28f,
-                        blurRadius = 20.dp,
+                    val searchFg by animateColorAsState(
+                        targetValue = if (searchOpen) scheme.onErrorContainer else scheme.onPrimaryContainer,
+                        animationSpec = motion.fastEffectsSpec(),
+                        label = "searchFabFg",
                     )
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = { fabMenuOpen = false },
-                    ),
-            )
-        }
-
-        // Alt kontrol katmanı: Tam ekran frosted glass katmanının ÜSTÜNDE net ve tıklanabilir kalır
-        BoxWithConstraints(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .navigationBarsPadding(),
-        ) {
-            val density = LocalDensity.current
-            var toolbarW by remember { mutableStateOf(210.dp) }
-            var boxRightWin by remember { mutableFloatStateOf(0f) }
-            var menuShiftPx by remember { mutableFloatStateOf(0f) }
-            val textMeasurer = rememberTextMeasurer()
-            val cancelText = stringResource(R.string.action_cancel)
-            val cancelStyle = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
-            val fabExpandedW = remember(cancelText, cancelStyle, density) {
-                with(density) { textMeasurer.measure(cancelText, cancelStyle).size.width.toDp() } + 78.dp
-            }
-            val groupW = toolbarW + 12.dp + fabExpandedW
-            val centeredStart = (maxWidth - (toolbarW + 12.dp + 66.dp)) / 2
-            val fitStart = maxWidth - 16.dp - groupW
-            val startPad = minOf(centeredStart, fitStart).coerceAtLeast(16.dp)
-
-            if (!cancelVisible) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(start = startPad, bottom = 14.dp)
-                        .widthIn(min = groupW)
-                        .onGloballyPositioned { c ->
-                            boxRightWin = c.positionInWindow().x + c.size.width
-                        },
-                ) {
-                    FloatingActionButtonMenu(
-                        expanded = fabMenuOpen,
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .offset { IntOffset(menuShiftPx.roundToInt(), 0) },
-                        button = { Spacer(Modifier.size(66.dp)) },
+                    val searchCorner by animateDpAsState(
+                        targetValue = if (searchOpen) 18.dp else 30.dp,
+                        animationSpec = spring(dampingRatio = 0.5f, stiffness = 400f),
+                        label = "searchFabCorner",
+                    )
+                    FloatingActionButton(
+                        onClick = { searchOpen = !searchOpen },
+                        shape = RoundedCornerShape(searchCorner.coerceAtLeast(0.dp)),
+                        containerColor = searchBg,
+                        contentColor = searchFg,
+                        modifier = Modifier.size(60.dp),
                     ) {
-                        FloatingActionButtonMenuItem(
-                            modifier = Modifier.onGloballyPositioned { c ->
-                                if (fabMenuOpen && c.size.width > 0 && boxRightWin > 0f) {
-                                    val right = c.positionInWindow().x + c.size.width
-                                    val d = boxRightWin - right
-                                    if (abs(d) > 0.5f) menuShiftPx += d
-                                }
+                        AnimatedContent(
+                            targetState = searchOpen,
+                            transitionSpec = {
+                                (scaleIn(spring(dampingRatio = 0.5f, stiffness = 420f), initialScale = 0.55f) + fadeIn(motion.fastEffectsSpec())) togetherWith
+                                    (scaleOut(motion.fastSpatialSpec(), targetScale = 0.55f) + fadeOut(motion.fastEffectsSpec()))
                             },
-                            onClick = {
-                                fabMenuOpen = false
-                                pendingPeer = null
-                                pendingWebShare = true
-                                showFilePicker = true
-                            },
-                            text = { Text(homeTr("Web / QR Paylaş", "Web / QR Share")) },
-                            icon = { QrCodeGlyph(20.dp, LocalContentColor.current) },
-                        )
-                        FloatingActionButtonMenuItem(
-                            onClick = { fabMenuOpen = false; showAppPicker = true },
-                            text = { Text(homeTr("Uygulamalar (APK)", "Apps (APK)")) },
-                            icon = { AppsGridGlyph(20.dp, LocalContentColor.current) },
-                        )
-                        FloatingActionButtonMenuItem(
-                            onClick = { fabMenuOpen = false; launchMusicPicker() },
-                            text = { Text(homeTr("Müzik", "Music")) },
-                            icon = { MusicNoteGlyph(20.dp, LocalContentColor.current) },
-                        )
-                        FloatingActionButtonMenuItem(
-                            onClick = { fabMenuOpen = false; launchGalleryOrImages() },
-                            text = { Text(homeTr("Görseller", "Images")) },
-                            icon = { ImageGlyph(20.dp, LocalContentColor.current) },
-                        )
-                        FloatingActionButtonMenuItem(
-                            onClick = { fabMenuOpen = false; showFilePicker = true },
-                            text = { Text(homeTr("Dosyalar", "Files")) },
-                            icon = { FolderMenuGlyph(20.dp, LocalContentColor.current) },
-                        )
+                            label = "searchIconMorph",
+                        ) { open ->
+                            Icon(
+                                imageVector = if (open) Icons.Filled.Close else Icons.Filled.Search,
+                                contentDescription = tr("Ara", "Search"),
+                                modifier = Modifier.size(24.dp),
+                            )
+                        }
                     }
                 }
             }
+        }
+    }
 
-            Row(
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(start = startPad, bottom = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                HomeFloatingToolbar(
-                    tab = tab,
-                    hazeState = hazeState,
-                    onTabChange = {
-                        if (it != tab) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        fabMenuOpen = false
-                        vm.setTab(it)
-                    },
-                    modifier = Modifier.onSizeChanged { toolbarW = with(density) { it.width.toDp() } },
-                )
-                ExtendedActionFab(
-                    expanded = cancelVisible || fabMenuOpen,
-                    expandedWidth = fabExpandedW,
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        if (cancelVisible) {
-                            chosen = null
-                            vm.cancel()
-                        } else {
-                            pendingPeer = null
-                            fabMenuOpen = !fabMenuOpen
+    if (showFilterSheet) {
+        FilterSheet(
+            current = filter,
+            onSelect = { filter = it; showFilterSheet = false },
+            onDismiss = { showFilterSheet = false },
+        )
+    }
+
+    if (showSortSheet) {
+        SortSheet(
+            field = sortField,
+            ascending = sortAsc,
+            onApply = { f, asc ->
+                sortField = f
+                sortAsc = asc
+                showSortSheet = false
+            },
+            onDismiss = { showSortSheet = false },
+        )
+    }
+
+    if (showExternalSheet) {
+        ExternalAppsSheet(
+            onLaunch = { intent ->
+                showExternalSheet = false
+                onLaunchExternal(intent)
+            },
+            onDismiss = { showExternalSheet = false },
+        )
+    }
+
+    actionEntry?.let { e ->
+        FileActionSheet(
+            e = e,
+            onOpen = {
+                actionEntry = null
+                if (ApkBundleInstaller.isBundle(e.name)) {
+                    scope.launch {
+                        ApkBundleInstaller.installFile(ctx, e.file)?.let { err ->
+                            Toast.makeText(ctx, err, Toast.LENGTH_LONG).show()
                         }
-                    },
-                )
-            }
-        }
+                    }
+                } else {
+                    FileActions.open(ctx, e.file)?.let { Toast.makeText(ctx, it, Toast.LENGTH_LONG).show() }
+                }
+            },
+            onShare = {
+                actionEntry = null
+                FileActions.share(ctx, e.file)?.let { Toast.makeText(ctx, it, Toast.LENGTH_SHORT).show() }
+            },
+            onSend = {
+                actionEntry = null
+                sendEntries(listOf(e))
+            },
+            onRename = {
+                actionEntry = null
+                renaming = e
+            },
+            onDelete = {
+                actionEntry = null
+                deleting = listOf(e)
+            },
+            onDismiss = { actionEntry = null },
+        )
+    }
 
-        if (showWebShare) {
-            WebShareSheet(
-                server = webServer,
-                uris = selected,
-                onDismiss = { showWebShare = false },
-            )
-        }
+    deleting?.let { items ->
+        DeleteConfirmSheet(
+            items = items,
+            onConfirm = {
+                when (val r = FileBrowser.deleteMany(ctx, items.map { it.file })) {
+                    DeleteResult.Done -> {
+                        selection = emptySet()
+                        tick++
+                    }
+                    DeleteResult.Failed ->
+                        Toast.makeText(ctx, ctx.getString(R.string.error_delete_failed), Toast.LENGTH_SHORT).show()
+                    is DeleteResult.NeedsConsent ->
+                        consent.launch(IntentSenderRequest.Builder(r.sender).build())
+                }
+                deleting = null
+            },
+            onDismiss = { deleting = null },
+        )
+    }
 
-        state.incoming?.let { req ->
-            IncomingSheet(
-                req = req,
-                onAccept = vm::accept,
-                onDecline = vm::decline,
-            )
-        }
-
-        AnimatedVisibility(
-            visible = showFilePicker,
-            enter = slideInVertically(spring(dampingRatio = 0.76f, stiffness = 380f)) { it / 5 } + fadeIn(motion.fastEffectsSpec()),
-            exit = slideOutVertically(motion.fastSpatialSpec()) { it / 5 } + fadeOut(motion.fastEffectsSpec()),
-        ) {
-            FileManager(
-                onPickFiles = { uris ->
-                    showFilePicker = false
-                    applyPickedUris(uris)
-                },
-                onLaunchExternal = { intent ->
-                    showFilePicker = false
-                    runCatching { externalPicker.launch(intent) }
-                },
-                onBack = {
-                    pendingPeer = null
-                    pendingWebShare = false
-                    showFilePicker = false
-                },
-            )
-        }
-
-        AnimatedVisibility(
-            visible = showAppPicker,
-            enter = slideInVertically(spring(dampingRatio = 0.76f, stiffness = 380f)) { it / 5 } + fadeIn(motion.fastEffectsSpec()),
-            exit = slideOutVertically(motion.fastSpatialSpec()) { it / 5 } + fadeOut(motion.fastEffectsSpec()),
-        ) {
-            AppPicker(
-                onPickApks = { uris ->
-                    showAppPicker = false
-                    applyPickedUris(uris)
-                },
-                onBack = {
-                    pendingPeer = null
-                    pendingWebShare = false
-                    showAppPicker = false
-                },
-            )
-        }
-
-        AnimatedVisibility(
-            visible = showSettings,
-            enter = slideInHorizontally(motion.defaultSpatialSpec()) { it } + fadeIn(motion.fastEffectsSpec()),
-            exit = slideOutHorizontally(motion.fastSpatialSpec()) { it } + fadeOut(motion.fastEffectsSpec()),
-        ) {
-            val p = backProgress.value
-            val dir = if (backEdge == BackEventCompat.EDGE_RIGHT) -1f else 1f
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        val sc = 1f - p * 0.14f
-                        scaleX = sc
-                        scaleY = sc
-                        translationX = dir * p * 76.dp.toPx()
-                        shape = RoundedCornerShape((p * 36f).dp)
-                        clip = p > 0.001f
-                    },
-            ) {
-                SettingsScreen(
-                    settings = settings,
-                    deviceName = deviceName,
-                    permissionsGranted = granted,
-                    onEditName = { showName = true },
-                    onBack = { showSettings = false },
-                )
-            }
-        }
-
-        if (showName) {
-            NameSheet(
-                current = deviceName,
-                onSave = { vm.setDeviceName(it); showName = false },
-                onReset = { vm.resetDeviceName(); showName = false },
-                onDismiss = { showName = false },
-            )
-        }
+    renaming?.let { e ->
+        RenameSheet(
+            entry = e,
+            onSave = { newName ->
+                if (!FileBrowser.rename(e.file, newName)) {
+                    Toast.makeText(ctx, ctx.getString(R.string.error_rename_failed), Toast.LENGTH_SHORT).show()
+                }
+                renaming = null
+                tick++
+            },
+            onDismiss = { renaming = null },
+        )
     }
 }
 
-/** Alt barların arkasındaki çizgisiz (dithered) yumuşak solma gölgesi. */
-@Composable
-internal fun BottomFadeScrim(modifier: Modifier = Modifier, height: Dp = 120.dp) {
-    val bg = MaterialTheme.colorScheme.background
-    val nav = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    SmoothVerticalScrim(
-        color = bg,
-        modifier = modifier,
-        height = height + nav,
-        topToBottom = false,
-        maxAlpha = 0.95f,
-    )
+/** Klasörü önbellekte .zip dosyası olarak paketleyip Uri döndürür. */
+private fun zipFolderToCache(ctx: Context, folder: File): Uri? {
+    if (!folder.exists() || !folder.isDirectory) return null
+    val files = folder.walkTopDown().filter { it.isFile }.toList()
+    if (files.isEmpty()) return null
+    return runCatching {
+        val outDir = File(ctx.cacheDir, "shared_zips").apply { mkdirs() }
+        val safeName = folder.name.replace(Regex("[^a-zA-Z0-9._-]+"), "_").trim('_').ifEmpty { "folder" }
+        val outFile = File(outDir, "$safeName.zip")
+        val buffer = ByteArray(65_536)
+        ZipOutputStream(FileOutputStream(outFile)).use { zos ->
+            val basePath = folder.absolutePath.trimEnd(File.separatorChar) + File.separatorChar
+            for (f in files) {
+                val rel = f.absolutePath.removePrefix(basePath).replace(File.separatorChar, '/')
+                zos.putNextEntry(ZipEntry("${folder.name}/$rel"))
+                FileInputStream(f).use { ins ->
+                    while (true) {
+                        val n = ins.read(buffer)
+                        if (n <= 0) break
+                        zos.write(buffer, 0, n)
+                    }
+                }
+                zos.closeEntry()
+            }
+        }
+        Uri.fromFile(outFile)
+    }.getOrNull()
 }
 
-/** 66.dp yüksekliğinde M3 Expressive aksiyon FAB'ı. */
+/**
+ * M3 Expressive hızlı klasör kartı:
+ * Seçili değilken hap (CircleShape) + ince çerçeve; seçiliyken yuvarlatılmış squircle (12.dp) + primaryContainer.
+ */
 @Composable
-private fun ExtendedActionFab(
-    expanded: Boolean,
-    expandedWidth: Dp,
+private fun ExpressiveFolderChip(
+    label: String,
+    selected: Boolean,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
     val motion = MaterialTheme.motionScheme
@@ -793,42 +979,33 @@ private fun ExtendedActionFab(
     val pressed by interaction.collectIsPressedAsState()
 
     val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.90f else 1f,
-        animationSpec = spring(dampingRatio = 0.5f, stiffness = 440f),
-        label = "fabScale",
+        targetValue = if (pressed) 0.92f else 1f,
+        animationSpec = spring(dampingRatio = 0.5f, stiffness = 460f),
+        label = "chipScale",
     )
     val corner by animateDpAsState(
-        targetValue = if (expanded) 20.dp else 33.dp,
-        animationSpec = spring(dampingRatio = 1f, stiffness = 500f),
-        label = "fabCorner",
-    )
-    val width by animateDpAsState(
-        targetValue = if (expanded) expandedWidth else 66.dp,
-        animationSpec = spring(dampingRatio = 1f, stiffness = 500f),
-        label = "fabWidth",
-    )
-    val labelAlpha by animateFloatAsState(
-        targetValue = if (expanded) 1f else 0f,
-        animationSpec = tween(
-            durationMillis = if (expanded) 180 else 80,
-            delayMillis = if (expanded) 70 else 0,
-        ),
-        label = "fabLabelAlpha",
+        targetValue = when {
+            pressed -> 10.dp
+            selected -> 12.dp
+            else -> 20.dp
+        },
+        animationSpec = spring(dampingRatio = 0.62f, stiffness = 420f),
+        label = "chipCorner",
     )
     val bg by animateColorAsState(
-        targetValue = if (expanded) scheme.errorContainer else scheme.primary,
+        targetValue = if (selected) scheme.primaryContainer else scheme.surfaceContainerHigh,
         animationSpec = motion.fastEffectsSpec(),
-        label = "fabBg",
+        label = "chipBg",
     )
     val fg by animateColorAsState(
-        targetValue = if (expanded) scheme.onErrorContainer else scheme.onPrimary,
+        targetValue = if (selected) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
         animationSpec = motion.fastEffectsSpec(),
-        label = "fabFg",
+        label = "chipFg",
     )
-    val rot by animateFloatAsState(
-        targetValue = if (expanded) 45f else 0f,
-        animationSpec = spring(dampingRatio = 0.8f, stiffness = 450f),
-        label = "fabRot",
+    val borderCol by animateColorAsState(
+        targetValue = if (selected) Color.Transparent else scheme.outlineVariant.copy(alpha = 0.65f),
+        animationSpec = motion.fastEffectsSpec(),
+        label = "chipBorder",
     )
 
     Surface(
@@ -837,455 +1014,49 @@ private fun ExtendedActionFab(
         shape = RoundedCornerShape(corner.coerceAtLeast(0.dp)),
         color = bg,
         contentColor = fg,
-        border = BorderStroke(
-            1.dp,
-            if (expanded) scheme.error.copy(alpha = 0.28f) else scheme.primary.copy(alpha = 0.2f),
-        ),
-        shadowElevation = 8.dp,
-        modifier = modifier
-            .height(66.dp)
-            .width(width.coerceAtLeast(66.dp))
+        border = BorderStroke(1.dp, borderCol),
+        modifier = Modifier
+            .height(36.dp)
             .graphicsLayer { scaleX = scale; scaleY = scale },
     ) {
-        Box(Modifier.fillMaxSize()) {
-            Row(
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .wrapContentWidth(Alignment.Start, unbounded = true)
-                    .padding(start = 19.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (selected) {
                 Icon(
-                    imageVector = Icons.Filled.Add,
-                    contentDescription = stringResource(
-                        if (expanded) R.string.action_cancel else R.string.action_pick_files,
-                    ),
-                    modifier = Modifier
-                        .size(28.dp)
-                        .graphicsLayer { rotationZ = rot },
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = stringResource(R.string.action_cancel),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    softWrap = false,
-                    modifier = Modifier.graphicsLayer { alpha = labelAlpha },
+                    imageVector = Icons.Filled.Check,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
                 )
             }
-        }
-    }
-}
-
-/** Çerçeveli, 54.dp yüksekliğinde Frosted Glass M3 Expressive HorizontalFloatingToolbar. */
-@Composable
-private fun HomeFloatingToolbar(
-    tab: Tab,
-    hazeState: HazeState,
-    onTabChange: (Tab) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val scheme = MaterialTheme.colorScheme
-    val motion = MaterialTheme.motionScheme
-
-    val sendBg by animateColorAsState(
-        targetValue = if (tab == Tab.Send) scheme.secondaryContainer else Color.Transparent,
-        animationSpec = motion.fastEffectsSpec(),
-        label = "sendTabBg",
-    )
-    val sendFg by animateColorAsState(
-        targetValue = if (tab == Tab.Send) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
-        animationSpec = motion.fastEffectsSpec(),
-        label = "sendTabFg",
-    )
-    val recvBg by animateColorAsState(
-        targetValue = if (tab == Tab.Receive) scheme.secondaryContainer else Color.Transparent,
-        animationSpec = motion.fastEffectsSpec(),
-        label = "recvTabBg",
-    )
-    val recvFg by animateColorAsState(
-        targetValue = if (tab == Tab.Receive) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
-        animationSpec = motion.fastEffectsSpec(),
-        label = "recvTabFg",
-    )
-
-    HorizontalFloatingToolbar(
-        expanded = false,
-        colors = FloatingToolbarColors(
-            toolbarContainerColor = Color.Transparent,
-            toolbarContentColor = scheme.onSurface,
-            fabContainerColor = scheme.primaryContainer,
-            fabContentColor = scheme.onPrimaryContainer,
-        ),
-        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
-        modifier = modifier
-            .height(54.dp)
-            .clip(CircleShape)
-            .frostedBar(
-                hazeState = hazeState,
-                color = scheme.surfaceContainerHigh,
-                strength = 1f,
-                tintAlpha = 0.56f,
-                blurRadius = 20.dp,
-            )
-            .border(1.2.dp, scheme.outlineVariant.copy(alpha = 0.78f), CircleShape),
-    ) {
-        Button(
-            onClick = { onTabChange(Tab.Send) },
-            shape = CircleShape,
-            elevation = null,
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = sendBg,
-                contentColor = sendFg,
-            ),
-            modifier = Modifier.height(44.dp),
-        ) {
-            SendDockGlyph(18.dp, LocalContentColor.current)
-            Spacer(Modifier.width(6.dp))
-            Text(stringResource(R.string.tab_send))
-        }
-        Spacer(Modifier.width(4.dp))
-        Button(
-            onClick = { onTabChange(Tab.Receive) },
-            shape = CircleShape,
-            elevation = null,
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = recvBg,
-                contentColor = recvFg,
-            ),
-            modifier = Modifier.height(44.dp),
-        ) {
-            ReceiveDockGlyph(18.dp, LocalContentColor.current)
-            Spacer(Modifier.width(6.dp))
-            Text(stringResource(R.string.tab_receive))
-        }
-    }
-}
-
-// ---------- Özel Vektör İkonları ----------
-
-@Composable
-private fun QrCodeGlyph(size: Dp, color: Color) {
-    Canvas(Modifier.size(size)) {
-        val w = this.size.width
-        val h = this.size.height
-        val sw = w * 0.10f
-        val r = CornerRadius(w * 0.08f, w * 0.08f)
-        val box = w * 0.30f
-        drawRoundRect(color, Offset(w * 0.12f, h * 0.12f), Size(box, box), r, style = Stroke(sw))
-        drawRoundRect(color, Offset(w * 0.58f, h * 0.12f), Size(box, box), r, style = Stroke(sw))
-        drawRoundRect(color, Offset(w * 0.12f, h * 0.58f), Size(box, box), r, style = Stroke(sw))
-        val dot = w * 0.13f
-        drawRoundRect(color, Offset(w * 0.56f, h * 0.56f), Size(dot, dot), CornerRadius(dot * 0.3f))
-        drawRoundRect(color, Offset(w * 0.76f, h * 0.56f), Size(dot, dot), CornerRadius(dot * 0.3f))
-        drawRoundRect(color, Offset(w * 0.56f, h * 0.76f), Size(dot, dot), CornerRadius(dot * 0.3f))
-        drawRoundRect(color, Offset(w * 0.76f, h * 0.76f), Size(dot, dot), CornerRadius(dot * 0.3f))
-    }
-}
-
-@Composable
-private fun SendDockGlyph(size: Dp, color: Color) {
-    Canvas(Modifier.size(size)) {
-        val w = this.size.width
-        val h = this.size.height
-        val stroke = w * 0.105f
-        val st = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        drawLine(color, Offset(w * 0.5f, h * 0.64f), Offset(w * 0.5f, h * 0.16f), strokeWidth = stroke, cap = StrokeCap.Round)
-        val head = Path().apply {
-            moveTo(w * 0.27f, h * 0.39f)
-            lineTo(w * 0.50f, h * 0.16f)
-            lineTo(w * 0.73f, h * 0.39f)
-        }
-        drawPath(head, color, style = st)
-        val tray = Path().apply {
-            moveTo(w * 0.18f, h * 0.64f)
-            lineTo(w * 0.18f, h * 0.78f)
-            quadraticTo(w * 0.18f, h * 0.84f, w * 0.25f, h * 0.84f)
-            lineTo(w * 0.75f, h * 0.84f)
-            quadraticTo(w * 0.82f, h * 0.84f, w * 0.82f, h * 0.78f)
-            lineTo(w * 0.82f, h * 0.64f)
-        }
-        drawPath(tray, color, style = st)
-    }
-}
-
-@Composable
-private fun ReceiveDockGlyph(size: Dp, color: Color) {
-    Canvas(Modifier.size(size)) {
-        val w = this.size.width
-        val h = this.size.height
-        val stroke = w * 0.105f
-        val st = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        drawLine(color, Offset(w * 0.5f, h * 0.16f), Offset(w * 0.5f, h * 0.62f), strokeWidth = stroke, cap = StrokeCap.Round)
-        val head = Path().apply {
-            moveTo(w * 0.27f, h * 0.40f)
-            lineTo(w * 0.50f, h * 0.63f)
-            lineTo(w * 0.73f, h * 0.40f)
-        }
-        drawPath(head, color, style = st)
-        val tray = Path().apply {
-            moveTo(w * 0.18f, h * 0.64f)
-            lineTo(w * 0.18f, h * 0.78f)
-            quadraticTo(w * 0.18f, h * 0.84f, w * 0.25f, h * 0.84f)
-            lineTo(w * 0.75f, h * 0.84f)
-            quadraticTo(w * 0.82f, h * 0.84f, w * 0.82f, h * 0.78f)
-            lineTo(w * 0.82f, h * 0.64f)
-        }
-        drawPath(tray, color, style = st)
-    }
-}
-
-@Composable
-private fun FolderMenuGlyph(size: Dp, color: Color) {
-    Canvas(Modifier.size(size)) {
-        val w = this.size.width
-        val h = this.size.height
-        val r = CornerRadius(w * 0.1f, w * 0.1f)
-        drawRoundRect(color, Offset(w * 0.08f, h * 0.20f), Size(w * 0.40f, h * 0.26f), r)
-        drawRoundRect(color, Offset(w * 0.08f, h * 0.32f), Size(w * 0.84f, h * 0.50f), r)
-    }
-}
-
-@Composable
-private fun ImageGlyph(size: Dp, color: Color) {
-    Canvas(Modifier.size(size)) {
-        val w = this.size.width
-        val h = this.size.height
-        val sw = w * 0.095f
-        drawRoundRect(
-            color = color,
-            topLeft = Offset(w * 0.12f, h * 0.16f),
-            size = Size(w * 0.76f, h * 0.68f),
-            cornerRadius = CornerRadius(w * 0.14f, w * 0.14f),
-            style = Stroke(width = sw),
-        )
-        drawCircle(color, radius = w * 0.07f, center = Offset(w * 0.34f, h * 0.36f))
-        val m = Path().apply {
-            moveTo(w * 0.18f, h * 0.74f)
-            lineTo(w * 0.44f, h * 0.48f)
-            lineTo(w * 0.62f, h * 0.64f)
-            lineTo(w * 0.74f, h * 0.54f)
-            lineTo(w * 0.84f, h * 0.74f)
-            close()
-        }
-        drawPath(m, color)
-    }
-}
-
-@Composable
-private fun MusicNoteGlyph(size: Dp, color: Color) {
-    Canvas(Modifier.size(size)) {
-        val w = this.size.width
-        val h = this.size.height
-        val sw = w * 0.10f
-        drawCircle(color, radius = w * 0.14f, center = Offset(w * 0.36f, h * 0.74f))
-        drawLine(color, Offset(w * 0.48f, h * 0.74f), Offset(w * 0.48f, h * 0.20f), sw, StrokeCap.Round)
-        drawLine(color, Offset(w * 0.48f, h * 0.20f), Offset(w * 0.78f, h * 0.28f), sw, StrokeCap.Round)
-    }
-}
-
-@Composable
-private fun AppsGridGlyph(size: Dp, color: Color) {
-    Canvas(Modifier.size(size)) {
-        val w = this.size.width
-        val h = this.size.height
-        val cell = w * 0.34f
-        val r = CornerRadius(w * 0.09f, w * 0.09f)
-        drawRoundRect(color, Offset(w * 0.12f, h * 0.12f), Size(cell, cell), r)
-        drawRoundRect(color, Offset(w * 0.54f, h * 0.12f), Size(cell, cell), r)
-        drawRoundRect(color, Offset(w * 0.12f, h * 0.54f), Size(cell, cell), r)
-        drawRoundRect(color, Offset(w * 0.54f, h * 0.54f), Size(cell, cell), r)
-    }
-}
-
-private fun pickedUris(data: Intent): List<Uri> {
-    val clip = data.clipData
-    if (clip != null) return (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).uri }
-    return listOfNotNull(data.data)
-}
-
-private fun LazyListScope.receiveItems(state: ShareState, deviceName: String) {
-    item {
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(28.dp),
-            color = MaterialTheme.colorScheme.surfaceContainer,
-        ) {
-            Column(Modifier.padding(20.dp)) {
-                Searching(stringResource(R.string.visible_as, deviceName))
-            }
-        }
-    }
-    if (state.isSlow && state.transfers.any { !it.finished }) item { SlowHint() }
-    if (state.transfers.isNotEmpty()) {
-        item {
             Text(
-                text = stringResource(R.string.section_received),
+                text = label,
                 style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(start = 12.dp, top = 4.dp),
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1,
             )
         }
-        item(key = "received_group") {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                state.transfers.forEachIndexed { idx, t ->
-                    val pos = when {
-                        state.transfers.size == 1 -> TransferSegPos.Single
-                        idx == 0 -> TransferSegPos.Top
-                        idx == state.transfers.lastIndex -> TransferSegPos.Bottom
-                        else -> TransferSegPos.Middle
-                    }
-                    key(t.id) {
-                        TransferRow(t = t, pos = pos)
-                    }
-                }
-            }
-        }
     }
 }
 
+/** Telefondaki dosya/medya seçebilen gerçek uygulamaları (Galeri, Dosyalarım, Drive vb.) listeler. */
 @Composable
-private fun TransferRow(t: TransferItem, pos: TransferSegPos) {
-    val ctx = LocalContext.current
-    val scheme = MaterialTheme.colorScheme
-    val p by animateFloatAsState(targetValue = t.fraction, animationSpec = tween(300), label = "progress")
-    val canOpen = t.finished && !t.sending && t.uri != null
-
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val morphSpring = spring<Dp>(dampingRatio = 0.52f, stiffness = 420f)
-
-    val topTarget = when (pos) {
-        TransferSegPos.Single, TransferSegPos.Top -> 24.dp
-        TransferSegPos.Middle, TransferSegPos.Bottom -> if (pressed && canOpen) 16.dp else 6.dp
-    }
-    val bottomTarget = when (pos) {
-        TransferSegPos.Single, TransferSegPos.Bottom -> 24.dp
-        TransferSegPos.Top, TransferSegPos.Middle -> if (pressed && canOpen) 16.dp else 6.dp
-    }
-    val topR by animateDpAsState(topTarget, morphSpring, label = "trTopR")
-    val bottomR by animateDpAsState(bottomTarget, morphSpring, label = "trBotR")
-    val shape = RoundedCornerShape(
-        topStart = topR.coerceAtLeast(0.dp),
-        topEnd = topR.coerceAtLeast(0.dp),
-        bottomStart = bottomR.coerceAtLeast(0.dp),
-        bottomEnd = bottomR.coerceAtLeast(0.dp),
-    )
-    val bg by animateColorAsState(
-        targetValue = if (pressed && canOpen) scheme.surfaceContainerHighest else scheme.surfaceContainer,
-        animationSpec = tween(140),
-        label = "trBg",
-    )
-
-    val ext = remember(t.name) {
-        t.name.substringAfterLast('.', "").take(4).uppercase().ifBlank { "FILE" }
-    }
-
-    Surface(
-        shape = shape,
-        color = bg,
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .clickable(
-                interactionSource = interaction,
-                indication = null,
-                enabled = canOpen,
-            ) {
-                val u = t.uri
-                if (canOpen && u != null) {
-                    FileActions.openUri(ctx, Uri.parse(u), t.name)?.let {
-                        Toast.makeText(ctx, it, Toast.LENGTH_LONG).show()
-                    }
-                }
-            },
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(42.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(if (t.finished) scheme.primaryContainer else scheme.secondaryContainer),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (t.finished) {
-                        Icon(
-                            imageVector = Icons.Filled.Check,
-                            contentDescription = null,
-                            tint = scheme.onPrimaryContainer,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    } else {
-                        Text(
-                            text = ext,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = scheme.onSecondaryContainer,
-                            maxLines = 1,
-                        )
-                    }
-                }
-                Spacer(Modifier.width(14.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        text = t.name,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = scheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = when {
-                            t.total <= 0 -> stringResource(R.string.transfer_waiting)
-                            canOpen -> stringResource(R.string.transfer_done_open, FileStore.sizeText(t.total))
-                            else -> stringResource(
-                                R.string.transfer_progress,
-                                FileStore.sizeText(if (t.finished) t.total else t.done),
-                                FileStore.sizeText(t.total),
-                                (t.fraction * 100).toInt(),
-                            )
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = scheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-            AnimatedVisibility(
-                visible = !t.finished,
-                enter = fadeIn() + expandVertically(),
-                exit = fadeOut(tween(220)) + shrinkVertically(tween(260)),
-            ) {
-                LinearWavyProgressIndicator(
-                    progress = { p },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun IncomingSheet(
-    req: IncomingRequest,
-    onAccept: () -> Unit,
-    onDecline: () -> Unit,
+private fun ExternalAppsSheet(
+    onLaunch: (Intent) -> Unit,
+    onDismiss: () -> Unit,
 ) {
+    val ctx = LocalContext.current
     val scheme = MaterialTheme.colorScheme
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
+    val apps by produceState<List<ExternalPickerApp>?>(initialValue = null) {
+        value = withContext(Dispatchers.IO) { queryExternalPickerApps(ctx) }
+    }
+
     ModalBottomSheet(
-        onDismissRequest = onDecline,
+        onDismissRequest = onDismiss,
         sheetState = sheetState,
         shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
         containerColor = scheme.surfaceContainerLow,
@@ -1295,75 +1066,557 @@ private fun IncomingSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
+                .padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 24.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .size(56.dp)
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(scheme.primaryContainer),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Share,
-                    contentDescription = null,
-                    tint = scheme.onPrimaryContainer,
-                    modifier = Modifier.size(28.dp),
-                )
-            }
-            Spacer(Modifier.height(16.dp))
             Text(
-                text = stringResource(R.string.incoming_title, req.name),
-                style = MaterialTheme.typography.headlineSmall,
+                text = tr("Başka uygulamadan seç", "Pick from another app"),
+                style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.SemiBold,
-                color = scheme.onSurface,
-                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
             )
             Spacer(Modifier.height(12.dp))
-            Surface(
-                shape = CircleShape,
-                color = scheme.secondaryContainer,
-            ) {
+
+            val list = apps
+            if (list == null) {
+                Box(Modifier.fillMaxWidth().padding(vertical = 28.dp), contentAlignment = Alignment.Center) {
+                    LoadingIndicator(Modifier.size(40.dp))
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 380.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    val total = list.size + 1
+                    itemsIndexed(list, key = { _, a -> "${a.packageName}/${a.activityName}" }) { idx, app ->
+                        val pos = when {
+                            total == 1 -> SheetSegPos.Single
+                            idx == 0 -> SheetSegPos.Top
+                            else -> SheetSegPos.Middle
+                        }
+                        SheetOptionRow(
+                            title = app.label,
+                            pos = pos,
+                            leading = {
+                                val bmp = app.icon
+                                if (bmp != null) {
+                                    Image(
+                                        bitmap = bmp.asImageBitmap(),
+                                        contentDescription = null,
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .clip(RoundedCornerShape(10.dp)),
+                                    )
+                                }
+                            },
+                            onClick = { onLaunch(app.intent) },
+                        )
+                    }
+
+                    item(key = "system_chooser_fallback") {
+                        SheetOptionRow(
+                            title = tr("Sistem Dosya Seçicisi", "System File Picker"),
+                            pos = if (list.isEmpty()) SheetSegPos.Single else SheetSegPos.Bottom,
+                            onClick = {
+                                val fallback = Intent(Intent.ACTION_GET_CONTENT).apply {
+                                    type = "*/*"
+                                    addCategory(Intent.CATEGORY_OPENABLE)
+                                    putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                                }
+                                onLaunch(Intent.createChooser(fallback, ctx.getString(R.string.action_pick_files)))
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun queryExternalPickerApps(ctx: Context): List<ExternalPickerApp> {
+    val pm = ctx.packageManager
+    val probes = listOf(
+        Intent(Intent.ACTION_GET_CONTENT).apply {
+            type = "*/*"
+            addCategory(Intent.CATEGORY_OPENABLE)
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        },
+        Intent(Intent.ACTION_PICK, MediaStore.Images.Media.EXTERNAL_CONTENT_URI).apply {
+            type = "image/*"
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        },
+        Intent(Intent.ACTION_GET_CONTENT).apply {
+            type = "audio/*"
+            addCategory(Intent.CATEGORY_OPENABLE)
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        },
+    )
+
+    val seen = HashSet<String>()
+    val result = ArrayList<ExternalPickerApp>()
+
+    for (probe in probes) {
+        val matches = pm.queryIntentActivities(probe, PackageManager.MATCH_DEFAULT_ONLY)
+        for (ri in matches) {
+            val ai = ri.activityInfo ?: continue
+            if (ai.packageName == ctx.packageName) continue
+            if (!seen.add(ai.packageName)) continue
+
+            val label = ri.loadLabel(pm)?.toString()?.ifBlank { ai.packageName } ?: ai.packageName
+            val bmp = runCatching { pickerDrawableToBitmap(ri.loadIcon(pm), 96) }.getOrNull()
+            val targeted = Intent(probe).apply {
+                component = ComponentName(ai.packageName, ai.name)
+            }
+            result += ExternalPickerApp(
+                packageName = ai.packageName,
+                activityName = ai.name,
+                label = label,
+                icon = bmp,
+                intent = targeted,
+            )
+        }
+    }
+    return result.sortedBy { it.label.lowercase(Locale.getDefault()) }
+}
+
+private fun pickerDrawableToBitmap(drawable: Drawable, sizePx: Int): Bitmap {
+    if (drawable is BitmapDrawable && drawable.bitmap != null) {
+        return Bitmap.createScaledBitmap(drawable.bitmap, sizePx, sizePx, true)
+    }
+    val bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+    val canvas = AndroidCanvas(bmp)
+    drawable.setBounds(0, 0, sizePx, sizePx)
+    drawable.draw(canvas)
+    return bmp
+}
+
+@Composable
+private fun SpringCircleButton(
+    onClick: () -> Unit,
+    containerColor: Color,
+    contentColor: Color,
+    border: BorderStroke? = null,
+    size: Dp = 56.dp,
+    content: @Composable () -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.85f else 1f,
+        animationSpec = spring(dampingRatio = 0.40f, stiffness = 420f),
+        label = "circleBtnScale",
+    )
+    val corner by animateDpAsState(
+        targetValue = if (pressed) 16.dp else size / 2,
+        animationSpec = spring(dampingRatio = 0.45f, stiffness = 420f),
+        label = "circleBtnCorner",
+    )
+    Surface(
+        onClick = onClick,
+        interactionSource = interaction,
+        shape = RoundedCornerShape(corner.coerceAtLeast(0.dp)),
+        color = containerColor,
+        contentColor = contentColor,
+        border = border,
+        shadowElevation = 8.dp,
+        modifier = Modifier
+            .size(size)
+            .graphicsLayer { scaleX = scale; scaleY = scale },
+    ) {
+        Box(contentAlignment = Alignment.Center) { content() }
+    }
+}
+
+@Composable
+private fun ToolbarPillButton(
+    active: Boolean,
+    label: String,
+    icon: @Composable (Color) -> Unit,
+    onClick: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.88f else 1f,
+        animationSpec = spring(dampingRatio = 0.42f, stiffness = 440f),
+        label = "pillScale",
+    )
+    val corner by animateDpAsState(
+        targetValue = if (pressed) 14.dp else 26.dp,
+        animationSpec = spring(dampingRatio = 0.48f, stiffness = 440f),
+        label = "pillCorner",
+    )
+    val bg by animateColorAsState(
+        targetValue = if (active) scheme.secondaryContainer else Color.Transparent,
+        animationSpec = motion.fastEffectsSpec(),
+        label = "pillBg",
+    )
+    val fg by animateColorAsState(
+        targetValue = if (active) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+        animationSpec = motion.fastEffectsSpec(),
+        label = "pillFg",
+    )
+    Surface(
+        onClick = onClick,
+        interactionSource = interaction,
+        shape = RoundedCornerShape(corner.coerceAtLeast(0.dp)),
+        color = bg,
+        contentColor = fg,
+        modifier = Modifier.graphicsLayer { scaleX = scale; scaleY = scale },
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 13.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            icon(fg)
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+@Composable
+private fun EntryRow(
+    e: FileEntry,
+    shape: Shape,
+    isFirst: Boolean,
+    selected: Boolean,
+    prevSelected: Boolean,
+    nextSelected: Boolean,
+    selecting: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    onMenu: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+
+    val morphSpring = spring<Dp>(dampingRatio = 0.72f, stiffness = 440f)
+    val topGap by animateDpAsState(
+        targetValue = when {
+            isFirst -> 0.dp
+            selected && prevSelected -> 2.dp
+            else -> 8.dp
+        },
+        animationSpec = morphSpring,
+        label = "rowGap",
+    )
+    val topR by animateDpAsState(
+        targetValue = if (selected && prevSelected) 6.dp else 22.dp,
+        animationSpec = morphSpring,
+        label = "rowTopR",
+    )
+    val bottomR by animateDpAsState(
+        targetValue = if (selected && nextSelected) 6.dp else 22.dp,
+        animationSpec = morphSpring,
+        label = "rowBotR",
+    )
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed) 0.97f else 1f,
+        animationSpec = spring(dampingRatio = 0.45f, stiffness = 460f),
+        label = "rowPressScale",
+    )
+    val rowBg by animateColorAsState(
+        targetValue = if (selected) scheme.secondaryContainer else scheme.surfaceContainer,
+        animationSpec = motion.fastEffectsSpec(),
+        label = "rowBg",
+    )
+    val rowShape = RoundedCornerShape(
+        topStart = topR.coerceAtLeast(0.dp),
+        topEnd = topR.coerceAtLeast(0.dp),
+        bottomStart = bottomR.coerceAtLeast(0.dp),
+        bottomEnd = bottomR.coerceAtLeast(0.dp),
+    )
+
+    Surface(
+        shape = rowShape,
+        color = rowBg,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = topGap.coerceAtLeast(0.dp))
+            .graphicsLayer { scaleX = pressScale; scaleY = pressScale }
+            .clip(rowShape)
+            .combinedClickable(
+                interactionSource = interaction,
+                indication = null,
+                onClick = onClick,
+                onLongClick = onLongClick,
+            ),
+    ) {
+        Row(
+            Modifier.padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            FileAvatar(e, shape, selected)
+            Column(Modifier.weight(1f)) {
                 Text(
-                    text = stringResource(R.string.incoming_code, req.code),
+                    text = e.name,
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.sp,
-                    color = scheme.onSecondaryContainer,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = if (e.isDir) stringResource(R.string.file_folder) else FileStore.sizeText(e.size),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant,
                 )
             }
-            Spacer(Modifier.height(24.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                FilledTonalButton(
-                    onClick = onDecline,
-                    shape = CircleShape,
-                    colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = scheme.errorContainer,
-                        contentColor = scheme.onErrorContainer,
-                    ),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(54.dp),
-                ) {
-                    Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(20.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(stringResource(R.string.action_decline), fontWeight = FontWeight.SemiBold)
+            if (!selecting) {
+                IconButton(onClick = onMenu) {
+                    Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.cd_menu))
                 }
-                Button(
-                    onClick = onAccept,
-                    shape = CircleShape,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(54.dp),
-                ) {
-                    Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(20.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(stringResource(R.string.action_accept), fontWeight = FontWeight.SemiBold)
+            } else {
+                Spacer(Modifier.size(12.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun FileAvatar(e: FileEntry, shape: Shape, selected: Boolean) {
+    val ctx = LocalContext.current
+    val scheme = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
+    val uri = remember(e.file.path) { Uri.fromFile(e.file) }
+    val thumb by produceState<Bitmap?>(
+        initialValue = if (e.isDir) null else Thumbs.cached(uri, 128),
+        e.file.path,
+    ) {
+        if (!e.isDir && value == null) {
+            delay(100)
+            value = Thumbs.loadAsync(ctx, uri, e.name, 128)
+        }
+    }
+    val container by animateColorAsState(
+        targetValue = when {
+            selected -> scheme.primary
+            e.isDir -> scheme.tertiaryContainer
+            else -> scheme.primaryContainer
+        },
+        animationSpec = motion.fastEffectsSpec(),
+        label = "avatarBg",
+    )
+    val onContainer = if (e.isDir) scheme.onTertiaryContainer else scheme.onPrimaryContainer
+    val checkScale by animateFloatAsState(
+        targetValue = if (selected) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.45f, stiffness = 420f),
+        label = "checkPop",
+    )
+
+    Box(
+        Modifier
+            .size(48.dp)
+            .clip(shape)
+            .background(container),
+        contentAlignment = Alignment.Center,
+    ) {
+        val bmp = thumb
+        if (selected) {
+            Icon(
+                imageVector = Icons.Filled.Check,
+                contentDescription = null,
+                tint = scheme.onPrimary,
+                modifier = Modifier.graphicsLayer { scaleX = checkScale; scaleY = checkScale },
+            )
+        } else if (bmp != null) {
+            Image(bmp.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        } else if (e.isDir) {
+            FolderGlyph(26.dp, onContainer)
+        } else {
+            Text(
+                e.name.substringAfterLast('.', "?").take(4).uppercase(),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = onContainer,
+            )
+        }
+    }
+}
+
+// ---------- M3 Expressive Bottom Sheet Bileşenleri ----------
+
+private fun segShape(pos: SheetSegPos): RoundedCornerShape = when (pos) {
+    SheetSegPos.Single -> RoundedCornerShape(22.dp)
+    SheetSegPos.Top -> RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 6.dp, bottomEnd = 6.dp)
+    SheetSegPos.Middle -> RoundedCornerShape(6.dp)
+    SheetSegPos.Bottom -> RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomStart = 22.dp, bottomEnd = 22.dp)
+}
+
+@Composable
+private fun SheetOptionRow(
+    title: String,
+    pos: SheetSegPos,
+    subtitle: String? = null,
+    selected: Boolean = false,
+    destructive: Boolean = false,
+    leading: (@Composable () -> Unit)? = null,
+    trailing: (@Composable () -> Unit)? = null,
+    onClick: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val shape = segShape(pos)
+    val bg = when {
+        destructive -> scheme.errorContainer.copy(alpha = 0.55f)
+        selected -> scheme.secondaryContainer
+        else -> scheme.surfaceContainerHigh
+    }
+    val fg = when {
+        destructive -> scheme.onErrorContainer
+        selected -> scheme.onSecondaryContainer
+        else -> scheme.onSurface
+    }
+    Surface(
+        shape = shape,
+        color = bg,
+        contentColor = fg,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .clickable(onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (leading != null) leading()
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (subtitle != null) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = fg.copy(alpha = 0.72f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            if (trailing != null) {
+                trailing()
+            } else if (selected) {
+                Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(20.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun FileActionSheet(
+    e: FileEntry,
+    onOpen: () -> Unit,
+    onShare: () -> Unit,
+    onSend: () -> Unit,
+    onRename: () -> Unit,
+    onDelete: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val isPkg = FileActions.isInstallable(e.name) || ApkBundleInstaller.isBundle(e.name)
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
+        containerColor = scheme.surfaceContainerLow,
+        dragHandle = { BottomSheetDefaults.DragHandle() },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 24.dp),
+        ) {
+            Text(
+                text = e.name,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = if (e.isDir) stringResource(R.string.file_folder) else FileStore.sizeText(e.size),
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
+            Spacer(Modifier.height(16.dp))
+
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                if (!e.isDir) {
+                    SheetOptionRow(
+                        title = stringResource(R.string.action_send_kshare),
+                        pos = SheetSegPos.Top,
+                        selected = true,
+                        trailing = { Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(20.dp)) },
+                        onClick = onSend,
+                    )
+                    SheetOptionRow(
+                        title = stringResource(if (isPkg) R.string.action_install else R.string.action_open),
+                        pos = SheetSegPos.Middle,
+                        onClick = onOpen,
+                    )
+                    SheetOptionRow(
+                        title = stringResource(R.string.action_share),
+                        pos = SheetSegPos.Middle,
+                        trailing = { Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(20.dp)) },
+                        onClick = onShare,
+                    )
+                    SheetOptionRow(
+                        title = stringResource(R.string.action_rename),
+                        pos = SheetSegPos.Middle,
+                        trailing = { Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(20.dp)) },
+                        onClick = onRename,
+                    )
+                    SheetOptionRow(
+                        title = stringResource(R.string.action_delete),
+                        pos = SheetSegPos.Bottom,
+                        destructive = true,
+                        trailing = { Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(20.dp)) },
+                        onClick = onDelete,
+                    )
+                } else {
+                    SheetOptionRow(
+                        title = tr("ZIP olarak K-Share ile gönder", "Send folder as ZIP"),
+                        pos = SheetSegPos.Top,
+                        selected = true,
+                        trailing = { Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(20.dp)) },
+                        onClick = onSend,
+                    )
+                    SheetOptionRow(
+                        title = stringResource(R.string.action_rename),
+                        pos = SheetSegPos.Middle,
+                        trailing = { Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(20.dp)) },
+                        onClick = onRename,
+                    )
+                    SheetOptionRow(
+                        title = stringResource(R.string.action_delete),
+                        pos = SheetSegPos.Bottom,
+                        destructive = true,
+                        trailing = { Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(20.dp)) },
+                        onClick = onDelete,
+                    )
                 }
             }
         }
@@ -1371,15 +1624,143 @@ private fun IncomingSheet(
 }
 
 @Composable
-private fun NameSheet(
-    current: String,
-    onSave: (String) -> Unit,
-    onReset: () -> Unit,
+private fun FilterSheet(
+    current: FileFilter,
+    onSelect: (FileFilter) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var text by remember { mutableStateOf(current) }
+    val all = FileFilter.entries
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
+        containerColor = scheme.surfaceContainerLow,
+        dragHandle = { BottomSheetDefaults.DragHandle() },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 24.dp),
+        ) {
+            Text(
+                text = tr("Dosya türüne göre filtrele", "Filter by file type"),
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+            )
+            Spacer(Modifier.height(12.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                all.forEachIndexed { idx, f ->
+                    val pos = when (idx) {
+                        0 -> SheetSegPos.Top
+                        all.lastIndex -> SheetSegPos.Bottom
+                        else -> SheetSegPos.Middle
+                    }
+                    SheetOptionRow(
+                        title = f.label(),
+                        pos = pos,
+                        selected = f == current,
+                        onClick = { onSelect(f) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SortSheet(
+    field: SortField,
+    ascending: Boolean,
+    onApply: (SortField, Boolean) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var selField by remember { mutableStateOf(field) }
+    var selAsc by remember { mutableStateOf(ascending) }
+    val all = SortField.entries
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
+        containerColor = scheme.surfaceContainerLow,
+        dragHandle = { BottomSheetDefaults.DragHandle() },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 24.dp),
+        ) {
+            Text(
+                text = tr("Sıralama", "Sort by"),
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+            )
+            Spacer(Modifier.height(12.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                all.forEachIndexed { idx, f ->
+                    val pos = when (idx) {
+                        0 -> SheetSegPos.Top
+                        all.lastIndex -> SheetSegPos.Bottom
+                        else -> SheetSegPos.Middle
+                    }
+                    SheetOptionRow(
+                        title = f.label(),
+                        pos = pos,
+                        selected = f == selField,
+                        onClick = { selField = f },
+                    )
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                FilterChip(
+                    selected = selAsc,
+                    onClick = { selAsc = true },
+                    label = { Text(tr("Artan (A→Z / Küçük)", "Ascending")) },
+                    modifier = Modifier.weight(1f),
+                )
+                FilterChip(
+                    selected = !selAsc,
+                    onClick = { selAsc = false },
+                    label = { Text(tr("Azalan (Z→A / Yeni)", "Descending")) },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Spacer(Modifier.height(18.dp))
+            Button(
+                onClick = { onApply(selField, selAsc) },
+                shape = CircleShape,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp),
+            ) {
+                Text(tr("Uygula", "Apply"), fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
+
+@Composable
+private fun RenameSheet(
+    entry: FileEntry,
+    onSave: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var text by remember(entry) { mutableStateOf(entry.name) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -1395,66 +1776,41 @@ private fun NameSheet(
                 .navigationBarsPadding()
                 .padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 24.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(scheme.primaryContainer),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Edit,
-                        contentDescription = null,
-                        tint = scheme.onPrimaryContainer,
-                        modifier = Modifier.size(22.dp),
-                    )
-                }
-                Spacer(Modifier.width(14.dp))
-                Text(
-                    text = stringResource(R.string.settings_device_name),
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = scheme.onSurface,
-                )
-            }
-            Spacer(Modifier.height(10.dp))
             Text(
-                text = stringResource(R.string.device_name_hint),
-                style = MaterialTheme.typography.bodyMedium,
-                color = scheme.onSurfaceVariant,
+                text = stringResource(R.string.action_rename),
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.SemiBold,
             )
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(14.dp))
             OutlinedTextField(
                 value = text,
-                onValueChange = { text = it.take(32) },
+                onValueChange = { text = it },
                 singleLine = true,
                 shape = RoundedCornerShape(20.dp),
                 modifier = Modifier.fillMaxWidth(),
             )
-            Spacer(Modifier.height(22.dp))
+            Spacer(Modifier.height(20.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 FilledTonalButton(
-                    onClick = onReset,
+                    onClick = onDismiss,
                     shape = CircleShape,
                     modifier = Modifier
                         .weight(1f)
                         .height(52.dp),
                 ) {
-                    Text(stringResource(R.string.action_reset), fontWeight = FontWeight.SemiBold)
+                    Text(stringResource(R.string.action_cancel), fontWeight = FontWeight.SemiBold)
                 }
                 Button(
-                    onClick = { onSave(text) },
+                    onClick = { onSave(text.trim()) },
+                    enabled = text.trim().isNotEmpty(),
                     shape = CircleShape,
                     modifier = Modifier
                         .weight(1.3f)
                         .height(52.dp),
                 ) {
-                    Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
                     Text(stringResource(R.string.action_save), fontWeight = FontWeight.SemiBold)
                 }
             }
@@ -1463,22 +1819,138 @@ private fun NameSheet(
 }
 
 @Composable
-private fun Searching(text: String) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-        LoadingIndicator(Modifier.size(48.dp))
-        Text(text, style = MaterialTheme.typography.bodyLarge)
+private fun DeleteConfirmSheet(
+    items: List<FileEntry>,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
+        containerColor = scheme.surfaceContainerLow,
+        dragHandle = { BottomSheetDefaults.DragHandle() },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 24.dp),
+        ) {
+            Text(
+                text = if (items.size == 1) stringResource(R.string.delete_confirm_single)
+                else stringResource(R.string.delete_confirm_multi, items.size),
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = if (items.size == 1) items[0].name else stringResource(R.string.delete_confirm_multi_body),
+                style = MaterialTheme.typography.bodyMedium,
+                color = scheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(22.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                FilledTonalButton(
+                    onClick = onDismiss,
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(52.dp),
+                ) {
+                    Text(stringResource(R.string.action_cancel), fontWeight = FontWeight.SemiBold)
+                }
+                Button(
+                    onClick = onConfirm,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = scheme.error,
+                        contentColor = scheme.onError,
+                    ),
+                    modifier = Modifier
+                        .weight(1.3f)
+                        .height(52.dp),
+                ) {
+                    Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(stringResource(R.string.action_delete), fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
+}
+
+// ---------- Özel M3 Vektör İkonları ----------
+
+@Composable
+private fun FolderGlyph(glyphSize: Dp, color: Color) {
+    Canvas(Modifier.size(glyphSize)) {
+        val w = size.width
+        val h = size.height
+        val r = CornerRadius(w * 0.09f, w * 0.09f)
+        drawRoundRect(color, Offset(w * 0.06f, h * 0.18f), Size(w * 0.42f, h * 0.30f), r)
+        drawRoundRect(color, Offset(w * 0.06f, h * 0.30f), Size(w * 0.88f, h * 0.54f), r)
     }
 }
 
 @Composable
-private fun SlowHint() {
-    val ctx = LocalContext.current
-    Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(stringResource(R.string.slow_transfer_hint), style = MaterialTheme.typography.bodyMedium)
-            Button(onClick = { WifiHelper.openSettings(ctx) }) {
-                Text(stringResource(R.string.action_open_wifi_settings))
-            }
-        }
+private fun FilterGlyph(glyphSize: Dp, color: Color) {
+    Canvas(Modifier.size(glyphSize)) {
+        val w = size.width
+        val h = size.height
+        val sw = w * 0.11f
+        drawLine(color, Offset(w * 0.14f, h * 0.28f), Offset(w * 0.86f, h * 0.28f), sw, StrokeCap.Round)
+        drawLine(color, Offset(w * 0.26f, h * 0.52f), Offset(w * 0.74f, h * 0.52f), sw, StrokeCap.Round)
+        drawLine(color, Offset(w * 0.40f, h * 0.76f), Offset(w * 0.60f, h * 0.76f), sw, StrokeCap.Round)
+    }
+}
+
+@Composable
+private fun SortGlyph(glyphSize: Dp, color: Color) {
+    Canvas(Modifier.size(glyphSize)) {
+        val w = size.width
+        val h = size.height
+        val sw = w * 0.105f
+        val st = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        drawLine(color, Offset(w * 0.32f, h * 0.78f), Offset(w * 0.32f, h * 0.22f), sw, StrokeCap.Round)
+        drawPath(
+            Path().apply {
+                moveTo(w * 0.16f, h * 0.38f)
+                lineTo(w * 0.32f, h * 0.22f)
+                lineTo(w * 0.48f, h * 0.38f)
+            },
+            color,
+            style = st,
+        )
+        drawLine(color, Offset(w * 0.68f, h * 0.22f), Offset(w * 0.68f, h * 0.78f), sw, StrokeCap.Round)
+        drawPath(
+            Path().apply {
+                moveTo(w * 0.52f, h * 0.62f)
+                lineTo(w * 0.68f, h * 0.78f)
+                lineTo(w * 0.84f, h * 0.62f)
+            },
+            color,
+            style = st,
+        )
+    }
+}
+
+@Composable
+private fun ExternalAppsGlyph(glyphSize: Dp, color: Color) {
+    Canvas(Modifier.size(glyphSize)) {
+        val w = size.width
+        val h = size.height
+        val cell = w * 0.34f
+        val r = CornerRadius(w * 0.08f, w * 0.08f)
+        drawRoundRect(color, Offset(w * 0.12f, h * 0.12f), Size(cell, cell), r)
+        drawRoundRect(color, Offset(w * 0.54f, h * 0.12f), Size(cell, cell), r)
+        drawRoundRect(color, Offset(w * 0.12f, h * 0.54f), Size(cell, cell), r)
+        drawRoundRect(color, Offset(w * 0.54f, h * 0.54f), Size(cell, cell), r)
     }
 }
