@@ -79,6 +79,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.foundation.layout.offset
+import androidx.compose.runtime.mutableFloatStateOf
+import kotlin.math.roundToInt
+import kotlin.math.abs
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.ui.platform.LocalDensity
@@ -326,7 +336,7 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                             Text(
                                 when (activeTab) {
                                     Tab.Send -> stringResource(R.string.subtitle_send)
-                                    Tab.Receive -> stringResource(R.string.visible_as, deviceName)
+                                    Tab.Receive -> stringResource(R.string.subtitle_receive)
                                     Tab.Files -> stringResource(R.string.subtitle_send)
                                 },
                             )
@@ -442,6 +452,10 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                     }
                 }
 
+                // Tab barın arkasında alttan yukarı hafifçe beliren gölge/solma:
+                // bar içerikten ayrışır, liste sanki ekranın bu kısmından aşağı kayıp gidiyormuş gibi görünür.
+                BottomFadeScrim(Modifier.align(Alignment.BottomCenter))
+
                 // FAB Menu açıkken arka planı karart ve boşluğa basınca kapat
                 AnimatedVisibility(
                     visible = fabMenuOpen,
@@ -490,6 +504,10 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                 ) {
                     val density = LocalDensity.current
                     var toolbarW by remember { mutableStateOf(210.dp) }
+                    // Menü öğeleri FAB kutusunun sağ kenarına hizalanır. Kütüphanenin iç boşluğu ne olursa
+                    // olsun, ilk öğenin gerçek sağ kenarı ölçülür ve fark kadar kaydırılır.
+                    var boxRightWin by remember { mutableFloatStateOf(0f) }
+                    var menuShiftPx by remember { mutableFloatStateOf(0f) }
                     // "İptal" yazılı açık FAB'ın tam genişliği: yazıyı ölçüp hesaplıyoruz, böylece
                     // FAB'ın sağ kenarı ile menü öğelerinin sağ kenarı birebir aynı noktada biter.
                     val textMeasurer = rememberTextMeasurer()
@@ -510,14 +528,26 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                             modifier = Modifier
                                 .align(Alignment.BottomStart)
                                 .padding(start = startPad, bottom = 14.dp)
-                                .widthIn(min = groupW),
+                                .widthIn(min = groupW)
+                                .onGloballyPositioned { c ->
+                                    boxRightWin = c.positionInWindow().x + c.size.width
+                                },
                         ) {
                             FloatingActionButtonMenu(
                                 expanded = fabMenuOpen,
-                                modifier = Modifier.align(Alignment.BottomEnd),
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .offset { IntOffset(menuShiftPx.roundToInt(), 0) },
                                 button = { Spacer(Modifier.size(66.dp)) },
                             ) {
                                 FloatingActionButtonMenuItem(
+                                    modifier = Modifier.onGloballyPositioned { c ->
+                                        if (fabMenuOpen && c.size.width > 0 && boxRightWin > 0f) {
+                                            val right = c.positionInWindow().x + c.size.width
+                                            val d = boxRightWin - right
+                                            if (abs(d) > 0.5f) menuShiftPx += d
+                                        }
+                                    },
                                     onClick = { fabMenuOpen = false; showAppPicker = true },
                                     text = { Text(homeTr("Uygulamalar (APK)", "Apps (APK)")) },
                                     icon = { AppsGridGlyph(20.dp, LocalContentColor.current) },
@@ -658,6 +688,27 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
             )
         }
     }
+}
+
+/** Alt barların arkasındaki yumuşak solma gölgesi (ekran arka planına doğru koyulaşır). */
+@Composable
+internal fun BottomFadeScrim(modifier: Modifier = Modifier, height: Dp = 120.dp) {
+    val bg = MaterialTheme.colorScheme.background
+    val nav = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(height + nav)
+            .background(
+                Brush.verticalGradient(
+                    colorStops = arrayOf(
+                        0f to Color.Transparent,
+                        0.5f to bg.copy(alpha = 0.72f),
+                        1f to bg.copy(alpha = 0.96f),
+                    ),
+                ),
+            ),
+    )
 }
 
 /**
