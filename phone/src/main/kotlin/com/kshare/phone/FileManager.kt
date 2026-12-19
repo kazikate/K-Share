@@ -140,6 +140,7 @@ import java.io.FileOutputStream
 import java.util.Locale
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+import kotlin.math.abs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -522,7 +523,7 @@ fun FileManager(
                 }
                 val listState = rememberLazyListState()
                 val currentSelection by rememberUpdatedState(selection)
-                val currentPaths by rememberUpdatedState(list.orEmpty().map { it.file.path }.toSet())
+                val currentOrderedPaths by rememberUpdatedState(list.orEmpty().map { it.file.path })
                 val currentZipping by rememberUpdatedState(zipping)
                 var autoScrollSpeed by remember { mutableFloatStateOf(0f) }
 
@@ -539,36 +540,47 @@ fun FileManager(
                     modifier = Modifier
                         .fillMaxSize()
                         .pointerInput(activeDir.path) {
+                            var anchorIdx = -1
+                            var lastIdx = -1
                             var dragAdding = true
-                            var lastKey: String? = null
+                            var baseSel = emptySet<String>()
 
-                            fun hitPath(yPx: Float): String? {
+                            fun hitIndex(yPx: Float): Int {
                                 val info = listState.layoutInfo
+                                val visible = info.visibleItemsInfo.filter { it.key is String && (it.key as String) in currentOrderedPaths }
+                                if (visible.isEmpty()) return -1
                                 val y = yPx.toInt() - info.beforeContentPadding
-                                val hit = info.visibleItemsInfo.firstOrNull { y in it.offset..(it.offset + it.size) }
-                                val path = hit?.key as? String ?: return null
-                                return if (path in currentPaths) path else null
+                                val hit = visible.firstOrNull { y in it.offset..(it.offset + it.size) }
+                                    ?: visible.minByOrNull { abs((it.offset + it.size / 2) - y) }
+                                val path = hit?.key as? String ?: return -1
+                                return currentOrderedPaths.indexOf(path)
                             }
 
                             detectDragGesturesAfterLongPress(
                                 onDragStart = { offset ->
                                     if (currentZipping) return@detectDragGesturesAfterLongPress
-                                    val path = hitPath(offset.y) ?: return@detectDragGesturesAfterLongPress
+                                    val idx = hitIndex(offset.y)
+                                    if (idx < 0) return@detectDragGesturesAfterLongPress
+                                    val path = currentOrderedPaths[idx]
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    dragAdding = path !in currentSelection
-                                    lastKey = path
-                                    selection = if (dragAdding) currentSelection + path else currentSelection - path
+                                    anchorIdx = idx
+                                    lastIdx = idx
+                                    baseSel = currentSelection
+                                    dragAdding = path !in baseSel
+                                    selection = if (dragAdding) baseSel + path else baseSel - path
                                 },
                                 onDragCancel = {
-                                    lastKey = null
+                                    anchorIdx = -1
+                                    lastIdx = -1
                                     autoScrollSpeed = 0f
                                 },
                                 onDragEnd = {
-                                    lastKey = null
+                                    anchorIdx = -1
+                                    lastIdx = -1
                                     autoScrollSpeed = 0f
                                 },
                                 onDrag = { change, _ ->
-                                    if (currentZipping) return@detectDragGesturesAfterLongPress
+                                    if (currentZipping || anchorIdx < 0) return@detectDragGesturesAfterLongPress
                                     change.consume()
                                     val y = change.position.y
                                     val h = size.height.toFloat()
@@ -577,11 +589,14 @@ fun FileManager(
                                         y > h - 220f -> 18f
                                         else -> 0f
                                     }
-                                    val path = hitPath(y) ?: return@detectDragGesturesAfterLongPress
-                                    if (path != lastKey) {
-                                        lastKey = path
+                                    val idx = hitIndex(y)
+                                    if (idx >= 0 && idx != lastIdx) {
+                                        lastIdx = idx
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        selection = if (dragAdding) currentSelection + path else currentSelection - path
+                                        val lo = minOf(anchorIdx, idx)
+                                        val hi = maxOf(anchorIdx, idx)
+                                        val rangePaths = currentOrderedPaths.subList(lo, hi + 1)
+                                        selection = if (dragAdding) baseSel + rangePaths else baseSel - rangePaths
                                     }
                                 },
                             )
