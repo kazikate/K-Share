@@ -320,7 +320,12 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
     val scheme = MaterialTheme.colorScheme
 
     Box(Modifier.fillMaxSize()) {
+        // Tüm ana ekran (üst K-Share başlığı + içerik) Haze kaynağı:
+        // Hem alttaki tab bar hem de FAB menüsü açıldığında tüm ekranı kaplayan frosted glass burayı bulanıklaştırır.
         Scaffold(
+            modifier = Modifier
+                .fillMaxSize()
+                .hazeSource(state = hazeState),
             topBar = {
                 LargeFlexibleTopAppBar(
                     title = { Text("K-Share") },
@@ -361,9 +366,7 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                 PullToRefreshBox(
                     isRefreshing = refreshing,
                     onRefresh = { refresh() },
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .hazeSource(state = hazeState),
+                    modifier = Modifier.fillMaxSize(),
                 ) {
                     AnimatedContent(
                         targetState = tab,
@@ -457,25 +460,6 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                 // Tab barın arkasında alttan yukarı çizgisiz (dithered) yumuşak solma gölgesi
                 BottomFadeScrim(Modifier.align(Alignment.BottomCenter))
 
-                // FAB Menu açıkken arka planı karart ve boşluğa basınca kapat
-                AnimatedVisibility(
-                    visible = fabMenuOpen,
-                    enter = fadeIn(tween(180)),
-                    exit = fadeOut(tween(150)),
-                    modifier = Modifier.fillMaxSize(),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(scheme.scrim.copy(alpha = 0.35f))
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = { fabMenuOpen = false },
-                            ),
-                    )
-                }
-
                 // Yüzen SelectedBar
                 AnimatedVisibility(
                     visible = barVisible,
@@ -492,108 +476,133 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                         onClear = vm::clearSelected,
                     )
                 }
+            }
+        }
 
-                // Alt kontrol katmanı: [Tab bar][FAB] yan yana.
-                BoxWithConstraints(
+        // FAB menüsü açıkken üst K-Share başlığı dâhil TÜM EKRANI kaplayan Frosted Glass + hafif karartı
+        AnimatedVisibility(
+            visible = fabMenuOpen,
+            enter = fadeIn(tween(200)),
+            exit = fadeOut(tween(160)),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .frostedBar(
+                        hazeState = hazeState,
+                        color = scheme.scrim,
+                        strength = 1f,
+                        tintAlpha = 0.28f,
+                        blurRadius = 20.dp,
+                    )
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { fabMenuOpen = false },
+                    ),
+            )
+        }
+
+        // Alt kontrol katmanı: Tam ekran frosted glass katmanının ÜSTÜNDE net ve tıklanabilir kalır
+        BoxWithConstraints(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .navigationBarsPadding(),
+        ) {
+            val density = LocalDensity.current
+            var toolbarW by remember { mutableStateOf(210.dp) }
+            var boxRightWin by remember { mutableFloatStateOf(0f) }
+            var menuShiftPx by remember { mutableFloatStateOf(0f) }
+            val textMeasurer = rememberTextMeasurer()
+            val cancelText = stringResource(R.string.action_cancel)
+            val cancelStyle = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
+            val fabExpandedW = remember(cancelText, cancelStyle, density) {
+                with(density) { textMeasurer.measure(cancelText, cancelStyle).size.width.toDp() } + 78.dp
+            }
+            val groupW = toolbarW + 12.dp + fabExpandedW
+            val centeredStart = (maxWidth - (toolbarW + 12.dp + 66.dp)) / 2
+            val fitStart = maxWidth - 16.dp - groupW
+            val startPad = minOf(centeredStart, fitStart).coerceAtLeast(16.dp)
+
+            if (!cancelVisible) {
+                Box(
                     modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .navigationBarsPadding(),
+                        .align(Alignment.BottomStart)
+                        .padding(start = startPad, bottom = 14.dp)
+                        .widthIn(min = groupW)
+                        .onGloballyPositioned { c ->
+                            boxRightWin = c.positionInWindow().x + c.size.width
+                        },
                 ) {
-                    val density = LocalDensity.current
-                    var toolbarW by remember { mutableStateOf(210.dp) }
-                    var boxRightWin by remember { mutableFloatStateOf(0f) }
-                    var menuShiftPx by remember { mutableFloatStateOf(0f) }
-                    val textMeasurer = rememberTextMeasurer()
-                    val cancelText = stringResource(R.string.action_cancel)
-                    val cancelStyle = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
-                    val fabExpandedW = remember(cancelText, cancelStyle, density) {
-                        with(density) { textMeasurer.measure(cancelText, cancelStyle).size.width.toDp() } + 78.dp
-                    }
-                    val groupW = toolbarW + 12.dp + fabExpandedW
-                    val centeredStart = (maxWidth - (toolbarW + 12.dp + 66.dp)) / 2
-                    val fitStart = maxWidth - 16.dp - groupW
-                    val startPad = minOf(centeredStart, fitStart).coerceAtLeast(16.dp)
-
-                    if (!cancelVisible) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.BottomStart)
-                                .padding(start = startPad, bottom = 14.dp)
-                                .widthIn(min = groupW)
-                                .onGloballyPositioned { c ->
-                                    boxRightWin = c.positionInWindow().x + c.size.width
-                                },
-                        ) {
-                            FloatingActionButtonMenu(
-                                expanded = fabMenuOpen,
-                                modifier = Modifier
-                                    .align(Alignment.BottomEnd)
-                                    .offset { IntOffset(menuShiftPx.roundToInt(), 0) },
-                                button = { Spacer(Modifier.size(66.dp)) },
-                            ) {
-                                FloatingActionButtonMenuItem(
-                                    modifier = Modifier.onGloballyPositioned { c ->
-                                        if (fabMenuOpen && c.size.width > 0 && boxRightWin > 0f) {
-                                            val right = c.positionInWindow().x + c.size.width
-                                            val d = boxRightWin - right
-                                            if (abs(d) > 0.5f) menuShiftPx += d
-                                        }
-                                    },
-                                    onClick = { fabMenuOpen = false; showAppPicker = true },
-                                    text = { Text(homeTr("Uygulamalar (APK)", "Apps (APK)")) },
-                                    icon = { AppsGridGlyph(20.dp, LocalContentColor.current) },
-                                )
-                                FloatingActionButtonMenuItem(
-                                    onClick = { fabMenuOpen = false; launchMusicPicker() },
-                                    text = { Text(homeTr("Müzik", "Music")) },
-                                    icon = { MusicNoteGlyph(20.dp, LocalContentColor.current) },
-                                )
-                                FloatingActionButtonMenuItem(
-                                    onClick = { fabMenuOpen = false; launchGalleryOrImages() },
-                                    text = { Text(homeTr("Görseller", "Images")) },
-                                    icon = { ImageGlyph(20.dp, LocalContentColor.current) },
-                                )
-                                FloatingActionButtonMenuItem(
-                                    onClick = { fabMenuOpen = false; showFilePicker = true },
-                                    text = { Text(homeTr("Dosyalar", "Files")) },
-                                    icon = { FolderMenuGlyph(20.dp, LocalContentColor.current) },
-                                )
-                            }
-                        }
-                    }
-
-                    Row(
+                    FloatingActionButtonMenu(
+                        expanded = fabMenuOpen,
                         modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(start = startPad, bottom = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            .align(Alignment.BottomEnd)
+                            .offset { IntOffset(menuShiftPx.roundToInt(), 0) },
+                        button = { Spacer(Modifier.size(66.dp)) },
                     ) {
-                        HomeFloatingToolbar(
-                            tab = tab,
-                            hazeState = hazeState,
-                            onTabChange = {
-                                fabMenuOpen = false
-                                vm.setTab(it)
-                            },
-                            modifier = Modifier.onSizeChanged { toolbarW = with(density) { it.width.toDp() } },
-                        )
-                        ExtendedActionFab(
-                            expanded = cancelVisible || fabMenuOpen,
-                            expandedWidth = fabExpandedW,
-                            onClick = {
-                                if (cancelVisible) {
-                                    chosen = null
-                                    vm.cancel()
-                                } else {
-                                    pendingPeer = null
-                                    fabMenuOpen = !fabMenuOpen
+                        FloatingActionButtonMenuItem(
+                            modifier = Modifier.onGloballyPositioned { c ->
+                                if (fabMenuOpen && c.size.width > 0 && boxRightWin > 0f) {
+                                    val right = c.positionInWindow().x + c.size.width
+                                    val d = boxRightWin - right
+                                    if (abs(d) > 0.5f) menuShiftPx += d
                                 }
                             },
+                            onClick = { fabMenuOpen = false; showAppPicker = true },
+                            text = { Text(homeTr("Uygulamalar (APK)", "Apps (APK)")) },
+                            icon = { AppsGridGlyph(20.dp, LocalContentColor.current) },
+                        )
+                        FloatingActionButtonMenuItem(
+                            onClick = { fabMenuOpen = false; launchMusicPicker() },
+                            text = { Text(homeTr("Müzik", "Music")) },
+                            icon = { MusicNoteGlyph(20.dp, LocalContentColor.current) },
+                        )
+                        FloatingActionButtonMenuItem(
+                            onClick = { fabMenuOpen = false; launchGalleryOrImages() },
+                            text = { Text(homeTr("Görseller", "Images")) },
+                            icon = { ImageGlyph(20.dp, LocalContentColor.current) },
+                        )
+                        FloatingActionButtonMenuItem(
+                            onClick = { fabMenuOpen = false; showFilePicker = true },
+                            text = { Text(homeTr("Dosyalar", "Files")) },
+                            icon = { FolderMenuGlyph(20.dp, LocalContentColor.current) },
                         )
                     }
                 }
+            }
+
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(start = startPad, bottom = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                HomeFloatingToolbar(
+                    tab = tab,
+                    hazeState = hazeState,
+                    onTabChange = {
+                        fabMenuOpen = false
+                        vm.setTab(it)
+                    },
+                    modifier = Modifier.onSizeChanged { toolbarW = with(density) { it.width.toDp() } },
+                )
+                ExtendedActionFab(
+                    expanded = cancelVisible || fabMenuOpen,
+                    expandedWidth = fabExpandedW,
+                    onClick = {
+                        if (cancelVisible) {
+                            chosen = null
+                            vm.cancel()
+                        } else {
+                            pendingPeer = null
+                            fabMenuOpen = !fabMenuOpen
+                        }
+                    },
+                )
             }
         }
 
@@ -754,7 +763,7 @@ private fun ExtendedActionFab(
     Surface(
         onClick = onClick,
         interactionSource = interaction,
-        shape = RoundedCornerShape(corner),
+        shape = RoundedCornerShape(corner.coerceAtLeast(0.dp)),
         color = bg,
         contentColor = fg,
         border = BorderStroke(
@@ -764,7 +773,7 @@ private fun ExtendedActionFab(
         shadowElevation = 8.dp,
         modifier = modifier
             .height(66.dp)
-            .width(width)
+            .width(width.coerceAtLeast(66.dp))
             .graphicsLayer { scaleX = scale; scaleY = scale },
     ) {
         Box(Modifier.fillMaxSize()) {
@@ -1073,10 +1082,10 @@ private fun TransferRow(t: TransferItem, pos: TransferSegPos) {
     val topR by animateDpAsState(topTarget, morphSpring, label = "trTopR")
     val bottomR by animateDpAsState(bottomTarget, morphSpring, label = "trBotR")
     val shape = RoundedCornerShape(
-        topStart = topR,
-        topEnd = topR,
-        bottomStart = bottomR,
-        bottomEnd = bottomR,
+        topStart = topR.coerceAtLeast(0.dp),
+        topEnd = topR.coerceAtLeast(0.dp),
+        bottomStart = bottomR.coerceAtLeast(0.dp),
+        bottomEnd = bottomR.coerceAtLeast(0.dp),
     )
     val bg by animateColorAsState(
         targetValue = if (pressed && canOpen) scheme.surfaceContainerHighest else scheme.surfaceContainer,
