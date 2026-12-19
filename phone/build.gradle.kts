@@ -4,9 +4,7 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
-// Sabit imza anahtarı varsa kullanılır (güncellemeler üzerine kurulsun diye), yoksa normal debug imzası
 val kshareKeystore = rootProject.file("kshare.jks")
-// İmza bilgileri: GitHub Secrets / ortam değişkeni varsa oradan, yoksa depodaki anahtarın varsayılanları
 fun envOr(name: String, fallback: String): String = System.getenv(name)?.takeIf { it.isNotEmpty() } ?: fallback
 val kshareStorePassword = envOr("KSHARE_KEYSTORE_PASSWORD", "kshare123")
 val kshareKeyAlias = envOr("KSHARE_KEY_ALIAS", "kshare")
@@ -23,7 +21,6 @@ android {
         versionName = envOr("KSHARE_VERSION_NAME", "1.0.0")
     }
     buildFeatures { compose = true }
-    // Yayın derlemesi lint "vital" denetiminde takılmasın (kod zaten derleme sırasında denetleniyor)
     lint { checkReleaseBuilds = false }
 
     signingConfigs {
@@ -38,11 +35,9 @@ android {
     }
     buildTypes {
         getByName("debug") {
-            // Hata ayıklama yükünü kapatır; release'e geçmeden biraz hızlandırır
             isDebuggable = false
             if (kshareKeystore.exists()) signingConfig = signingConfigs.getByName("kshare")
         }
-        // Yayın (release) sürümü: aynı anahtarla imzalanır, böylece güncellemeler üstüne kurulur.
         getByName("release") {
             isMinifyEnabled = false
             isShrinkResources = false
@@ -63,4 +58,5 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.core.ktx)
     implementation(libs.haze)
+    implementation(libs.zxing.core)
 }
