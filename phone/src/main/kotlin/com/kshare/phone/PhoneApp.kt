@@ -82,8 +82,10 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -166,10 +168,18 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
     val deviceName by vm.deviceNameFlow.collectAsStateWithLifecycle()
     val hazeState = remember { HazeState() }
 
+    val historyStore = remember { TransferHistoryStore(ctx.applicationContext) }
     val webServer = remember { LocalWebServer(ctx.applicationContext) }
     val webState by webServer.state.collectAsStateWithLifecycle()
     DisposableEffect(Unit) {
         onDispose { webServer.stop() }
+    }
+
+    // Tamamlanan tüm aktarımları geçmişe otomatik kaydet
+    LaunchedEffect(state.transfers) {
+        state.transfers.forEach { t ->
+            if (t.finished) historyStore.record(t)
+        }
     }
 
     LaunchedEffect(Unit) { onReady() }
@@ -183,6 +193,7 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
     var showAppPicker by remember { mutableStateOf(false) }
     var showWebShare by remember { mutableStateOf(false) }
     var showTextShare by remember { mutableStateOf(false) }
+    var showHistory by remember { mutableStateOf(false) }
     var fabMenuOpen by remember { mutableStateOf(false) }
 
     val view = LocalView.current
@@ -191,7 +202,7 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
         onDispose { view.keepScreenOn = false }
     }
 
-    BackHandler(enabled = fabMenuOpen && !showFilePicker && !showAppPicker && !showSettings && !showWebShare && !showTextShare) {
+    BackHandler(enabled = fabMenuOpen && !showFilePicker && !showAppPicker && !showSettings && !showWebShare && !showTextShare && !showHistory) {
         fabMenuOpen = false
     }
 
@@ -241,7 +252,6 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
         }
     }
 
-    // Sadece aktif bir dosya aktarımı varken (gönderme veya alma) Now Bar / bildirim göster
     val hasActiveTransfer = state.stage == Stage.Transferring && state.transfers.any { !it.finished }
 
     LaunchedEffect(state.stage) {
@@ -470,6 +480,16 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                             ) {
                                 QrCodeGlyph(20.dp, LocalContentColor.current)
                             }
+                        }
+                        FilledTonalIconButton(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                fabMenuOpen = false
+                                showHistory = true
+                            },
+                            modifier = Modifier.padding(end = 4.dp),
+                        ) {
+                            HistoryGlyph(20.dp, LocalContentColor.current)
                         }
                         FilledTonalIconButton(
                             onClick = {
@@ -747,6 +767,17 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                     },
                 )
             }
+        }
+
+        if (showHistory) {
+            TransferHistorySheet(
+                store = historyStore,
+                onResend = { uri ->
+                    vm.setSelected(listOf(uri))
+                    vm.setTab(Tab.Send)
+                },
+                onDismiss = { showHistory = false },
+            )
         }
 
         if (showWebShare) {
@@ -1182,6 +1213,35 @@ private fun HomeFloatingToolbar(
 // ---------- Özel Vektör İkonları ----------
 
 @Composable
+private fun HistoryGlyph(size: Dp, color: Color) {
+    Canvas(Modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val sw = w * 0.105f
+        val inset = w * 0.14f
+        drawArc(
+            color = color,
+            startAngle = -140f,
+            sweepAngle = 290f,
+            useCenter = false,
+            topLeft = Offset(inset, inset),
+            size = Size(w - inset * 2f, h - inset * 2f),
+            style = Stroke(width = sw, cap = StrokeCap.Round),
+        )
+        // Ok ucu (sol üst)
+        val arrow = Path().apply {
+            moveTo(w * 0.12f, h * 0.20f)
+            lineTo(w * 0.14f, h * 0.38f)
+            lineTo(w * 0.32f, h * 0.34f)
+        }
+        drawPath(arrow, color, style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        // Saat ibreleri
+        drawLine(color, Offset(w * 0.50f, h * 0.50f), Offset(w * 0.50f, h * 0.30f), sw, StrokeCap.Round)
+        drawLine(color, Offset(w * 0.50f, h * 0.50f), Offset(w * 0.66f, h * 0.58f), sw, StrokeCap.Round)
+    }
+}
+
+@Composable
 private fun QrCodeGlyph(size: Dp, color: Color) {
     Canvas(Modifier.size(size)) {
         val w = this.size.width
@@ -1389,6 +1449,47 @@ private fun TransferRow(t: TransferItem, pos: TransferSegPos) {
     val p by animateFloatAsState(targetValue = t.fraction, animationSpec = tween(300), label = "progress")
     val canOpen = t.finished && !t.sending && t.uri != null
 
+    // Kart üzerinde canlı aktarım hızı ve tahmini kalan süre (ETA)
+    var lastBytes by remember(t.id) { mutableLongStateOf(0L) }
+    var lastTime by remember(t.id) { mutableLongStateOf(0L) }
+    var smoothedBps by remember(t.id) { mutableDoubleStateOf(0.0) }
+
+    LaunchedEffect(t.done, t.finished) {
+        if (t.finished || t.done <= 0L) {
+            smoothedBps = 0.0
+            return@LaunchedEffect
+        }
+        val now = System.currentTimeMillis()
+        if (lastTime > 0L && t.done >= lastBytes) {
+            val dt = now - lastTime
+            if (dt >= 350L) {
+                val inst = ((t.done - lastBytes) * 1000.0) / dt.toDouble()
+                smoothedBps = if (smoothedBps <= 0.0) inst else (smoothedBps * 0.6 + inst * 0.4)
+                lastBytes = t.done
+                lastTime = now
+            }
+        } else {
+            lastBytes = t.done
+            lastTime = now
+        }
+    }
+
+    val speedMeta = remember(smoothedBps, t.done, t.total, t.finished) {
+        if (t.finished || smoothedBps < 1024.0) {
+            ""
+        } else {
+            val speedStr = "${FileStore.sizeText(smoothedBps.toLong())}/s"
+            val rem = (t.total - t.done).coerceAtLeast(0L)
+            val etaSec = if (rem > 0L) (rem / smoothedBps).toLong() else 0L
+            val etaStr = when {
+                etaSec <= 0L -> ""
+                etaSec < 60L -> " · ~${etaSec}${homeTr(" sn", "s")}"
+                else -> " · ~${etaSec / 60}${homeTr(" dk ", "m ")}${etaSec % 60}${homeTr(" sn", "s")}"
+            }
+            " · $speedStr$etaStr"
+        }
+    }
+
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val morphSpring = spring<Dp>(dampingRatio = 0.52f, stiffness = 420f)
@@ -1495,7 +1596,7 @@ private fun TransferRow(t: TransferItem, pos: TransferSegPos) {
                                 FileStore.sizeText(if (t.finished) t.total else t.done),
                                 FileStore.sizeText(t.total),
                                 (t.fraction * 100).toInt(),
-                            )
+                            ) + speedMeta
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = scheme.onSurfaceVariant,
