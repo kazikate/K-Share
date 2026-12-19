@@ -54,7 +54,7 @@ data class WebServerState(
 )
 
 /**
- * Sıfır bağımlılıklı, parça parça akış (streaming) destekli yerel HTTP sunucusu.
+ * Sıfır bağımlılıklı, HEAD / Range (206) ve parça parça akış (streaming) destekli yerel HTTP sunucusu.
  * Büyük dosyaları RAM'i şişirmeden tam Wi-Fi hızında indirir ve Download/K-Share klasörüne kaydeder.
  */
 class LocalWebServer(private val ctx: Context) {
@@ -143,7 +143,7 @@ class LocalWebServer(private val ctx: Context) {
     private fun handleClient(socket: Socket) {
         socket.use { s ->
             runCatching {
-                s.soTimeout = 60_000
+                s.soTimeout = 120_000
                 val input = BufferedInputStream(s.getInputStream(), 65_536)
                 val output = s.getOutputStream()
 
@@ -174,25 +174,26 @@ class LocalWebServer(private val ctx: Context) {
                 }
 
                 val subPath = pathOnly.removePrefix(prefix).ifEmpty { "/" }
+                val isHead = method == "HEAD"
 
                 when {
-                    method == "GET" && subPath == "/" -> {
-                        sendText(output, "200 OK", "text/html; charset=utf-8", buildHtmlPage())
+                    (method == "GET" || isHead) && subPath == "/" -> {
+                        sendText(output, "200 OK", "text/html; charset=utf-8", buildHtmlPage(), headOnly = isHead)
                     }
-                    method == "GET" && subPath == "/api/files" -> {
-                        sendText(output, "200 OK", "application/json; charset=utf-8", buildFilesJson())
+                    (method == "GET" || isHead) && subPath == "/api/files" -> {
+                        sendText(output, "200 OK", "application/json; charset=utf-8", buildFilesJson(), headOnly = isHead)
                     }
-                    method == "GET" && subPath.startsWith("/file/") -> {
-                        val idx = subPath.removePrefix("/file/").toIntOrNull()
+                    (method == "GET" || isHead) && subPath.startsWith("/file/") -> {
+                        val idx = subPath.removePrefix("/file/").substringBefore('/').toIntOrNull()
                         val item = idx?.let { sharedFiles.getOrNull(it) }
                         if (item == null) {
-                            sendText(output, "404 Not Found", "text/plain; charset=utf-8", "Not found")
+                            sendText(output, "404 Not Found", "text/plain; charset=utf-8", "Not found", headOnly = isHead)
                         } else {
-                            streamFile(output, item)
+                            streamFile(output, item, headers["range"], headOnly = isHead)
                         }
                     }
-                    method == "GET" && subPath == "/all.zip" -> {
-                        streamZip(output)
+                    (method == "GET" || isHead) && subPath == "/all.zip" -> {
+                        streamZip(output, headOnly = isHead)
                     }
                     method == "POST" && subPath == "/upload" -> {
                         if (!allowUpload) {
@@ -240,48 +241,105 @@ class LocalWebServer(private val ctx: Context) {
                         sendText(output, "200 OK", "application/json; charset=utf-8", "{\"ok\":true}")
                     }
                     else -> {
-                        sendText(output, "404 Not Found", "text/plain; charset=utf-8", "Not found")
+                        sendText(output, "404 Not Found", "text/plain; charset=utf-8", "Not found", headOnly = isHead)
                     }
                 }
+                output.flush()
+                runCatching { s.shutdownOutput() }
             }
         }
     }
 
-    private fun streamFile(output: OutputStream, item: WebSharedFile) {
+    private fun streamFile(
+        output: OutputStream,
+        item: WebSharedFile,
+        rangeHeader: String?,
+        headOnly: Boolean,
+    ) {
+        val total = item.size
+        val encoded = URLEncoder.encode(item.name, "UTF-8").replace("+", "%20")
+        val safeAscii = item.name.replace(Regex("[^\\x20-\\x7E]"), "_").replace("\"", "")
+
+        var start = 0L
+        var end = if (total > 0L) total - 1L else -1L
+        var isPartial = false
+
+        if (rangeHeader != null && total > 0L && rangeHeader.startsWith("bytes=")) {
+            val spec = rangeHeader.removePrefix("bytes=").substringBefore(',').trim()
+            val dash = spec.indexOf('-')
+            if (dash >= 0) {
+                val sPart = spec.substring(0, dash).trim()
+                val ePart = spec.substring(dash + 1).trim()
+                val parsedStart = sPart.toLongOrNull()
+                val parsedEnd = ePart.toLongOrNull()
+                if (parsedStart != null) {
+                    start = parsedStart.coerceIn(0L, total - 1L)
+                    end = (parsedEnd ?: (total - 1L)).coerceIn(start, total - 1L)
+                    isPartial = true
+                } else if (parsedEnd != null && parsedEnd > 0L) {
+                    start = (total - parsedEnd).coerceAtLeast(0L)
+                    end = total - 1L
+                    isPartial = true
+                }
+            }
+        }
+
+        val contentLen = if (total > 0L) (end - start + 1L) else -1L
+
+        val sb = StringBuilder()
+            .append(if (isPartial) "HTTP/1.1 206 Partial Content\r\n" else "HTTP/1.1 200 OK\r\n")
+            .append("Content-Type: application/octet-stream\r\n")
+            .append("Content-Disposition: attachment; filename=\"").append(safeAscii)
+            .append("\"; filename*=UTF-8''").append(encoded).append("\r\n")
+            .append("Accept-Ranges: bytes\r\n")
+            .append("Cache-Control: no-store\r\n")
+        if (isPartial && total > 0L) {
+            sb.append("Content-Range: bytes ").append(start).append('-').append(end).append('/').append(total).append("\r\n")
+        }
+        if (contentLen >= 0L) {
+            sb.append("Content-Length: ").append(contentLen).append("\r\n")
+        }
+        sb.append("Connection: close\r\n\r\n")
+
+        if (headOnly) {
+            output.write(sb.toString().toByteArray(StandardCharsets.UTF_8))
+            output.flush()
+            return
+        }
+
         val stream = openUriStream(ctx, item.uri) ?: run {
             sendText(output, "404 Not Found", "text/plain; charset=utf-8", "File unavailable")
             return
         }
         stream.use { ins ->
-            val encoded = URLEncoder.encode(item.name, "UTF-8").replace("+", "%20")
-            val safeAscii = item.name.replace(Regex("[^\\x20-\\x7E]"), "_").replace("\"", "")
-            val sb = StringBuilder()
-                .append("HTTP/1.1 200 OK\r\n")
-                .append("Content-Type: application/octet-stream\r\n")
-                .append("Content-Disposition: attachment; filename=\"").append(safeAscii)
-                .append("\"; filename*=UTF-8''").append(encoded).append("\r\n")
-            if (item.size > 0L) {
-                sb.append("Content-Length: ").append(item.size).append("\r\n")
-            }
-            sb.append("Connection: close\r\n\r\n")
             output.write(sb.toString().toByteArray(StandardCharsets.UTF_8))
-
+            if (start > 0L) {
+                skipFully(ins, start)
+            }
             val buffer = ByteArray(65_536)
-            while (true) {
-                val n = ins.read(buffer)
+            var remaining = contentLen
+            while (remaining < 0L || remaining > 0L) {
+                val toRead = if (remaining < 0L) buffer.size else minOf(buffer.size.toLong(), remaining).toInt()
+                val n = ins.read(buffer, 0, toRead)
                 if (n <= 0) break
                 output.write(buffer, 0, n)
+                if (remaining > 0L) remaining -= n
             }
             output.flush()
         }
     }
 
-    private fun streamZip(output: OutputStream) {
+    private fun streamZip(output: OutputStream, headOnly: Boolean) {
         val header = "HTTP/1.1 200 OK\r\n" +
             "Content-Type: application/zip\r\n" +
             "Content-Disposition: attachment; filename=\"K-Share_Files.zip\"\r\n" +
+            "Cache-Control: no-store\r\n" +
             "Connection: close\r\n\r\n"
         output.write(header.toByteArray(StandardCharsets.UTF_8))
+        if (headOnly) {
+            output.flush()
+            return
+        }
 
         ZipOutputStream(output).use { zos ->
             val used = HashSet<String>()
@@ -363,11 +421,13 @@ class LocalWebServer(private val ctx: Context) {
         val btnZip = if (isTr) "Tümünü ZIP İndir" else "Download All (ZIP)"
         val btnDownload = if (isTr) "İndir" else "Download"
         val titleUpload = if (isTr) "Telefona Gönder" else "Send to Phone"
-        val dropHint = if (isTr) "Dosyaları buraya sürükle veya seç" else "Drop files here or click to choose"
+        val dropHint = if (isTr) "Dosyaları buraya sürükle veya aşağıdaki butondan seç" else "Drop files here or choose below"
+        val btnChooseFiles = if (isTr) "Dosya Seç ve Gönder" else "Choose Files to Send"
         val textPlaceholder = if (isTr) "Metin veya bağlantı yapıştır…" else "Paste text or link…"
         val btnSendText = if (isTr) "Metin Gönder" else "Send Text"
         val emptyMsg = if (isTr) "Henüz dosya paylaşılmadı. Aşağıdan telefona dosya gönderebilirsin." else "No files shared yet. You can upload files to the phone below."
-        val doneMsg = if (isTr) "Gönderildi!" else "Sent!"
+        val doneMsg = if (isTr) "Telefona gönderildi (Download/K-Share)" else "Sent to phone (Download/K-Share)"
+        val textDoneMsg = if (isTr) "Metin telefona gönderildi!" else "Text sent to phone!"
 
         return """
 <!doctype html>
@@ -392,8 +452,7 @@ class LocalWebServer(private val ctx: Context) {
   .file-size { font-size:12px; color:var(--muted); margin-top:2px; }
   .btn { background:var(--accent); color:var(--accent-fg); border:none; border-radius:999px; padding:9px 16px; font-size:13px; font-weight:600; cursor:pointer; text-decoration:none; display:inline-flex; align-items:center; justify-content:center; }
   .btn:active { transform:scale(0.96); }
-  .btn-soft { background:var(--card2); color:var(--txt); border:1px solid var(--border); }
-  .drop { border:2px dashed var(--border); border-radius:20px; padding:28px 16px; text-align:center; color:var(--muted); cursor:pointer; transition:.15s; }
+  .drop { border:2px dashed var(--border); border-radius:20px; padding:24px 16px; text-align:center; color:var(--muted); cursor:pointer; transition:.15s; display:flex; flex-direction:column; align-items:center; gap:12px; }
   .drop.over { border-color:var(--accent); background:rgba(167,139,250,.08); color:var(--txt); }
   .prog-wrap { height:6px; background:var(--card2); border-radius:999px; overflow:hidden; display:none; }
   .prog { height:100%; width:0%; background:var(--accent); transition:width .1s; }
@@ -413,14 +472,17 @@ class LocalWebServer(private val ctx: Context) {
   <div class="card" id="filesCard">
     <div class="card-title">
       <span>$titleFiles</span>
-      <a class="btn" id="zipBtn" style="display:none" href="all.zip">$btnZip</a>
+      <a class="btn" id="zipBtn" style="display:none" download="K-Share_Files.zip" href="all.zip">$btnZip</a>
     </div>
     <div id="filesList"></div>
   </div>
 
   <div class="card" id="uploadCard" style="display:none">
     <div class="card-title"><span>$titleUpload</span></div>
-    <div class="drop" id="dropZone">$dropHint</div>
+    <div class="drop" id="dropZone">
+      <div>$dropHint</div>
+      <span class="btn">$btnChooseFiles</span>
+    </div>
     <input type="file" id="fileInput" multiple style="display:none">
     <div class="prog-wrap" id="progWrap"><div class="prog" id="progBar"></div></div>
     <div class="txt-row">
@@ -451,7 +513,9 @@ async function loadState() {
       row.innerHTML = '<div class="file-meta"><div class="file-name"></div><div class="file-size"></div></div><a class="btn">$btnDownload</a>';
       row.querySelector('.file-name').textContent = f.name;
       row.querySelector('.file-size').textContent = f.size;
-      row.querySelector('a').href = BASE + 'file/' + f.index;
+      const a = row.querySelector('a');
+      a.href = BASE + 'file/' + f.index + '/' + encodeURIComponent(f.name);
+      a.setAttribute('download', f.name);
       list.appendChild(row);
     });
   }
@@ -509,7 +573,7 @@ document.getElementById('sendTextBtn').onclick = async function() {
   if (!val) return;
   await fetch(BASE + 'text', { method: 'POST', body: val });
   input.value = '';
-  statusMsg.textContent = '$doneMsg';
+  statusMsg.textContent = '$textDoneMsg';
 };
 
 loadState();
@@ -517,6 +581,21 @@ loadState();
 </body>
 </html>
         """.trimIndent()
+    }
+}
+
+private fun skipFully(ins: InputStream, bytesToSkip: Long) {
+    var remaining = bytesToSkip
+    val buf = ByteArray(16_384)
+    while (remaining > 0L) {
+        val skipped = ins.skip(remaining)
+        if (skipped > 0L) {
+            remaining -= skipped
+        } else {
+            val n = ins.read(buf, 0, minOf(buf.size.toLong(), remaining).toInt())
+            if (n <= 0) break
+            remaining -= n
+        }
     }
 }
 
@@ -599,14 +678,21 @@ private fun readAsciiLine(input: InputStream): String? {
     }
 }
 
-private fun sendText(output: OutputStream, status: String, contentType: String, body: String) {
+private fun sendText(
+    output: OutputStream,
+    status: String,
+    contentType: String,
+    body: String,
+    headOnly: Boolean = false,
+) {
     val bytes = body.toByteArray(StandardCharsets.UTF_8)
     val header = "HTTP/1.1 $status\r\n" +
         "Content-Type: $contentType\r\n" +
         "Content-Length: ${bytes.size}\r\n" +
+        "Cache-Control: no-store\r\n" +
         "Connection: close\r\n\r\n"
     output.write(header.toByteArray(StandardCharsets.UTF_8))
-    output.write(bytes)
+    if (!headOnly) output.write(bytes)
     output.flush()
 }
 
