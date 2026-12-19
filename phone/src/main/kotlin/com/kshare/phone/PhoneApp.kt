@@ -215,7 +215,6 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
         if (!showSettings) backProgress.snapTo(0f)
     }
 
-    // Otomatik kabul veya Güvenilir Cihaz kontrolü
     LaunchedEffect(state.incoming, settings.autoAccept, settings.trustedDevices) {
         val req = state.incoming ?: return@LaunchedEffect
         if (settings.autoAccept || settings.isTrusted(req.name)) {
@@ -243,14 +242,24 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
     val transferOngoing = state.stage == Stage.Connecting ||
         (state.stage == Stage.Transferring && (state.transfers.isEmpty() || state.transfers.any { !it.finished }))
 
-    LaunchedEffect(transferOngoing, state.stage, state.transfers, state.overall, tab) {
-        if (transferOngoing) {
-            val active = state.transfers.firstOrNull { !it.finished } ?: state.transfers.lastOrNull()
-            val sending = active?.sending ?: (tab == Tab.Send)
-            val total = state.transfers.sumOf { it.total.coerceAtLeast(0L) }
-            val done = state.transfers.sumOf { if (it.finished) it.total.coerceAtLeast(0L) else it.done.coerceAtLeast(0L) }
-            val indeterminate = state.stage == Stage.Connecting || state.transfers.isEmpty() || total <= 0L
-            val pct = if (total > 0L) ((done * 100L) / total).toInt().coerceIn(0, 100) else (state.overall * 100f).roundToInt().coerceIn(0, 100)
+    // Saniyede 2 kez (500 ms) düzenli güncelleme: Android rate limit'ine takılmadan canlı akış sağlar
+    LaunchedEffect(transferOngoing) {
+        if (!transferOngoing) {
+            TransferForegroundService.stop(ctx.applicationContext)
+            return@LaunchedEffect
+        }
+        while (true) {
+            val s = vm.state.value
+            val active = s.transfers.firstOrNull { !it.finished } ?: s.transfers.lastOrNull()
+            val sending = active?.sending ?: (vm.tab.value == Tab.Send)
+            val total = s.transfers.sumOf { it.total.coerceAtLeast(0L) }
+            val done = s.transfers.sumOf { if (it.finished) it.total.coerceAtLeast(0L) else it.done.coerceAtLeast(0L) }
+            val indeterminate = s.stage == Stage.Connecting || s.transfers.isEmpty() || total <= 0L
+            val pct = if (total > 0L) {
+                ((done * 100L) / total).toInt().coerceIn(0, 100)
+            } else {
+                (s.overall * 100f).roundToInt().coerceIn(0, 100)
+            }
             val title = if (sending) {
                 homeTr("K-Share · Gönderiliyor", "K-Share · Sending")
             } else {
@@ -265,8 +274,7 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                 percent = pct,
                 indeterminate = indeterminate,
             )
-        } else {
-            TransferForegroundService.stop(ctx.applicationContext)
+            delay(500)
         }
     }
 
@@ -1564,7 +1572,6 @@ private fun IncomingSheet(
 
             Spacer(Modifier.height(16.dp))
 
-            // Güvenilir cihaz olarak kaydet seçeneği
             Surface(
                 shape = RoundedCornerShape(20.dp),
                 color = scheme.surfaceContainerHigh,
