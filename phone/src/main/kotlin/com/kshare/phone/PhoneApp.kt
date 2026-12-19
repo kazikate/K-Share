@@ -714,7 +714,7 @@ private fun ExtendedActionFab(
 }
 
 /**
- * Çerçeveli, 54.dp yüksekliğinde resmi M3 Expressive HorizontalFloatingToolbar + ToggleButton.
+ * Çerçeveli, 54.dp yüksekliğinde resmi M3 Expressive HorizontalFloatingToolbar.
  */
 @Composable
 private fun HomeFloatingToolbar(
@@ -723,6 +723,29 @@ private fun HomeFloatingToolbar(
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
+
+    val sendBg by animateColorAsState(
+        targetValue = if (tab == Tab.Send) scheme.secondaryContainer else Color.Transparent,
+        animationSpec = motion.fastEffectsSpec(),
+        label = "sendTabBg",
+    )
+    val sendFg by animateColorAsState(
+        targetValue = if (tab == Tab.Send) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+        animationSpec = motion.fastEffectsSpec(),
+        label = "sendTabFg",
+    )
+    val recvBg by animateColorAsState(
+        targetValue = if (tab == Tab.Receive) scheme.secondaryContainer else Color.Transparent,
+        animationSpec = motion.fastEffectsSpec(),
+        label = "recvTabBg",
+    )
+    val recvFg by animateColorAsState(
+        targetValue = if (tab == Tab.Receive) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+        animationSpec = motion.fastEffectsSpec(),
+        label = "recvTabFg",
+    )
+
     HorizontalFloatingToolbar(
         expanded = false,
         colors = FloatingToolbarDefaults.standardFloatingToolbarColors(),
@@ -731,30 +754,32 @@ private fun HomeFloatingToolbar(
             .height(54.dp)
             .border(1.2.dp, scheme.outlineVariant, CircleShape),
     ) {
-        ToggleButton(
-            checked = tab == Tab.Send,
-            onCheckedChange = { if (it) onTabChange(Tab.Send) },
-            colors = ToggleButtonDefaults.toggleButtonColors(
-                containerColor = Color.Transparent,
-                contentColor = scheme.onSurfaceVariant,
-                checkedContainerColor = scheme.secondaryContainer,
-                checkedContentColor = scheme.onSecondaryContainer,
+        Button(
+            onClick = { onTabChange(Tab.Send) },
+            shape = CircleShape,
+            elevation = null,
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = sendBg,
+                contentColor = sendFg,
             ),
+            modifier = Modifier.height(44.dp),
         ) {
             SendDockGlyph(18.dp, LocalContentColor.current)
             Spacer(Modifier.width(6.dp))
             Text(stringResource(R.string.tab_send))
         }
         Spacer(Modifier.width(4.dp))
-        ToggleButton(
-            checked = tab == Tab.Receive,
-            onCheckedChange = { if (it) onTabChange(Tab.Receive) },
-            colors = ToggleButtonDefaults.toggleButtonColors(
-                containerColor = Color.Transparent,
-                contentColor = scheme.onSurfaceVariant,
-                checkedContainerColor = scheme.secondaryContainer,
-                checkedContentColor = scheme.onSecondaryContainer,
+        Button(
+            onClick = { onTabChange(Tab.Receive) },
+            shape = CircleShape,
+            elevation = null,
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = recvBg,
+                contentColor = recvFg,
             ),
+            modifier = Modifier.height(44.dp),
         ) {
             ReceiveDockGlyph(18.dp, LocalContentColor.current)
             Spacer(Modifier.width(6.dp))
