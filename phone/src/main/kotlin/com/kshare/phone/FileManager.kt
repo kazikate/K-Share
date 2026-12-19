@@ -480,6 +480,9 @@ fun FileManager(
                 }
             }
 
+            // Tab barın arkasında alttan yukarı hafif solma gölgesi
+            BottomFadeScrim(Modifier.align(Alignment.BottomCenter).imePadding())
+
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
