@@ -25,6 +25,7 @@ import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -50,15 +51,18 @@ data class WebServerState(
     val running: Boolean = false,
     val url: String? = null,
     val allowUpload: Boolean = true,
+    val pinEnabled: Boolean = false,
+    val pinCode: String? = null,
     val sharedCount: Int = 0,
     val remainingSeconds: Int = 0,
+    val activeDownload: String? = null,
+    val downloadCount: Int = 0,
     val received: List<WebReceivedItem> = emptyList(),
     val error: String? = null,
 )
 
 /**
- * Sıfır bağımlılıklı, HEAD / Range (206) ve parça parça akış (streaming) destekli yerel HTTP sunucusu.
- * Başlatıldıktan sonra 10 dakika boyunca aktif kalır, süre bitince otomatik kapanır.
+ * Sıfır bağımlılıklı, HEAD / Range (206), canlı indirme takibi ve isteğe bağlı 4 haneli PIN korumalı yerel HTTP sunucusu.
  */
 class LocalWebServer(private val ctx: Context) {
     private val _state = MutableStateFlow(WebServerState())
@@ -67,9 +71,12 @@ class LocalWebServer(private val ctx: Context) {
     @Volatile private var serverSocket: ServerSocket? = null
     @Volatile private var sharedFiles: List<WebSharedFile> = emptyList()
     @Volatile private var allowUpload: Boolean = true
+    @Volatile private var pinEnabled: Boolean = false
+    @Volatile private var pinCode: String = ""
     @Volatile private var token: String = ""
     @Volatile private var expiresAtMs: Long = 0L
 
+    private val activeDownloads = AtomicInteger(0)
     private val pool = Executors.newCachedThreadPool()
     private val scheduler = Executors.newSingleThreadScheduledExecutor()
     @Volatile private var timerTask: ScheduledFuture<*>? = null
@@ -79,12 +86,15 @@ class LocalWebServer(private val ctx: Context) {
         allowUpload = allowUploads
         sharedFiles = uris.mapIndexed { idx, uri -> resolveSharedFile(ctx, uri, idx) }
         token = generateToken()
+        pinCode = generatePin()
 
         val ip = findLocalIpv4()
         if (ip == null) {
             _state.value = WebServerState(
                 running = false,
                 allowUpload = allowUpload,
+                pinEnabled = pinEnabled,
+                pinCode = if (pinEnabled) pinCode else null,
                 sharedCount = sharedFiles.size,
                 error = webTr(
                     "Wi-Fi veya Hotspot bağlantısı bulunamadı.",
@@ -104,6 +114,8 @@ class LocalWebServer(private val ctx: Context) {
             _state.value = WebServerState(
                 running = false,
                 allowUpload = allowUpload,
+                pinEnabled = pinEnabled,
+                pinCode = if (pinEnabled) pinCode else null,
                 sharedCount = sharedFiles.size,
                 error = webTr("Yerel sunucu başlatılamadı.", "Failed to start local server."),
             )
@@ -117,6 +129,8 @@ class LocalWebServer(private val ctx: Context) {
             running = true,
             url = url,
             allowUpload = allowUpload,
+            pinEnabled = pinEnabled,
+            pinCode = if (pinEnabled) pinCode else null,
             sharedCount = sharedFiles.size,
             remainingSeconds = durationSeconds,
         )
@@ -148,13 +162,29 @@ class LocalWebServer(private val ctx: Context) {
         _state.update { it.copy(allowUpload = enabled) }
     }
 
+    fun setPinEnabled(enabled: Boolean) {
+        pinEnabled = enabled
+        if (enabled && pinCode.isEmpty()) {
+            pinCode = generatePin()
+        }
+        _state.update { it.copy(pinEnabled = enabled, pinCode = if (enabled) pinCode else null) }
+    }
+
     fun stop() {
         timerTask?.cancel(false)
         timerTask = null
         val ss = serverSocket
         serverSocket = null
+        activeDownloads.set(0)
         runCatching { ss?.close() }
-        _state.update { it.copy(running = false, url = null, remainingSeconds = 0) }
+        _state.update {
+            it.copy(
+                running = false,
+                url = null,
+                remainingSeconds = 0,
+                activeDownload = null,
+            )
+        }
     }
 
     private fun acceptLoop(ss: ServerSocket) {
@@ -162,6 +192,23 @@ class LocalWebServer(private val ctx: Context) {
             val client = runCatching { ss.accept() }.getOrNull() ?: break
             pool.execute { handleClient(client) }
         }
+    }
+
+    private fun isAuthorized(headers: Map<String, String>, queryStr: String): Boolean {
+        if (!pinEnabled) return true
+        val expected = pinCode
+        val fromHeader = headers["x-kshare-pin"]?.trim()
+        if (fromHeader == expected) return true
+        val fromQuery = queryParam(queryStr, "pin")?.trim()
+        if (fromQuery == expected) return true
+        val cookieHeader = headers["cookie"].orEmpty()
+        for (part in cookieHeader.split(';')) {
+            val kv = part.trim()
+            if (kv.startsWith("kshare_pin=")) {
+                if (kv.removePrefix("kshare_pin=").trim() == expected) return true
+            }
+        }
+        return false
     }
 
     private fun handleClient(socket: Socket) {
@@ -200,10 +247,51 @@ class LocalWebServer(private val ctx: Context) {
                 val subPath = pathOnly.removePrefix(prefix).ifEmpty { "/" }
                 val isHead = method == "HEAD"
 
-                when {
-                    (method == "GET" || isHead) && subPath == "/" -> {
-                        sendText(output, "200 OK", "text/html; charset=utf-8", buildHtmlPage(), headOnly = isHead)
+                // Ana HTML sayfası her zaman açılır; PIN gerekliyse sayfa içinde PIN ekranı gösterir
+                if ((method == "GET" || isHead) && subPath == "/") {
+                    sendText(output, "200 OK", "text/html; charset=utf-8", buildHtmlPage(), headOnly = isHead)
+                    output.flush()
+                    runCatching { s.shutdownOutput() }
+                    return
+                }
+
+                // PIN doğrulama uç noktası
+                if (method == "POST" && subPath == "/api/auth") {
+                    val len = (headers["content-length"]?.toIntOrNull() ?: 0).coerceIn(0, 128)
+                    val buf = ByteArray(len)
+                    var readTotal = 0
+                    while (readTotal < len) {
+                        val r = input.read(buf, readTotal, len - readTotal)
+                        if (r <= 0) break
+                        readTotal += r
                     }
+                    val entered = String(buf, 0, readTotal, StandardCharsets.UTF_8).trim()
+                    if (!pinEnabled || entered == pinCode) {
+                        val extra = "Set-Cookie: kshare_pin=$pinCode; Path=$prefix; SameSite=Lax\r\n"
+                        sendText(output, "200 OK", "application/json; charset=utf-8", "{\"ok\":true}", extraHeaders = extra)
+                    } else {
+                        sendText(output, "401 Unauthorized", "application/json; charset=utf-8", "{\"ok\":false}")
+                    }
+                    output.flush()
+                    runCatching { s.shutdownOutput() }
+                    return
+                }
+
+                // Diğer tüm uç noktalar PIN korumasına tabidir
+                if (!isAuthorized(headers, queryStr)) {
+                    sendText(
+                        output,
+                        "401 Unauthorized",
+                        "application/json; charset=utf-8",
+                        "{\"pinRequired\":true}",
+                        headOnly = isHead,
+                    )
+                    output.flush()
+                    runCatching { s.shutdownOutput() }
+                    return
+                }
+
+                when {
                     (method == "GET" || isHead) && subPath == "/api/files" -> {
                         sendText(output, "200 OK", "application/json; charset=utf-8", buildFilesJson(), headOnly = isHead)
                     }
@@ -335,21 +423,36 @@ class LocalWebServer(private val ctx: Context) {
             sendText(output, "404 Not Found", "text/plain; charset=utf-8", "File unavailable")
             return
         }
-        stream.use { ins ->
-            output.write(sb.toString().toByteArray(StandardCharsets.UTF_8))
-            if (start > 0L) {
-                skipFully(ins, start)
+
+        activeDownloads.incrementAndGet()
+        _state.update { it.copy(activeDownload = item.name) }
+        var completed = false
+        try {
+            stream.use { ins ->
+                output.write(sb.toString().toByteArray(StandardCharsets.UTF_8))
+                if (start > 0L) {
+                    skipFully(ins, start)
+                }
+                val buffer = ByteArray(65_536)
+                var remaining = contentLen
+                while (remaining < 0L || remaining > 0L) {
+                    val toRead = if (remaining < 0L) buffer.size else minOf(buffer.size.toLong(), remaining).toInt()
+                    val n = ins.read(buffer, 0, toRead)
+                    if (n <= 0) break
+                    output.write(buffer, 0, n)
+                    if (remaining > 0L) remaining -= n
+                }
+                output.flush()
+                completed = !isPartial || (total > 0L && end >= total - 1L)
             }
-            val buffer = ByteArray(65_536)
-            var remaining = contentLen
-            while (remaining < 0L || remaining > 0L) {
-                val toRead = if (remaining < 0L) buffer.size else minOf(buffer.size.toLong(), remaining).toInt()
-                val n = ins.read(buffer, 0, toRead)
-                if (n <= 0) break
-                output.write(buffer, 0, n)
-                if (remaining > 0L) remaining -= n
+        } finally {
+            val left = activeDownloads.decrementAndGet().coerceAtLeast(0)
+            _state.update { st ->
+                st.copy(
+                    activeDownload = if (left == 0) null else st.activeDownload,
+                    downloadCount = if (completed) st.downloadCount + 1 else st.downloadCount,
+                )
             }
-            output.flush()
         }
     }
 
@@ -365,28 +468,42 @@ class LocalWebServer(private val ctx: Context) {
             return
         }
 
-        ZipOutputStream(output).use { zos ->
-            val used = HashSet<String>()
-            val buffer = ByteArray(65_536)
-            for (item in sharedFiles) {
-                val ins = openUriStream(ctx, item.uri) ?: continue
-                var entryName = item.name
-                if (!used.add(entryName)) {
-                    entryName = "${used.size}_$entryName"
-                }
-                zos.putNextEntry(ZipEntry(entryName))
-                ins.use {
-                    while (true) {
-                        val n = it.read(buffer)
-                        if (n <= 0) break
-                        zos.write(buffer, 0, n)
+        activeDownloads.incrementAndGet()
+        _state.update { it.copy(activeDownload = "K-Share_Files.zip") }
+        var completed = false
+        try {
+            ZipOutputStream(output).use { zos ->
+                val used = HashSet<String>()
+                val buffer = ByteArray(65_536)
+                for (item in sharedFiles) {
+                    val ins = openUriStream(ctx, item.uri) ?: continue
+                    var entryName = item.name
+                    if (!used.add(entryName)) {
+                        entryName = "${used.size}_$entryName"
                     }
+                    zos.putNextEntry(ZipEntry(entryName))
+                    ins.use {
+                        while (true) {
+                            val n = it.read(buffer)
+                            if (n <= 0) break
+                            zos.write(buffer, 0, n)
+                        }
+                    }
+                    zos.closeEntry()
                 }
-                zos.closeEntry()
+                zos.finish()
             }
-            zos.finish()
+            output.flush()
+            completed = true
+        } finally {
+            val left = activeDownloads.decrementAndGet().coerceAtLeast(0)
+            _state.update { st ->
+                st.copy(
+                    activeDownload = if (left == 0) null else st.activeDownload,
+                    downloadCount = if (completed) st.downloadCount + 1 else st.downloadCount,
+                )
+            }
         }
-        output.flush()
     }
 
     private fun saveUploadedStream(input: InputStream, rawName: String, contentLength: Long): WebReceivedItem? {
@@ -452,6 +569,10 @@ class LocalWebServer(private val ctx: Context) {
         val emptyMsg = if (isTr) "Henüz dosya paylaşılmadı. Aşağıdan telefona dosya gönderebilirsin." else "No files shared yet. You can upload files to the phone below."
         val doneMsg = if (isTr) "Telefona gönderildi (Download/K-Share)" else "Sent to phone (Download/K-Share)"
         val textDoneMsg = if (isTr) "Metin telefona gönderildi!" else "Text sent to phone!"
+        val pinTitle = if (isTr) "PIN Gerekli" else "PIN Required"
+        val pinHint = if (isTr) "Telefon ekranındaki 4 haneli PIN kodunu gir" else "Enter the 4-digit PIN shown on the phone"
+        val pinBtn = if (isTr) "Giriş" else "Unlock"
+        val pinWrong = if (isTr) "PIN hatalı, tekrar dene." else "Incorrect PIN, try again."
 
         return """
 <!doctype html>
@@ -461,7 +582,7 @@ class LocalWebServer(private val ctx: Context) {
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>K-Share Web</title>
 <style>
-  :root { color-scheme: dark; --bg:#09090b; --card:#16161c; --card2:#1f1f29; --accent:#a78bfa; --accent-fg:#120d1f; --txt:#f4f4f5; --muted:#a1a1aa; --border:#272733; }
+  :root { color-scheme: dark; --bg:#09090b; --card:#16161c; --card2:#1f1f29; --accent:#a78bfa; --accent-fg:#120d1f; --txt:#f4f4f5; --muted:#a1a1aa; --border:#272733; --err:#f87171; }
   * { box-sizing:border-box; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; }
   body { margin:0; background:var(--bg); color:var(--txt); min-height:100vh; display:flex; justify-content:center; padding:24px 16px 48px; }
   .wrap { width:100%; max-width:560px; display:flex; flex-direction:column; gap:18px; }
@@ -481,9 +602,11 @@ class LocalWebServer(private val ctx: Context) {
   .prog-wrap { height:6px; background:var(--card2); border-radius:999px; overflow:hidden; display:none; }
   .prog { height:100%; width:0%; background:var(--accent); transition:width .1s; }
   .txt-row { display:flex; gap:8px; }
-  input[type=text] { flex:1; background:var(--card2); border:1px solid var(--border); border-radius:999px; padding:10px 16px; color:var(--txt); font-size:14px; outline:none; }
-  input[type=text]:focus { border-color:var(--accent); }
+  input[type=text], input[type=tel] { flex:1; background:var(--card2); border:1px solid var(--border); border-radius:999px; padding:10px 16px; color:var(--txt); font-size:14px; outline:none; }
+  input:focus { border-color:var(--accent); }
+  .pin-in { text-align:center; font-size:20px !important; letter-spacing:6px; font-weight:700; }
   .status { font-size:13px; color:var(--accent); min-height:18px; }
+  .err { font-size:13px; color:var(--err); min-height:18px; }
 </style>
 </head>
 <body>
@@ -493,7 +616,17 @@ class LocalWebServer(private val ctx: Context) {
     <div class="pill">Local Wi-Fi</div>
   </div>
 
-  <div class="card" id="filesCard">
+  <div class="card" id="pinCard" style="display:none">
+    <div class="card-title"><span>$pinTitle</span></div>
+    <div style="color:var(--muted);font-size:13px">$pinHint</div>
+    <div class="txt-row">
+      <input type="tel" maxlength="4" id="pinInput" class="pin-in" placeholder="••••">
+      <button class="btn" id="pinBtn">$pinBtn</button>
+    </div>
+    <div class="err" id="pinErr"></div>
+  </div>
+
+  <div class="card" id="filesCard" style="display:none">
     <div class="card-title">
       <span>$titleFiles</span>
       <a class="btn" id="zipBtn" style="display:none" download="K-Share_Files.zip" href="all.zip">$btnZip</a>
@@ -523,7 +656,15 @@ document.getElementById('zipBtn').href = BASE + 'all.zip';
 
 async function loadState() {
   const res = await fetch(BASE + 'api/files');
+  if (res.status === 401) {
+    document.getElementById('pinCard').style.display = 'flex';
+    document.getElementById('filesCard').style.display = 'none';
+    document.getElementById('uploadCard').style.display = 'none';
+    return;
+  }
   const data = await res.json();
+  document.getElementById('pinCard').style.display = 'none';
+  document.getElementById('filesCard').style.display = 'flex';
   const list = document.getElementById('filesList');
   list.innerHTML = '';
   if (data.files.length === 0) {
@@ -545,6 +686,20 @@ async function loadState() {
   }
   document.getElementById('uploadCard').style.display = data.allowUpload ? 'flex' : 'none';
 }
+
+document.getElementById('pinBtn').onclick = async function() {
+  const pin = document.getElementById('pinInput').value.trim();
+  const res = await fetch(BASE + 'api/auth', { method: 'POST', body: pin });
+  if (res.ok) {
+    document.getElementById('pinErr').textContent = '';
+    loadState();
+  } else {
+    document.getElementById('pinErr').textContent = '$pinWrong';
+  }
+};
+document.getElementById('pinInput').onkeydown = function(e) {
+  if (e.key === 'Enter') document.getElementById('pinBtn').click();
+};
 
 const dropZone = document.getElementById('dropZone');
 const fileInput = document.getElementById('fileInput');
@@ -632,6 +787,11 @@ private fun generateToken(): String {
     return (1..5).map { chars[rnd.nextInt(chars.length)] }.joinToString("")
 }
 
+private fun generatePin(): String {
+    val rnd = SecureRandom()
+    return String.format(Locale.US, "%04d", rnd.nextInt(10_000))
+}
+
 private fun findLocalIpv4(): String? {
     val ifaces = runCatching { NetworkInterface.getNetworkInterfaces().toList() }.getOrDefault(emptyList())
     var fallback: String? = null
@@ -708,12 +868,14 @@ private fun sendText(
     contentType: String,
     body: String,
     headOnly: Boolean = false,
+    extraHeaders: String = "",
 ) {
     val bytes = body.toByteArray(StandardCharsets.UTF_8)
     val header = "HTTP/1.1 $status\r\n" +
         "Content-Type: $contentType\r\n" +
         "Content-Length: ${bytes.size}\r\n" +
         "Cache-Control: no-store\r\n" +
+        extraHeaders +
         "Connection: close\r\n\r\n"
     output.write(header.toByteArray(StandardCharsets.UTF_8))
     if (!headOnly) output.write(bytes)
