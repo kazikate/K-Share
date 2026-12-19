@@ -2,6 +2,7 @@
 
 package com.kshare.phone
 
+import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -36,12 +37,15 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -53,21 +57,26 @@ import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -76,6 +85,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.TopAppBarScrollBehavior
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -114,9 +124,11 @@ import androidx.graphics.shapes.CornerRounding
 import androidx.graphics.shapes.Morph
 import androidx.graphics.shapes.RoundedPolygon
 import androidx.graphics.shapes.star
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.kshare.core.WifiHelper
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
+import java.util.Locale
 
 private const val REPO_URL = "https://github.com/kazikate/K-Share"
 private const val PROFILE_URL = "https://github.com/kazikate"
@@ -125,6 +137,9 @@ private const val LICENSE_URL = "https://github.com/kazikate/K-Share/blob/main/L
 
 private enum class InfoDialog { Privacy, Licenses }
 private enum class SegmentPos { Single, Top, Middle, Bottom }
+
+private fun setTr(trText: String, enText: String): String =
+    if (Locale.getDefault().language == "tr") trText else enText
 
 private val settingsBadgePolygon: RoundedPolygon by lazy {
     RoundedPolygon.star(numVerticesPerRadius = 9, innerRadius = 0.86f, rounding = CornerRounding(0.5f))
@@ -163,6 +178,13 @@ fun SettingsScreen(
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val hazeState = remember { HazeState() }
     var dialog by remember { mutableStateOf<InfoDialog?>(null) }
+    var showTrustedSheet by remember { mutableStateOf(false) }
+
+    var liveUpdatesAllowed by remember { mutableStateOf(checkLiveUpdatesAllowed(ctx)) }
+    LifecycleResumeEffect(Unit) {
+        liveUpdatesAllowed = checkLiveUpdatesAllowed(ctx)
+        onPauseOrDispose { }
+    }
 
     val pkg = remember {
         try {
@@ -285,6 +307,22 @@ fun SettingsScreen(
                     )
                 }
                 item {
+                    val count = settings.trustedDevices.size
+                    SettingRow(
+                        pos = SegmentPos.Middle,
+                        icon = Icons.Filled.Lock,
+                        iconContainer = scheme.primaryContainer,
+                        iconContent = scheme.onPrimaryContainer,
+                        title = setTr("Güvenilir Cihazlar", "Trusted Devices"),
+                        summary = if (count == 0) {
+                            setTr("Onaysız kabul edilen cihaz yok", "No trusted devices yet")
+                        } else {
+                            setTr("$count cihaz onaysız kabul edilir", "$count device(s) auto-accepted")
+                        },
+                        onClick = { showTrustedSheet = true },
+                    )
+                }
+                item {
                     SwitchRow(
                         pos = SegmentPos.Middle,
                         iconContainer = scheme.tertiaryContainer,
@@ -295,6 +333,23 @@ fun SettingsScreen(
                         checked = settings.keepScreenOn,
                         onChange = settings::updateKeepScreenOn,
                     )
+                }
+                if (Build.VERSION.SDK_INT >= 36) {
+                    item {
+                        SettingRow(
+                            pos = SegmentPos.Middle,
+                            icon = Icons.Filled.Notifications,
+                            iconContainer = if (liveUpdatesAllowed) scheme.secondaryContainer else scheme.errorContainer,
+                            iconContent = if (liveUpdatesAllowed) scheme.onSecondaryContainer else scheme.onErrorContainer,
+                            title = setTr("Now Bar / Canlı Güncellemeler", "Now Bar / Live Updates"),
+                            summary = if (liveUpdatesAllowed) {
+                                setTr("Aktif · Aktarımlar Now Bar'da gösterilir", "Active · Transfers appear in Now Bar")
+                            } else {
+                                setTr("Kapalı · İzin vermek için dokun", "Off · Tap to allow live notifications")
+                            },
+                            onClick = { openLiveUpdatesSettings(ctx) },
+                        )
+                    }
                 }
                 item {
                     SettingRow(
@@ -416,12 +471,19 @@ fun SettingsScreen(
                 }
             }
 
-            // Alt kenarda çizgisiz yumuşak solma gölgesi
             BottomFadeScrim(
                 modifier = Modifier.align(Alignment.BottomCenter),
                 height = 64.dp,
             )
         }
+    }
+
+    if (showTrustedSheet) {
+        TrustedDevicesSheet(
+            devices = settings.trustedDevices.sorted(),
+            onRemove = settings::removeTrustedDevice,
+            onDismiss = { showTrustedSheet = false },
+        )
     }
 
     when (dialog) {
@@ -439,11 +501,122 @@ fun SettingsScreen(
     }
 }
 
-/**
- * Tek bir başlık metni: kaydırdıkça aşağıdan yukarı kayıp küçülerek geri butonuyla
- * aynı 64.dp dikey eksende piksel piksel ortalanır.
- * Arka planı progressive frosted glass efektlidir.
- */
+@Composable
+private fun TrustedDevicesSheet(
+    devices: List<String>,
+    onRemove: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
+        containerColor = scheme.surfaceContainerLow,
+        dragHandle = { BottomSheetDefaults.DragHandle() },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 24.dp),
+        ) {
+            Text(
+                text = setTr("Güvenilir Cihazlar", "Trusted Devices"),
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = scheme.onSurface,
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = setTr(
+                    "Bu listedeki cihazlardan gelen dosyalar onay istemeden kabul edilir. Yeni cihaz eklemek için gelen istek ekranında \"Bu cihaza güven\" seçeneğini aç.",
+                    "Files from devices in this list are accepted automatically. Enable \"Trust this device\" on an incoming transfer to add one.",
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(16.dp))
+
+            if (devices.isEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = scheme.surfaceContainerHigh,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = setTr("Henüz güvenilir cihaz eklenmedi.", "No trusted devices added yet."),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = scheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(22.dp),
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 300.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    items(devices, key = { it }) { name ->
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = scheme.surfaceContainerHigh,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = name,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = scheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                IconButton(onClick = { onRemove(name) }) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Delete,
+                                        contentDescription = stringResource(R.string.action_delete),
+                                        tint = scheme.error,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun checkLiveUpdatesAllowed(ctx: Context): Boolean {
+    if (Build.VERSION.SDK_INT < 36) return true
+    return runCatching {
+        ctx.getSystemService(NotificationManager::class.java).canPostPromotedNotifications()
+    }.getOrDefault(false)
+}
+
+private fun openLiveUpdatesSettings(ctx: Context) {
+    val specific = Intent("android.settings.APP_NOTIFICATION_PROMOTION_SETTINGS").apply {
+        putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName)
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    val opened = runCatching { ctx.startActivity(specific); true }.getOrDefault(false)
+    if (!opened) {
+        val fallback = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+            putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { ctx.startActivity(fallback) }.onFailure { openAppDetails(ctx) }
+    }
+}
+
 @Composable
 private fun SettingsCollapsingTopBar(
     title: String,
@@ -704,8 +877,6 @@ private fun SegmentCard(
     val pressed by interaction.collectIsPressedAsState()
     val morphSpring = spring<Dp>(dampingRatio = 0.72f, stiffness = 460f)
 
-    // M3 Expressive: Switch açıldığında (detached = true) dikeyde kayma/sıçrama olmadan
-    // sadece tüm 4 köşe 26.dp yuvarlağa dönüşür; kapatıldığında 6.dp iç köşelerle birleşir.
     val topTarget = when {
         detached -> 26.dp
         pos == SegmentPos.Single || pos == SegmentPos.Top -> 24.dp
@@ -891,7 +1062,6 @@ private fun InfoAlert(title: String, text: String, onDismiss: () -> Unit) {
     )
 }
 
-/** AMOLED Siyah için Material kontrast (yarısı dolu daire) ikonu. */
 @Composable
 private fun ContrastGlyph(glyphSize: Dp, color: Color) {
     Canvas(Modifier.size(glyphSize)) {
@@ -917,7 +1087,6 @@ private fun ContrastGlyph(glyphSize: Dp, color: Color) {
     }
 }
 
-/** Ekranı Açık Tut için ampul ikonu. */
 @Composable
 private fun LightbulbGlyph(glyphSize: Dp, color: Color) {
     Canvas(Modifier.size(glyphSize)) {
@@ -950,7 +1119,6 @@ private fun LightbulbGlyph(glyphSize: Dp, color: Color) {
     }
 }
 
-/** Uygulama simgesi (saattekiyle aynı): iki yay ve ortada nokta. */
 @Composable
 private fun LogoGlyph(glyphSize: Dp, color: Color) {
     Canvas(Modifier.size(glyphSize)) {
