@@ -175,7 +175,6 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
         onDispose { webServer.stop() }
     }
 
-    // Tamamlanan Nearby aktarımları (gönderilen + alınan) ve Web'den gelen dosyaları geçmişe kaydet
     LaunchedEffect(state.transfers, state.stage) {
         state.transfers.forEach { t ->
             if (t.finished) historyStore.record(t)
@@ -201,6 +200,38 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
     var showTextShare by remember { mutableStateOf(false) }
     var showHistory by remember { mutableStateOf(false) }
     var fabMenuOpen by remember { mutableStateOf(false) }
+
+    // Launcher kısayolları ve Galeri Direct Share aksiyonlarını yakala
+    val launchAction by KShareLaunchBus.pending.collectAsStateWithLifecycle()
+    LaunchedEffect(launchAction) {
+        when (launchAction) {
+            KShareLaunchAction.OpenSend -> {
+                vm.setTab(Tab.Send)
+                showWebShare = false
+                showSettings = false
+                showHistory = false
+                fabMenuOpen = false
+                KShareLaunchBus.pending.value = null
+            }
+            KShareLaunchAction.OpenReceive -> {
+                vm.setTab(Tab.Receive)
+                showWebShare = false
+                showSettings = false
+                showHistory = false
+                fabMenuOpen = false
+                KShareLaunchBus.pending.value = null
+            }
+            KShareLaunchAction.OpenWebShare -> {
+                vm.setTab(Tab.Send)
+                showSettings = false
+                showHistory = false
+                fabMenuOpen = false
+                showWebShare = true
+                KShareLaunchBus.pending.value = null
+            }
+            null -> Unit
+        }
+    }
 
     val view = LocalView.current
     DisposableEffect(showFilePicker, showAppPicker, showSettings, showWebShare, settings.keepScreenOn) {
@@ -244,7 +275,6 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
     var searchKey by remember { mutableIntStateOf(0) }
     var refreshing by remember { mutableStateOf(false) }
 
-    // Arka Plan Transfer Servisi + Now Bar / Live Updates senkronizasyonu
     DisposableEffect(vm) {
         TransferServiceBridge.onCancel = {
             chosen = null
@@ -1453,7 +1483,6 @@ private fun TransferRow(t: TransferItem, pos: TransferSegPos) {
     val p by animateFloatAsState(targetValue = t.fraction, animationSpec = tween(300), label = "progress")
     val canOpen = t.finished && !t.sending && t.uri != null
 
-    // Kart üzerinde canlı aktarım hızı ve tahmini kalan süre (ETA)
     var lastBytes by remember(t.id) { mutableLongStateOf(0L) }
     var lastTime by remember(t.id) { mutableLongStateOf(0L) }
     var smoothedBps by remember(t.id) { mutableDoubleStateOf(0.0) }
