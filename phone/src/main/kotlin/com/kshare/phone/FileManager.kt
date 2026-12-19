@@ -314,8 +314,9 @@ fun FileManager(
                         hazeState = hazeState,
                         color = barColor,
                         strength = 1f,
-                        tintAlpha = 0.54f,
-                        blurRadius = 24.dp,
+                        tintAlpha = 0.58f,
+                        blurRadius = 26.dp,
+                        progressive = true,
                     ),
             ) {
                 TopAppBar(
@@ -397,7 +398,7 @@ fun FileManager(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                        .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -420,7 +421,7 @@ fun FileManager(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 16.dp, end = 16.dp, bottom = 4.dp),
+                            .padding(start = 16.dp, end = 16.dp, bottom = 6.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -442,11 +443,6 @@ fun FileManager(
                         }
                     }
                 }
-
-                HorizontalDivider(
-                    thickness = 0.5.dp,
-                    color = scheme.outlineVariant.copy(alpha = 0.25f),
-                )
             }
         },
     ) { pad ->
@@ -648,7 +644,7 @@ fun FileManager(
                     }
                 }
 
-                // Resmi M3 Expressive HorizontalFloatingToolbar + Sağda Arama/Kapatma FAB'ı
+                // M3 Expressive Frosted Glass HorizontalFloatingToolbar + Sağda Arama/Kapatma FAB'ı
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.Center,
@@ -656,12 +652,25 @@ fun FileManager(
                 ) {
                     HorizontalFloatingToolbar(
                         expanded = false,
-                        colors = FloatingToolbarDefaults.standardFloatingToolbarColors(),
+                        colors = FloatingToolbarColors(
+                            toolbarContainerColor = Color.Transparent,
+                            toolbarContentColor = scheme.onSurface,
+                            fabContainerColor = scheme.primaryContainer,
+                            fabContentColor = scheme.onPrimaryContainer,
+                        ),
                         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
                         modifier = Modifier
                             .weight(1f, fill = searchOpen)
                             .height(54.dp)
-                            .border(1.2.dp, scheme.outlineVariant, CircleShape),
+                            .clip(CircleShape)
+                            .frostedBar(
+                                hazeState = hazeState,
+                                color = scheme.surfaceContainerHigh,
+                                strength = 1f,
+                                tintAlpha = 0.56f,
+                                blurRadius = 20.dp,
+                            )
+                            .border(1.2.dp, scheme.outlineVariant.copy(alpha = 0.78f), CircleShape),
                     ) {
                         AnimatedContent(
                             targetState = searchOpen,
