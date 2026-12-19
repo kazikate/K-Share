@@ -94,11 +94,13 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -139,6 +141,7 @@ private fun homeTr(trText: String, enText: String): String =
 fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {}) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
     val state by vm.state.collectAsStateWithLifecycle()
     val selected by vm.selected.collectAsStateWithLifecycle()
     val rawTab by vm.tab.collectAsStateWithLifecycle()
@@ -155,15 +158,16 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
     var showSettings by remember { mutableStateOf(false) }
     var showFilePicker by remember { mutableStateOf(false) }
     var showAppPicker by remember { mutableStateOf(false) }
+    var showWebShare by remember { mutableStateOf(false) }
     var fabMenuOpen by remember { mutableStateOf(false) }
 
     val view = LocalView.current
-    DisposableEffect(showFilePicker, showAppPicker, showSettings, settings.keepScreenOn) {
+    DisposableEffect(showFilePicker, showAppPicker, showSettings, showWebShare, settings.keepScreenOn) {
         view.keepScreenOn = settings.keepScreenOn && !showFilePicker && !showAppPicker && !showSettings
         onDispose { view.keepScreenOn = false }
     }
 
-    BackHandler(enabled = fabMenuOpen && !showFilePicker && !showAppPicker && !showSettings) {
+    BackHandler(enabled = fabMenuOpen && !showFilePicker && !showAppPicker && !showSettings && !showWebShare) {
         fabMenuOpen = false
     }
 
@@ -320,8 +324,6 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
     val scheme = MaterialTheme.colorScheme
 
     Box(Modifier.fillMaxSize()) {
-        // Tüm ana ekran (üst K-Share başlığı + içerik) Haze kaynağı:
-        // Hem alttaki tab bar hem de FAB menüsü açıldığında tüm ekranı kaplayan frosted glass burayı bulanıklaştırır.
         Scaffold(
             modifier = Modifier
                 .fillMaxSize()
@@ -349,7 +351,21 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                     },
                     actions = {
                         FilledTonalIconButton(
-                            onClick = { fabMenuOpen = false; showSettings = true },
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                fabMenuOpen = false
+                                showWebShare = true
+                            },
+                            modifier = Modifier.padding(end = 4.dp),
+                        ) {
+                            QrCodeGlyph(20.dp, LocalContentColor.current)
+                        }
+                        FilledTonalIconButton(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                fabMenuOpen = false
+                                showSettings = true
+                            },
                             modifier = Modifier.padding(end = 8.dp),
                         ) {
                             Icon(Icons.Filled.Settings, contentDescription = stringResource(R.string.settings_title))
@@ -424,6 +440,7 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                                             error = state.error,
                                             holdingError = holdingError,
                                             onPeer = { p ->
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                 if (selected.isEmpty()) {
                                                     pendingPeer = p
                                                     fabMenuOpen = true
@@ -457,10 +474,8 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                     }
                 }
 
-                // Tab barın arkasında alttan yukarı çizgisiz (dithered) yumuşak solma gölgesi
                 BottomFadeScrim(Modifier.align(Alignment.BottomCenter))
 
-                // Yüzen SelectedBar
                 AnimatedVisibility(
                     visible = barVisible,
                     enter = slideInVertically(spring(dampingRatio = 0.56f, stiffness = 380f)) { it / 2 } + fadeIn(motion.fastEffectsSpec()),
@@ -551,6 +566,11 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                                     if (abs(d) > 0.5f) menuShiftPx += d
                                 }
                             },
+                            onClick = { fabMenuOpen = false; showWebShare = true },
+                            text = { Text(homeTr("Web / QR Paylaş", "Web / QR Share")) },
+                            icon = { QrCodeGlyph(20.dp, LocalContentColor.current) },
+                        )
+                        FloatingActionButtonMenuItem(
                             onClick = { fabMenuOpen = false; showAppPicker = true },
                             text = { Text(homeTr("Uygulamalar (APK)", "Apps (APK)")) },
                             icon = { AppsGridGlyph(20.dp, LocalContentColor.current) },
@@ -585,6 +605,7 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                     tab = tab,
                     hazeState = hazeState,
                     onTabChange = {
+                        if (it != tab) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         fabMenuOpen = false
                         vm.setTab(it)
                     },
@@ -594,6 +615,7 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                     expanded = cancelVisible || fabMenuOpen,
                     expandedWidth = fabExpandedW,
                     onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         if (cancelVisible) {
                             chosen = null
                             vm.cancel()
@@ -604,6 +626,13 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                     },
                 )
             }
+        }
+
+        if (showWebShare) {
+            WebShareSheet(
+                uris = selected,
+                onDismiss = { showWebShare = false },
+            )
         }
 
         state.incoming?.let { req ->
@@ -706,9 +735,7 @@ internal fun BottomFadeScrim(modifier: Modifier = Modifier, height: Dp = 120.dp)
     )
 }
 
-/**
- * 66.dp yüksekliğinde M3 Expressive aksiyon FAB'ı.
- */
+/** 66.dp yüksekliğinde M3 Expressive aksiyon FAB'ı. */
 @Composable
 private fun ExtendedActionFab(
     expanded: Boolean,
@@ -807,9 +834,7 @@ private fun ExtendedActionFab(
     }
 }
 
-/**
- * Çerçeveli, 54.dp yüksekliğinde Frosted Glass M3 Expressive HorizontalFloatingToolbar.
- */
+/** Çerçeveli, 54.dp yüksekliğinde Frosted Glass M3 Expressive HorizontalFloatingToolbar. */
 @Composable
 private fun HomeFloatingToolbar(
     tab: Tab,
@@ -897,6 +922,25 @@ private fun HomeFloatingToolbar(
 }
 
 // ---------- Özel Vektör İkonları ----------
+
+@Composable
+private fun QrCodeGlyph(size: Dp, color: Color) {
+    Canvas(Modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val sw = w * 0.10f
+        val r = CornerRadius(w * 0.08f, w * 0.08f)
+        val box = w * 0.30f
+        drawRoundRect(color, Offset(w * 0.12f, h * 0.12f), Size(box, box), r, style = Stroke(sw))
+        drawRoundRect(color, Offset(w * 0.58f, h * 0.12f), Size(box, box), r, style = Stroke(sw))
+        drawRoundRect(color, Offset(w * 0.12f, h * 0.58f), Size(box, box), r, style = Stroke(sw))
+        val dot = w * 0.13f
+        drawRoundRect(color, Offset(w * 0.56f, h * 0.56f), Size(dot, dot), CornerRadius(dot * 0.3f))
+        drawRoundRect(color, Offset(w * 0.76f, h * 0.56f), Size(dot, dot), CornerRadius(dot * 0.3f))
+        drawRoundRect(color, Offset(w * 0.56f, h * 0.76f), Size(dot, dot), CornerRadius(dot * 0.3f))
+        drawRoundRect(color, Offset(w * 0.76f, h * 0.76f), Size(dot, dot), CornerRadius(dot * 0.3f))
+    }
+}
 
 @Composable
 private fun SendDockGlyph(size: Dp, color: Color) {
