@@ -4,6 +4,7 @@ package com.kshare.phone
 
 import android.Manifest
 import android.app.Activity
+import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
@@ -87,6 +88,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -140,8 +142,10 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private enum class TransferSegPos { Single, Top, Middle, Bottom }
 
@@ -201,7 +205,10 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
     var showHistory by remember { mutableStateOf(false) }
     var fabMenuOpen by remember { mutableStateOf(false) }
 
-    // Launcher kısayolları ve Galeri Direct Share aksiyonlarını yakala
+    var pendingPeer by remember { mutableStateOf<Peer?>(null) }
+    var pendingWebShare by remember { mutableStateOf(false) }
+
+    // Launcher kısayollarını yakala: QR Paylaş'ta dosya yoksa önce dosya seçiciyi aç
     val launchAction by KShareLaunchBus.pending.collectAsStateWithLifecycle()
     LaunchedEffect(launchAction) {
         when (launchAction) {
@@ -226,7 +233,13 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                 showSettings = false
                 showHistory = false
                 fabMenuOpen = false
-                showWebShare = true
+                if (vm.selected.value.isNotEmpty() || webServer.state.value.running) {
+                    showWebShare = true
+                } else {
+                    pendingPeer = null
+                    pendingWebShare = true
+                    showFilePicker = true
+                }
                 KShareLaunchBus.pending.value = null
             }
             null -> Unit
@@ -335,9 +348,6 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
     val permLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { granted = KSharePermissions.granted(ctx) }
-
-    var pendingPeer by remember { mutableStateOf<Peer?>(null) }
-    var pendingWebShare by remember { mutableStateOf(false) }
 
     fun applyPickedUris(uris: List<Uri>) {
         val peer = pendingPeer
@@ -463,6 +473,7 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
 
     val motion = MaterialTheme.motionScheme
     val scheme = MaterialTheme.colorScheme
+    val pendingInstall by PackageInstallBus.pending.collectAsStateWithLifecycle()
 
     Box(Modifier.fillMaxSize()) {
         Scaffold(
@@ -928,6 +939,15 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                 onDismiss = { showName = false },
             )
         }
+
+        // K-Share Paket Yükleyici BottomSheet (tüm ekranların üstünde açılır)
+        pendingInstall?.let { req ->
+            PackageInstallSheet(
+                req = req,
+                settings = settings,
+                onDismiss = { PackageInstallBus.pending.value = null },
+            )
+        }
     }
 }
 
@@ -1046,7 +1066,6 @@ private fun TextShareSheet(
     }
 }
 
-/** Alt barların arkasındaki çizgisiz (dithered) yumuşak solma gölgesi. */
 @Composable
 internal fun BottomFadeScrim(modifier: Modifier = Modifier, height: Dp = 120.dp) {
     val bg = MaterialTheme.colorScheme.background
@@ -1060,7 +1079,6 @@ internal fun BottomFadeScrim(modifier: Modifier = Modifier, height: Dp = 120.dp)
     )
 }
 
-/** 66.dp yüksekliğinde M3 Expressive aksiyon FAB'ı. */
 @Composable
 private fun ExtendedActionFab(
     expanded: Boolean,
@@ -1159,7 +1177,6 @@ private fun ExtendedActionFab(
     }
 }
 
-/** Çerçeveli, 54.dp yüksekliğinde Frosted Glass M3 Expressive HorizontalFloatingToolbar. */
 @Composable
 private fun HomeFloatingToolbar(
     tab: Tab,
@@ -1475,13 +1492,34 @@ private fun LazyListScope.receiveItems(state: ShareState, deviceName: String) {
     }
 }
 
+private val UrlPattern = Regex("https?://[^\\s]+", RegexOption.IGNORE_CASE)
+
 @Composable
 private fun TransferRow(t: TransferItem, pos: TransferSegPos) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
     val scheme = MaterialTheme.colorScheme
     val p by animateFloatAsState(targetValue = t.fraction, animationSpec = tween(300), label = "progress")
     val canOpen = t.finished && !t.sending && t.uri != null
+
+    // Alınan küçük metin/not (.txt) dosyalarını kart üzerinde otomatik önizle
+    val isTextNote = canOpen && t.name.endsWith(".txt", ignoreCase = true) && t.total in 1L..65_536L
+    val noteText by produceState<String?>(initialValue = null, t.uri, isTextNote) {
+        if (!isTextNote) {
+            value = null
+            return@produceState
+        }
+        value = withContext(Dispatchers.IO) {
+            runCatching {
+                val u = Uri.parse(t.uri ?: return@runCatching null)
+                val ins = if (u.scheme == "file") File(u.path ?: "").inputStream()
+                else ctx.contentResolver.openInputStream(u)
+                ins?.bufferedReader()?.use { it.readText() }?.trim()?.ifEmpty { null }
+            }.getOrNull()
+        }
+    }
+    val detectedUrl = remember(noteText) { noteText?.let { UrlPattern.find(it)?.value } }
 
     var lastBytes by remember(t.id) { mutableLongStateOf(0L) }
     var lastTime by remember(t.id) { mutableLongStateOf(0L) }
@@ -1567,9 +1605,9 @@ private fun TransferRow(t: TransferItem, pos: TransferSegPos) {
                 val u = t.uri
                 if (canOpen && u != null) {
                     val parsed = Uri.parse(u)
-                    if (ApkBundleInstaller.isBundle(t.name)) {
+                    if (ApkBundleInstaller.isPackage(t.name)) {
                         scope.launch {
-                            ApkBundleInstaller.installUri(ctx, parsed)?.let { err ->
+                            ApkBundleInstaller.installUri(ctx, parsed, t.name)?.let { err ->
                                 Toast.makeText(ctx, err, Toast.LENGTH_LONG).show()
                             }
                         }
@@ -1638,6 +1676,53 @@ private fun TransferRow(t: TransferItem, pos: TransferSegPos) {
                     )
                 }
             }
+
+            // Alınan metin/link önizleme kutusu + Kopyala / Linki Aç aksiyonları
+            if (noteText != null) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = scheme.surfaceContainerHigh,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = noteText.orEmpty(),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = scheme.onSurface,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            AssistChip(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    cm?.setPrimaryClip(ClipData.newPlainText("K-Share", noteText))
+                                    Toast.makeText(ctx, homeTr("Panoya kopyalandı", "Copied to clipboard"), Toast.LENGTH_SHORT).show()
+                                },
+                                label = { Text(homeTr("Kopyala", "Copy")) },
+                            )
+                            if (detectedUrl != null) {
+                                AssistChip(
+                                    onClick = {
+                                        runCatching {
+                                            ctx.startActivity(
+                                                Intent(Intent.ACTION_VIEW, Uri.parse(detectedUrl))
+                                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                            )
+                                        }
+                                    },
+                                    label = { Text(homeTr("Linki Aç", "Open Link")) },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             AnimatedVisibility(
                 visible = !t.finished,
                 enter = fadeIn() + expandVertically(),
