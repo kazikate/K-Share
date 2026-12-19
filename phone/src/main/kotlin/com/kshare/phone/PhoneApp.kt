@@ -5,6 +5,7 @@ package com.kshare.phone
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
+import android.provider.MediaStore
 import android.widget.Toast
 import androidx.activity.BackEventCompat
 import androidx.activity.compose.PredictiveBackHandler
@@ -48,6 +49,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -69,6 +71,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -84,7 +87,10 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -106,9 +112,12 @@ import com.kshare.core.Stage
 import com.kshare.core.Tab
 import com.kshare.core.TransferItem
 import com.kshare.core.WifiHelper
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+enum class ExternalPickKind { Gallery, Images, Videos, Audio, AllFiles }
 
 private enum class TransferSegPos { Single, Top, Middle, Bottom }
 
@@ -198,13 +207,35 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
         applyPickedUris(uris)
     }
 
-    fun launchExternalPicker() {
-        val get = Intent(Intent.ACTION_GET_CONTENT).apply {
-            type = "*/*"
-            addCategory(Intent.CATEGORY_OPENABLE)
-            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+    fun launchExternalPicker(kind: ExternalPickKind) {
+        val intent = when (kind) {
+            ExternalPickKind.Gallery -> Intent(Intent.ACTION_PICK, MediaStore.Images.Media.EXTERNAL_CONTENT_URI).apply {
+                type = "image/* video/*"
+                putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*", "video/*"))
+                putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+            }
+            ExternalPickKind.Images -> Intent(Intent.ACTION_GET_CONTENT).apply {
+                type = "image/*"
+                addCategory(Intent.CATEGORY_OPENABLE)
+                putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+            }
+            ExternalPickKind.Videos -> Intent(Intent.ACTION_GET_CONTENT).apply {
+                type = "video/*"
+                addCategory(Intent.CATEGORY_OPENABLE)
+                putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+            }
+            ExternalPickKind.Audio -> Intent(Intent.ACTION_GET_CONTENT).apply {
+                type = "audio/*"
+                addCategory(Intent.CATEGORY_OPENABLE)
+                putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+            }
+            ExternalPickKind.AllFiles -> Intent(Intent.ACTION_GET_CONTENT).apply {
+                type = "*/*"
+                addCategory(Intent.CATEGORY_OPENABLE)
+                putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+            }
         }
-        externalPicker.launch(Intent.createChooser(get, ctx.getString(R.string.action_pick_files)))
+        externalPicker.launch(Intent.createChooser(intent, ctx.getString(R.string.action_pick_files)))
     }
 
     LaunchedEffect(Unit) { if (!granted) permLauncher.launch(KSharePermissions.required()) }
@@ -309,19 +340,18 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                     onRefresh = { refresh() },
                     modifier = Modifier.fillMaxSize(),
                 ) {
-                    // Gönder <-> Al arası M3 Expressive fizik motorlu geçiş
                     AnimatedContent(
                         targetState = tab,
                         transitionSpec = {
                             val toReceive = targetState == Tab.Receive
-                            val slideSpec = motion.defaultSpatialSpec<IntOffset>()
+                            val slideSpec = spring<IntOffset>(dampingRatio = 0.68f, stiffness = 360f)
                             val fadeSpec = motion.defaultEffectsSpec<Float>()
                             if (toReceive) {
-                                (slideInHorizontally(slideSpec) { it / 5 } + fadeIn(fadeSpec)) togetherWith
-                                    (slideOutHorizontally(slideSpec) { -it / 5 } + fadeOut(fadeSpec))
+                                (slideInHorizontally(slideSpec) { it / 4 } + fadeIn(fadeSpec)) togetherWith
+                                    (slideOutHorizontally(slideSpec) { -it / 4 } + fadeOut(fadeSpec))
                             } else {
-                                (slideInHorizontally(slideSpec) { -it / 5 } + fadeIn(fadeSpec)) togetherWith
-                                    (slideOutHorizontally(slideSpec) { it / 5 } + fadeOut(fadeSpec))
+                                (slideInHorizontally(slideSpec) { -it / 4 } + fadeIn(fadeSpec)) togetherWith
+                                    (slideOutHorizontally(slideSpec) { it / 4 } + fadeOut(fadeSpec))
                             }
                         },
                         label = "tabContentSwitch",
@@ -399,7 +429,6 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                     }
                 }
 
-                // Altta yüzen SelectedBar + M3 Expressive Floating Tab Bar & Yuvarlak Dosya Seç/İptal Butonu
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -410,7 +439,7 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                 ) {
                     AnimatedVisibility(
                         visible = barVisible,
-                        enter = slideInVertically(motion.defaultSpatialSpec()) { it / 2 } + fadeIn(motion.fastEffectsSpec()),
+                        enter = slideInVertically(spring(dampingRatio = 0.56f, stiffness = 380f)) { it / 2 } + fadeIn(motion.fastEffectsSpec()),
                         exit = slideOutVertically(motion.fastSpatialSpec()) { it / 2 } + fadeOut(motion.fastEffectsSpec()),
                     ) {
                         SelectedBar(
@@ -445,10 +474,9 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
             )
         }
 
-        // Dahili Dosya Gezgini tam ekran katmanı
         AnimatedVisibility(
             visible = showFilePicker,
-            enter = slideInVertically(motion.defaultSpatialSpec()) { it / 5 } + fadeIn(motion.fastEffectsSpec()),
+            enter = slideInVertically(spring(dampingRatio = 0.76f, stiffness = 380f)) { it / 5 } + fadeIn(motion.fastEffectsSpec()),
             exit = slideOutVertically(motion.fastSpatialSpec()) { it / 5 } + fadeOut(motion.fastEffectsSpec()),
         ) {
             FileManager(
@@ -456,9 +484,9 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                     showFilePicker = false
                     applyPickedUris(uris)
                 },
-                onExternalPicker = {
+                onExternalPicker = { kind ->
                     showFilePicker = false
-                    launchExternalPicker()
+                    launchExternalPicker(kind)
                 },
                 onBack = {
                     pendingPeer = null
@@ -508,7 +536,9 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
 }
 
 /**
- * M3 Expressive Floating Alt Bar (çerçeveli, yaylı basma hissi) + ayrı yuvarlak Floating Dosya Seç/İptal butonu.
+ * M3 Expressive Floating Alt Bar:
+ * - Belirteç iki sekme arasında yaylanarak kayar ve jöle gibi esneyip oturur.
+ * - Sekme değiştiğinde tüm bar da hareket yönüne doğru çok hafif esneyip yaylanarak yerine döner.
  */
 @Composable
 private fun HomeFloatingDock(
@@ -520,16 +550,73 @@ private fun HomeFloatingDock(
 ) {
     val scheme = MaterialTheme.colorScheme
     val motion = MaterialTheme.motionScheme
+    val density = LocalDensity.current
+
+    var sendX by remember { mutableFloatStateOf(0f) }
+    var sendW by remember { mutableFloatStateOf(0f) }
+    var sendH by remember { mutableFloatStateOf(0f) }
+    var recvX by remember { mutableFloatStateOf(0f) }
+    var recvW by remember { mutableFloatStateOf(0f) }
+    var recvH by remember { mutableFloatStateOf(0f) }
+    var measured by remember { mutableStateOf(false) }
+
+    val indX = remember { Animatable(0f) }
+    val indW = remember { Animatable(0f) }
+    val jellyX = remember { Animatable(1f) }
+    val jellyY = remember { Animatable(1f) }
+    val barNudgeX = remember { Animatable(0f) }
+    var lastTab by remember { mutableStateOf(tab) }
+
+    LaunchedEffect(tab, sendX, sendW, recvX, recvW) {
+        val targetX = if (tab == Tab.Send) sendX else recvX
+        val targetW = if (tab == Tab.Send) sendW else recvW
+        if (targetW <= 0f) return@LaunchedEffect
+
+        if (!measured) {
+            indX.snapTo(targetX)
+            indW.snapTo(targetW)
+            measured = true
+            lastTab = tab
+            return@LaunchedEffect
+        }
+
+        val switched = tab != lastTab
+        val dir = if (tab == Tab.Receive) 1f else -1f
+        lastTab = tab
+
+        // Belirteç yaylı kayma
+        launch { indX.animateTo(targetX, spring(dampingRatio = 0.52f, stiffness = 350f)) }
+        launch { indW.animateTo(targetW, spring(dampingRatio = 0.56f, stiffness = 360f)) }
+
+        if (switched) {
+            // Jöle (squash & stretch) etkisi
+            launch {
+                jellyX.animateTo(1.16f, tween(85))
+                jellyX.animateTo(1f, spring(dampingRatio = 0.36f, stiffness = 320f))
+            }
+            launch {
+                jellyY.animateTo(0.88f, tween(85))
+                jellyY.animateTo(1f, spring(dampingRatio = 0.36f, stiffness = 320f))
+            }
+            // Barın kendisi de hareket yönüne doğru hafifçe esneyip yaylanarak döner
+            launch {
+                val kickPx = with(density) { 8.dp.toPx() } * dir
+                barNudgeX.animateTo(kickPx, tween(90))
+                barNudgeX.animateTo(0f, spring(dampingRatio = 0.34f, stiffness = 260f))
+            }
+        }
+    }
+
     val fabInteraction = remember { MutableInteractionSource() }
     val fabPressed by fabInteraction.collectIsPressedAsState()
     val fabScale by animateFloatAsState(
-        targetValue = if (fabPressed) 0.88f else 1f,
-        animationSpec = motion.fastSpatialSpec(),
+        targetValue = if (fabPressed) 0.85f else 1f,
+        animationSpec = spring(dampingRatio = 0.42f, stiffness = 420f),
         label = "homeFabScale",
     )
     val fabCorner by animateDpAsState(
-        targetValue = if (fabPressed) 18.dp else 30.dp,
-        animationSpec = motion.fastSpatialSpec(),
+        targetValue = if (fabPressed) 16.dp else 30.dp,
+        animationSpec = spring(dampingRatio = 0.48f, stiffness = 420f),
         label = "homeFabCorner",
     )
 
@@ -543,32 +630,63 @@ private fun HomeFloatingDock(
             border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.65f)),
             tonalElevation = 6.dp,
             shadowElevation = 8.dp,
+            modifier = Modifier.graphicsLayer { translationX = barNudgeX.value },
         ) {
-            Row(
-                modifier = Modifier.padding(6.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                DockTabItem(
-                    selected = tab == Tab.Send,
-                    label = stringResource(R.string.tab_send),
-                    icon = { tint -> SendDockGlyph(20.dp, tint) },
-                    onClick = { onTabChange(Tab.Send) },
-                )
-                DockTabItem(
-                    selected = tab == Tab.Receive,
-                    label = stringResource(R.string.tab_receive),
-                    icon = { tint -> ReceiveDockGlyph(20.dp, tint) },
-                    onClick = { onTabChange(Tab.Receive) },
-                )
+            Box(Modifier.padding(6.dp)) {
+                // Kayan + jöle gibi esneyen aktif sekme belirteci
+                if (measured && indW.value > 0f) {
+                    val hPx = if (tab == Tab.Send) sendH else recvH
+                    Box(
+                        modifier = Modifier
+                            .offset { IntOffset(indX.value.roundToInt(), 0) }
+                            .size(
+                                width = with(density) { indW.value.toDp() },
+                                height = with(density) { hPx.toDp() },
+                            )
+                            .graphicsLayer {
+                                scaleX = jellyX.value
+                                scaleY = jellyY.value
+                            }
+                            .clip(CircleShape)
+                            .background(scheme.secondaryContainer),
+                    )
+                }
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    DockTabItem(
+                        selected = tab == Tab.Send,
+                        label = stringResource(R.string.tab_send),
+                        icon = { tint -> SendDockGlyph(20.dp, tint) },
+                        onClick = { onTabChange(Tab.Send) },
+                        modifier = Modifier.onGloballyPositioned { coords ->
+                            sendX = coords.positionInParent().x
+                            sendW = coords.size.width.toFloat()
+                            sendH = coords.size.height.toFloat()
+                        },
+                    )
+                    DockTabItem(
+                        selected = tab == Tab.Receive,
+                        label = stringResource(R.string.tab_receive),
+                        icon = { tint -> ReceiveDockGlyph(20.dp, tint) },
+                        onClick = { onTabChange(Tab.Receive) },
+                        modifier = Modifier.onGloballyPositioned { coords ->
+                            recvX = coords.positionInParent().x
+                            recvW = coords.size.width.toFloat()
+                            recvH = coords.size.height.toFloat()
+                        },
+                    )
+                }
             }
         }
 
         AnimatedContent(
             targetState = cancelVisible,
             transitionSpec = {
-                (scaleIn(motion.fastSpatialSpec(), initialScale = 0.65f) + fadeIn(motion.fastEffectsSpec())) togetherWith
-                    (scaleOut(motion.fastSpatialSpec(), targetScale = 0.65f) + fadeOut(motion.fastEffectsSpec()))
+                (scaleIn(spring(dampingRatio = 0.52f, stiffness = 420f), initialScale = 0.6f) + fadeIn(motion.fastEffectsSpec())) togetherWith
+                    (scaleOut(motion.fastSpatialSpec(), targetScale = 0.6f) + fadeOut(motion.fastEffectsSpec()))
             },
             label = "dockActionFab",
         ) { isCancel ->
@@ -608,6 +726,7 @@ private fun DockTabItem(
     label: String,
     icon: @Composable (Color) -> Unit,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
     val motion = MaterialTheme.motionScheme
@@ -615,19 +734,9 @@ private fun DockTabItem(
     val pressed by interaction.collectIsPressedAsState()
 
     val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.91f else 1f,
-        animationSpec = motion.fastSpatialSpec(),
+        targetValue = if (pressed) 0.90f else 1f,
+        animationSpec = spring(dampingRatio = 0.42f, stiffness = 440f),
         label = "dockItemScale",
-    )
-    val corner by animateDpAsState(
-        targetValue = if (pressed) 16.dp else 28.dp,
-        animationSpec = motion.fastSpatialSpec(),
-        label = "dockItemCorner",
-    )
-    val bg by animateColorAsState(
-        targetValue = if (selected) scheme.secondaryContainer else Color.Transparent,
-        animationSpec = motion.fastEffectsSpec(),
-        label = "dockBg",
     )
     val fg by animateColorAsState(
         targetValue = if (selected) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
@@ -635,22 +744,22 @@ private fun DockTabItem(
         label = "dockFg",
     )
 
-    Surface(
-        onClick = onClick,
-        interactionSource = interaction,
-        shape = RoundedCornerShape(corner),
-        color = bg,
-        contentColor = fg,
-        modifier = Modifier.graphicsLayer { scaleX = scale; scaleY = scale },
+    Box(
+        modifier = modifier
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .clip(CircleShape)
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 13.dp),
+        contentAlignment = Alignment.Center,
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 13.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             icon(fg)
             Text(
                 text = label,
+                color = fg,
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                 maxLines = 1,
@@ -767,7 +876,7 @@ private fun TransferRow(t: TransferItem, pos: TransferSegPos) {
 
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val morphSpring = spring<Dp>(dampingRatio = 0.65f, stiffness = 480f)
+    val morphSpring = spring<Dp>(dampingRatio = 0.52f, stiffness = 420f)
 
     val topTarget = when (pos) {
         TransferSegPos.Single, TransferSegPos.Top -> 24.dp
