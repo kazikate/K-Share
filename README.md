@@ -79,8 +79,6 @@ Download the APKs you need from the [Releases](https://github.com/kazikate/K-Sha
 * **Phone:** `K-Share-phone-<version>.apk` *(install on each phone for phone-to-phone transfers)*
 * **Watch:** `K-Share-watch-<version>.apk`
 
-> [!IMPORTANT]
-> **Upgrading from pre-v1.0 builds:** Earlier development builds were signed with different keys. Uninstall any old dev build once before installing `v1.0.0`. Future updates will install cleanly over existing versions.
 
 ### 📱 Installing on Phone
 1. Download and tap `K-Share-phone-<version>.apk`.
