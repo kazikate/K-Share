@@ -51,7 +51,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -74,7 +73,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -92,10 +90,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -118,7 +113,6 @@ import com.kshare.core.Tab
 import com.kshare.core.TransferItem
 import com.kshare.core.WifiHelper
 import java.util.Locale
-import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -480,14 +474,14 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                     )
                 }
 
-                // Alt kontrol katmanı:
-                // - Tab bar (54.dp) solda, 66.dp'lik FAB'ın tam dikey ortasında (bottom = 20.dp)
-                // - FAB Menu (66.dp) sağda (bottom = 14.dp); açılınca tab barı itmeden yukarı açılır ve "X İptal" olur
-                Box(
+                // Alt kontrol katmanı: Tab bar + FAB yan yana, ekranın alt ortasında ve dikeyde hizalı
+                Row(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .navigationBarsPadding(),
+                        .navigationBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     HomeFloatingToolbar(
                         tab = tab,
@@ -495,25 +489,17 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                             fabMenuOpen = false
                             vm.setTab(it)
                         },
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(start = 16.dp, bottom = 20.dp),
+                        modifier = Modifier.padding(bottom = if (cancelVisible) 6.dp else 22.dp),
                     )
 
                     if (cancelVisible) {
                         ExtendedActionFab(
                             expanded = true,
                             onClick = { chosen = null; vm.cancel() },
-                            modifier = Modifier
-                                .align(Alignment.BottomEnd)
-                                .padding(end = 16.dp, bottom = 14.dp),
                         )
                     } else {
                         FloatingActionButtonMenu(
                             expanded = fabMenuOpen,
-                            modifier = Modifier
-                                .align(Alignment.BottomEnd)
-                                .padding(end = 16.dp, bottom = 14.dp),
                             button = {
                                 ExtendedActionFab(
                                     expanded = fabMenuOpen,
@@ -728,8 +714,7 @@ private fun ExtendedActionFab(
 }
 
 /**
- * Çerçeveli, 54.dp yüksekliğinde resmi M3 Expressive HorizontalFloatingToolbar.
- * Belirteç iki sekme arasında sade ve akıcı şekilde kayar.
+ * Çerçeveli, 54.dp yüksekliğinde resmi M3 Expressive HorizontalFloatingToolbar + ToggleButton.
  */
 @Composable
 private fun HomeFloatingToolbar(
@@ -738,133 +723,44 @@ private fun HomeFloatingToolbar(
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val density = LocalDensity.current
-
-    var sendX by remember { mutableFloatStateOf(0f) }
-    var sendW by remember { mutableFloatStateOf(0f) }
-    var sendH by remember { mutableFloatStateOf(0f) }
-    var recvX by remember { mutableFloatStateOf(0f) }
-    var recvW by remember { mutableFloatStateOf(0f) }
-    var recvH by remember { mutableFloatStateOf(0f) }
-    var measured by remember { mutableStateOf(false) }
-
-    val indX = remember { Animatable(0f) }
-    val indW = remember { Animatable(0f) }
-
-    LaunchedEffect(tab, sendX, sendW, recvX, recvW) {
-        val targetX = if (tab == Tab.Send) sendX else recvX
-        val targetW = if (tab == Tab.Send) sendW else recvW
-        if (targetW <= 0f) return@LaunchedEffect
-
-        if (!measured) {
-            indX.snapTo(targetX)
-            indW.snapTo(targetW)
-            measured = true
-            return@LaunchedEffect
-        }
-
-        launch { indX.animateTo(targetX, spring(dampingRatio = 0.78f, stiffness = 420f)) }
-        launch { indW.animateTo(targetW, spring(dampingRatio = 0.78f, stiffness = 420f)) }
-    }
-
     HorizontalFloatingToolbar(
         expanded = false,
         colors = FloatingToolbarDefaults.standardFloatingToolbarColors(),
-        contentPadding = PaddingValues(horizontal = 5.dp, vertical = 4.dp),
+        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
         modifier = modifier
             .height(54.dp)
             .border(1.2.dp, scheme.outlineVariant, CircleShape),
     ) {
-        Box(contentAlignment = Alignment.CenterStart) {
-            if (measured && indW.value > 0f) {
-                val hPx = if (tab == Tab.Send) sendH else recvH
-                Box(
-                    modifier = Modifier
-                        .offset { IntOffset(indX.value.roundToInt(), 0) }
-                        .size(
-                            width = with(density) { indW.value.toDp() },
-                            height = with(density) { hPx.toDp() },
-                        )
-                        .clip(CircleShape)
-                        .background(scheme.secondaryContainer),
-                )
-            }
-
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                DockTabItem(
-                    selected = tab == Tab.Send,
-                    label = stringResource(R.string.tab_send),
-                    icon = { tint -> SendDockGlyph(19.dp, tint) },
-                    onClick = { onTabChange(Tab.Send) },
-                    modifier = Modifier.onGloballyPositioned { coords ->
-                        sendX = coords.positionInParent().x
-                        sendW = coords.size.width.toFloat()
-                        sendH = coords.size.height.toFloat()
-                    },
-                )
-                DockTabItem(
-                    selected = tab == Tab.Receive,
-                    label = stringResource(R.string.tab_receive),
-                    icon = { tint -> ReceiveDockGlyph(19.dp, tint) },
-                    onClick = { onTabChange(Tab.Receive) },
-                    modifier = Modifier.onGloballyPositioned { coords ->
-                        recvX = coords.positionInParent().x
-                        recvW = coords.size.width.toFloat()
-                        recvH = coords.size.height.toFloat()
-                    },
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun DockTabItem(
-    selected: Boolean,
-    label: String,
-    icon: @Composable (Color) -> Unit,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val scheme = MaterialTheme.colorScheme
-    val motion = MaterialTheme.motionScheme
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.92f else 1f,
-        animationSpec = spring(dampingRatio = 0.55f, stiffness = 450f),
-        label = "dockItemScale",
-    )
-    val fg by animateColorAsState(
-        targetValue = if (selected) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
-        animationSpec = motion.fastEffectsSpec(),
-        label = "dockFg",
-    )
-
-    Box(
-        modifier = modifier
-            .graphicsLayer { scaleX = scale; scaleY = scale }
-            .clip(CircleShape)
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
-            .padding(horizontal = 18.dp, vertical = 10.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp),
+        ToggleButton(
+            checked = tab == Tab.Send,
+            onCheckedChange = { if (it) onTabChange(Tab.Send) },
+            shapes = ToggleButtonDefaults.shapes(shape = CircleShape, checkedShape = CircleShape),
+            colors = ToggleButtonDefaults.tonalToggleButtonColors(
+                containerColor = Color.Transparent,
+                contentColor = scheme.onSurfaceVariant,
+                checkedContainerColor = scheme.secondaryContainer,
+                checkedContentColor = scheme.onSecondaryContainer,
+            ),
         ) {
-            icon(fg)
-            Text(
-                text = label,
-                color = fg,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                maxLines = 1,
-            )
+            SendDockGlyph(18.dp, LocalContentColor.current)
+            Spacer(Modifier.width(6.dp))
+            Text(stringResource(R.string.tab_send))
+        }
+        Spacer(Modifier.width(4.dp))
+        ToggleButton(
+            checked = tab == Tab.Receive,
+            onCheckedChange = { if (it) onTabChange(Tab.Receive) },
+            shapes = ToggleButtonDefaults.shapes(shape = CircleShape, checkedShape = CircleShape),
+            colors = ToggleButtonDefaults.tonalToggleButtonColors(
+                containerColor = Color.Transparent,
+                contentColor = scheme.onSurfaceVariant,
+                checkedContainerColor = scheme.secondaryContainer,
+                checkedContentColor = scheme.onSecondaryContainer,
+            ),
+        ) {
+            ReceiveDockGlyph(18.dp, LocalContentColor.current)
+            Spacer(Modifier.width(6.dp))
+            Text(stringResource(R.string.tab_receive))
         }
     }
 }
