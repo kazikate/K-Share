@@ -5,6 +5,7 @@ package com.kshare.phone
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.Canvas
@@ -29,6 +30,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -74,6 +76,8 @@ import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 import com.kshare.core.FileActions
 import com.kshare.core.FileStore
 import java.util.Locale
+
+private val WebUrlPattern = Regex("https?://[^\\s]+", RegexOption.IGNORE_CASE)
 
 private fun wsTr(trText: String, enText: String): String =
     if (Locale.getDefault().language == "tr") trText else enText
@@ -140,7 +144,6 @@ fun WebShareSheet(
                 textAlign = TextAlign.Center,
             )
 
-            // Kalan süre + canlı indirme durumu çipleri
             if (state.running && state.remainingSeconds > 0) {
                 Spacer(Modifier.height(10.dp))
                 val mins = state.remainingSeconds / 60
@@ -251,7 +254,6 @@ fun WebShareSheet(
 
             Spacer(Modifier.height(14.dp))
 
-            // Ayarlar grubu: Yüklemeye izin ver + PIN koruması
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Surface(
                     shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 6.dp, bottomEnd = 6.dp),
@@ -342,16 +344,17 @@ fun WebShareSheet(
                 }
             }
 
-            // Tarayıcıdan gelen dosya veya metinler
             if (state.received.isNotEmpty()) {
                 Spacer(Modifier.height(10.dp))
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 140.dp),
+                        .heightIn(max = 180.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     items(state.received, key = { it.id }) { item ->
+                        val textVal = item.text
+                        val urlInText = remember(textVal) { textVal?.let { WebUrlPattern.find(it)?.value } }
                         Surface(
                             shape = RoundedCornerShape(18.dp),
                             color = scheme.surfaceContainerHigh,
@@ -359,8 +362,8 @@ fun WebShareSheet(
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(18.dp))
                                 .clickable {
-                                    if (item.text != null) {
-                                        copyText(ctx, item.text)
+                                    if (textVal != null) {
+                                        copyText(ctx, textVal)
                                         Toast.makeText(ctx, wsTr("Panoya kopyalandı", "Copied to clipboard"), Toast.LENGTH_SHORT).show()
                                     } else if (item.uri != null) {
                                         FileActions.openUri(ctx, item.uri, item.name)?.let {
@@ -369,39 +372,67 @@ fun WebShareSheet(
                                     }
                                 },
                         ) {
-                            Row(
+                            Column(
                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(34.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(scheme.primaryContainer),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Check,
-                                        contentDescription = null,
-                                        tint = scheme.onPrimaryContainer,
-                                        modifier = Modifier.size(18.dp),
-                                    )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(scheme.primaryContainer),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Check,
+                                            contentDescription = null,
+                                            tint = scheme.onPrimaryContainer,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            text = textVal ?: item.name,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Medium,
+                                            maxLines = if (textVal != null) 3 else 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        if (textVal == null) {
+                                            Text(
+                                                text = FileStore.sizeText(item.size),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = scheme.onSurfaceVariant,
+                                            )
+                                        }
+                                    }
                                 }
-                                Spacer(Modifier.width(12.dp))
-                                Column(Modifier.weight(1f)) {
-                                    Text(
-                                        text = item.text ?: item.name,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.Medium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        text = if (item.text != null) wsTr("Kopyalamak için dokun", "Tap to copy")
-                                        else FileStore.sizeText(item.size),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = scheme.onSurfaceVariant,
-                                    )
+                                if (textVal != null) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        AssistChip(
+                                            onClick = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                copyText(ctx, textVal)
+                                                Toast.makeText(ctx, wsTr("Panoya kopyalandı", "Copied to clipboard"), Toast.LENGTH_SHORT).show()
+                                            },
+                                            label = { Text(wsTr("Kopyala", "Copy")) },
+                                        )
+                                        if (urlInText != null) {
+                                            AssistChip(
+                                                onClick = {
+                                                    runCatching {
+                                                        ctx.startActivity(
+                                                            Intent(Intent.ACTION_VIEW, Uri.parse(urlInText))
+                                                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                                        )
+                                                    }
+                                                },
+                                                label = { Text(wsTr("Linki Aç", "Open Link")) },
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
