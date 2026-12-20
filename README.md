@@ -1,7 +1,6 @@
 <div align="center">
 
-<!-- Uncomment below if you add an app icon to docs/icon.png -->
-<!-- <img src="docs/icon.png" alt="K-Share Logo" width="100" /> -->
+<img src="docs/icon.png" alt="K-Share Logo" width="100" />
 
 # K-Share
 
@@ -13,6 +12,7 @@
 ![Wear OS](https://img.shields.io/badge/Wear%20OS-3%2B-4285F4?style=for-the-badge&logo=wearos&logoColor=white)
 
 [Download](https://github.com/kazikate/K-Share/releases/latest) •
+[Screenshots](#screenshots) •
 [Features](#features) •
 [Installation](#installation) •
 [Usage](#usage) •
@@ -26,16 +26,40 @@
 
 Built with **Material 3 Expressive**, it brings dynamic colors, frosted glass bars, and pure AMOLED black to your phone, paired with a round-screen Wear OS layout, expressive edge buttons, and Ambient (AOD) support on your watch.
 
-<!-- Uncomment when you add screenshots to the docs/ folder
+---
+
+<a id="screenshots"></a>
 ## 📸 Screenshots
 
+### 📱 Phone
+
 <div align="center">
-  <img src="docs/phone-home.png" width="24%" alt="Phone Home" />
-  <img src="docs/phone-files.png" width="24%" alt="File Manager" />
-  <img src="docs/watch-home.png" width="20%" alt="Watch Home" />
-  <img src="docs/watch-transfer.png" width="20%" alt="Watch Transfer" />
+  <img src="docs/phone-home.png" width="23%" alt="Phone Home" />
+  <img src="docs/phone-fab-menu.png" width="23%" alt="Quick Share Menu" />
+  <img src="docs/phone-transfer.png" width="23%" alt="Live Transfer Queue" />
+  <img src="docs/phone-web-qr.png" width="23%" alt="Web / QR Share" />
 </div>
--->
+<br>
+<div align="center">
+  <img src="docs/phone-installer.png" width="23%" alt="File Manager & Package Installer" />
+  <img src="docs/phone-apps.png" width="23%" alt="Share Apps" />
+  <img src="docs/phone-history.png" width="23%" alt="Transfer History" />
+  <img src="docs/phone-updater.png" width="23%" alt="Dual-Card Updater" />
+</div>
+
+### ⌚ Wear OS
+
+<div align="center">
+  <img src="docs/watch-home.png" width="24%" alt="Watch Home" />
+  <img src="docs/watch-receive.png" width="24%" alt="Watch Visible" />
+  <img src="docs/watch-transfer.png" width="24%" alt="Watch Transfer" />
+</div>
+<br>
+<div align="center">
+  <img src="docs/watch-installer.png" width="24%" alt="Watch Package Installer" />
+  <img src="docs/watch-files.png" width="24%" alt="Watch Files" />
+  <img src="docs/watch-note.png" width="24%" alt="Watch Send Note" />
+</div>
 
 ---
 
