@@ -179,7 +179,6 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
         onDispose { webServer.stop() }
     }
 
-    // 24 saatten eski geçici önbellek dosyalarını başlangıçta temizle
     LaunchedEffect(Unit) {
         KShareCacheManager.pruneOldTempFiles(ctx.applicationContext)
     }
@@ -248,20 +247,26 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                 if (vm.state.value.stage == Stage.Done) restartSearch()
             }
             KShareLaunchAction.OpenSendWithFiles -> {
+                val savedUris = vm.selected.value
                 closeAllOverlays()
                 vm.setTab(Tab.Send)
                 if (vm.state.value.stage != Stage.Connecting && vm.state.value.stage != Stage.Transferring) {
                     restartSearch()
                 }
+                if (savedUris.isNotEmpty()) vm.setSelected(savedUris)
             }
             KShareLaunchAction.OpenReceive -> {
                 closeAllOverlays()
                 vm.setTab(Tab.Receive)
             }
             KShareLaunchAction.OpenWebShare -> {
+                val savedUris = vm.selected.value
                 closeAllOverlays()
                 vm.setTab(Tab.Send)
-                if (vm.state.value.stage == Stage.Done) restartSearch()
+                if (vm.state.value.stage == Stage.Done) {
+                    restartSearch()
+                    if (savedUris.isNotEmpty()) vm.setSelected(savedUris)
+                }
                 if (vm.selected.value.isNotEmpty() || webServer.state.value.running) {
                     showWebShare = true
                 } else {
@@ -377,8 +382,9 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
         pendingPeer = null
         pendingWebShare = false
         if (uris.isNotEmpty()) {
-            vm.setSelected(uris)
             if (openWeb) {
+                if (vm.state.value.stage == Stage.Done) restartSearch()
+                vm.setSelected(uris)
                 if (!webServer.state.value.running) {
                     webServer.start(uris, allowUploads = true, durationSeconds = 600)
                 } else {
@@ -390,15 +396,20 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                     it.id == peer.id || (it.name == peer.name && it.isWatch == peer.isWatch)
                 }
                 if (live != null) {
+                    vm.setSelected(uris)
                     chosen = live
                     vm.sendTo(live)
                 } else {
                     vm.setTab(Tab.Send)
                     restartSearch()
+                    vm.setSelected(uris)
                 }
-            } else if (vm.state.value.stage == Stage.Done || tab != Tab.Send) {
-                vm.setTab(Tab.Send)
-                restartSearch()
+            } else {
+                if (vm.state.value.stage == Stage.Done || tab != Tab.Send) {
+                    vm.setTab(Tab.Send)
+                    restartSearch()
+                }
+                vm.setSelected(uris)
             }
         }
     }
@@ -442,7 +453,13 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
     LaunchedEffect(Unit) { permLauncher.launch(allRequiredPermissions()) }
     LaunchedEffect(granted, tab) {
         if (granted) {
-            if (tab == Tab.Send) vm.startSending() else vm.startReceiving()
+            if (tab == Tab.Send) {
+                val keep = vm.selected.value
+                vm.startSending()
+                if (keep.isNotEmpty()) vm.setSelected(keep)
+            } else {
+                vm.startReceiving()
+            }
         }
     }
     LaunchedEffect(searchKey, tab) {
@@ -474,7 +491,11 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
         scope.launch {
             refreshing = true
             when (tab) {
-                Tab.Send -> restartSearch()
+                Tab.Send -> {
+                    val keep = vm.selected.value
+                    restartSearch()
+                    if (keep.isNotEmpty()) vm.setSelected(keep)
+                }
                 Tab.Receive -> vm.startReceiving()
                 Tab.Files -> Unit
             }
@@ -650,7 +671,11 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                                                     vm.sendTo(p)
                                                 }
                                             },
-                                            onRetry = { restartSearch() },
+                                            onRetry = {
+                                                val keep = vm.selected.value
+                                                restartSearch()
+                                                if (keep.isNotEmpty()) vm.setSelected(keep)
+                                            },
                                             modifier = Modifier.fillMaxWidth().heightIn(min = minStageHeight),
                                         )
                                     }
@@ -836,11 +861,11 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
             TransferHistorySheet(
                 store = historyStore,
                 onResend = { uris ->
-                    vm.setSelected(uris)
                     vm.setTab(Tab.Send)
                     if (vm.state.value.stage != Stage.Connecting && vm.state.value.stage != Stage.Transferring) {
                         restartSearch()
                     }
+                    vm.setSelected(uris)
                 },
                 onDismiss = { showHistory = false },
             )
@@ -947,11 +972,11 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                     onEditName = { showName = true },
                     onSendWearApk = { uri ->
                         showSettings = false
-                        vm.setSelected(listOf(uri))
                         vm.setTab(Tab.Send)
                         if (vm.state.value.stage != Stage.Connecting && vm.state.value.stage != Stage.Transferring) {
                             restartSearch()
                         }
+                        vm.setSelected(listOf(uri))
                     },
                     onBack = { showSettings = false },
                 )
@@ -967,7 +992,6 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
             )
         }
 
-        // Dahili AMOLED Metin Görüntüleyici
         AnimatedVisibility(
             visible = viewingText != null,
             enter = slideInVertically(spring(dampingRatio = 0.76f, stiffness = 380f)) { it / 6 } + fadeIn(motion.fastEffectsSpec()),
@@ -981,7 +1005,6 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
             }
         }
 
-        // K-Share Paket Yükleyici BottomSheet (tüm ekranların üstünde açılır)
         pendingInstall?.let { req ->
             PackageInstallSheet(
                 req = req,
