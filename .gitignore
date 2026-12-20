@@ -5,5 +5,8 @@ local.properties
 .idea/
 .DS_Store
 *.apk
-# Derleme sırasında kshare.jks.b64'ten üretilen anahtar dosyası (depoya girmesin)
+# Keystore ve Base64 kopyaları asla depoya girmesin
 kshare.jks
+*.jks
+*.jks.b64
+kshare.jks.b64
