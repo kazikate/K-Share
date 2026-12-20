@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:tools="http://schemas.android.com/tools">
+<manifest xmlns:android="[http://schemas.android.com/apk/res/android](http://schemas.android.com/apk/res/android)"
+    xmlns:tools="[http://schemas.android.com/tools](http://schemas.android.com/tools)">
 
     <!-- Nearby Connections & Wi-Fi / Bluetooth -->
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
@@ -94,7 +94,7 @@
             android:name=".ExternalInstallActivity"
             android:exported="true"
             android:excludeFromRecents="true"
-            android:label="K-Share Paket Yükleyici"
+            android:label="@string/label_package_installer"
             android:theme="@android:style/Theme.Translucent.NoTitleBar">
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
@@ -133,7 +133,7 @@
             android:name=".ExternalTextViewerActivity"
             android:exported="true"
             android:excludeFromRecents="true"
-            android:label="K-Share Metin Görüntüleyici"
+            android:label="@string/label_text_viewer"
             android:theme="@style/Theme.KShare.Splash">
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
