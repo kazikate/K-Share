@@ -37,6 +37,7 @@ data class WebSharedFile(
     val uri: Uri,
     val name: String,
     val size: Long,
+    val textPreview: String? = null,
 )
 
 data class WebReceivedItem(
@@ -62,7 +63,7 @@ data class WebServerState(
 )
 
 /**
- * Sıfır bağımlılıklı, HEAD / Range (206), canlı indirme takibi ve isteğe bağlı 4 haneli PIN korumalı yerel HTTP sunucusu.
+ * Sıfır bağımlılıklı, HEAD / Range (206), canlı indirme takibi, metin önizleme ve PIN korumalı yerel HTTP sunucusu.
  */
 class LocalWebServer(private val ctx: Context) {
     private val _state = MutableStateFlow(WebServerState())
@@ -247,7 +248,6 @@ class LocalWebServer(private val ctx: Context) {
                 val subPath = pathOnly.removePrefix(prefix).ifEmpty { "/" }
                 val isHead = method == "HEAD"
 
-                // Ana HTML sayfası her zaman açılır; PIN gerekliyse sayfa içinde PIN ekranı gösterir
                 if ((method == "GET" || isHead) && subPath == "/") {
                     sendText(output, "200 OK", "text/html; charset=utf-8", buildHtmlPage(), headOnly = isHead)
                     output.flush()
@@ -255,7 +255,6 @@ class LocalWebServer(private val ctx: Context) {
                     return
                 }
 
-                // PIN doğrulama uç noktası
                 if (method == "POST" && subPath == "/api/auth") {
                     val len = (headers["content-length"]?.toIntOrNull() ?: 0).coerceIn(0, 128)
                     val buf = ByteArray(len)
@@ -277,7 +276,6 @@ class LocalWebServer(private val ctx: Context) {
                     return
                 }
 
-                // Diğer tüm uç noktalar PIN korumasına tabidir
                 if (!isAuthorized(headers, queryStr)) {
                     sendText(
                         output,
@@ -551,7 +549,8 @@ class LocalWebServer(private val ctx: Context) {
 
     private fun buildFilesJson(): String {
         val items = sharedFiles.mapIndexed { idx, f ->
-            "{\"index\":$idx,\"name\":\"${jsonEscape(f.name)}\",\"size\":\"${jsonEscape(FileStore.sizeText(f.size))}\"}"
+            val previewPart = f.textPreview?.let { ",\"preview\":\"${jsonEscape(it)}\"" } ?: ""
+            "{\"index\":$idx,\"name\":\"${jsonEscape(f.name)}\",\"size\":\"${jsonEscape(FileStore.sizeText(f.size))}\"$previewPart}"
         }.joinToString(",")
         return "{\"allowUpload\":$allowUpload,\"files\":[$items]}"
     }
@@ -561,6 +560,9 @@ class LocalWebServer(private val ctx: Context) {
         val titleFiles = if (isTr) "Paylaşılan Dosyalar" else "Shared Files"
         val btnZip = if (isTr) "Tümünü ZIP İndir" else "Download All (ZIP)"
         val btnDownload = if (isTr) "İndir" else "Download"
+        val btnCopy = if (isTr) "Kopyala" else "Copy"
+        val btnCopied = if (isTr) "Kopyalandı ✓" else "Copied ✓"
+        val btnOpenLink = if (isTr) "Linki Aç" else "Open Link"
         val titleUpload = if (isTr) "Telefona Gönder" else "Send to Phone"
         val dropHint = if (isTr) "Dosyaları buraya sürükle veya aşağıdaki butondan seç" else "Drop files here or choose below"
         val btnChooseFiles = if (isTr) "Dosya Seç ve Gönder" else "Choose Files to Send"
@@ -591,11 +593,16 @@ class LocalWebServer(private val ctx: Context) {
   .pill { background:var(--card2); border:1px solid var(--border); padding:6px 12px; border-radius:999px; font-size:12px; color:var(--muted); }
   .card { background:var(--card); border:1px solid var(--border); border-radius:24px; padding:18px; display:flex; flex-direction:column; gap:12px; }
   .card-title { font-size:15px; font-weight:600; color:var(--accent); display:flex; justify-content:space-between; align-items:center; }
-  .file-row { background:var(--card2); border-radius:16px; padding:12px 14px; display:flex; align-items:center; gap:12px; }
+  .file-item { background:var(--card2); border-radius:18px; padding:12px 14px; display:flex; flex-direction:column; gap:10px; }
+  .file-row { display:flex; align-items:center; gap:12px; }
   .file-meta { flex:1; min-width:0; }
   .file-name { font-size:14px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .file-size { font-size:12px; color:var(--muted); margin-top:2px; }
-  .btn { background:var(--accent); color:var(--accent-fg); border:none; border-radius:999px; padding:9px 16px; font-size:13px; font-weight:600; cursor:pointer; text-decoration:none; display:inline-flex; align-items:center; justify-content:center; }
+  .preview-box { background:var(--card); border:1px solid var(--border); border-radius:14px; padding:10px 12px; display:flex; flex-direction:column; gap:8px; }
+  .preview-text { font-size:13px; line-height:1.45; white-space:pre-wrap; word-break:break-word; max-height:160px; overflow-y:auto; color:var(--txt); }
+  .preview-actions { display:flex; flex-wrap:wrap; gap:8px; }
+  .btn { background:var(--accent); color:var(--accent-fg); border:none; border-radius:999px; padding:8px 15px; font-size:13px; font-weight:600; cursor:pointer; text-decoration:none; display:inline-flex; align-items:center; justify-content:center; }
+  .btn.tonal { background:var(--card2); color:var(--txt); border:1px solid var(--border); }
   .btn:active { transform:scale(0.96); }
   .drop { border:2px dashed var(--border); border-radius:20px; padding:24px 16px; text-align:center; color:var(--muted); cursor:pointer; transition:.15s; display:flex; flex-direction:column; align-items:center; gap:12px; }
   .drop.over { border-color:var(--accent); background:rgba(167,139,250,.08); color:var(--txt); }
@@ -631,7 +638,7 @@ class LocalWebServer(private val ctx: Context) {
       <span>$titleFiles</span>
       <a class="btn" id="zipBtn" style="display:none" download="K-Share_Files.zip" href="all.zip">$btnZip</a>
     </div>
-    <div id="filesList"></div>
+    <div id="filesList" style="display:flex;flex-direction:column;gap:10px;"></div>
   </div>
 
   <div class="card" id="uploadCard" style="display:none">
@@ -654,6 +661,32 @@ class LocalWebServer(private val ctx: Context) {
 const BASE = location.pathname.endsWith('/') ? location.pathname : (location.pathname + '/');
 document.getElementById('zipBtn').href = BASE + 'all.zip';
 
+function copyToClipboard(text, btn) {
+  function markDone() {
+    const old = btn.textContent;
+    btn.textContent = '$btnCopied';
+    setTimeout(function() { btn.textContent = old; }, 1600);
+  }
+  if (navigator.clipboard && window.isSecureContext) {
+    navigator.clipboard.writeText(text).then(markDone).catch(function() { fallbackCopy(text, markDone); });
+  } else {
+    fallbackCopy(text, markDone);
+  }
+}
+
+function fallbackCopy(text, cb) {
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.style.position = 'fixed';
+  ta.style.opacity = '0';
+  document.body.appendChild(ta);
+  ta.focus();
+  ta.select();
+  try { document.execCommand('copy'); } catch (e) {}
+  document.body.removeChild(ta);
+  cb();
+}
+
 async function loadState() {
   const res = await fetch(BASE + 'api/files');
   if (res.status === 401) {
@@ -673,6 +706,8 @@ async function loadState() {
   } else {
     document.getElementById('zipBtn').style.display = data.files.length > 1 ? 'inline-flex' : 'none';
     data.files.forEach(function(f) {
+      const card = document.createElement('div');
+      card.className = 'file-item';
       const row = document.createElement('div');
       row.className = 'file-row';
       row.innerHTML = '<div class="file-meta"><div class="file-name"></div><div class="file-size"></div></div><a class="btn">$btnDownload</a>';
@@ -681,7 +716,39 @@ async function loadState() {
       const a = row.querySelector('a');
       a.href = BASE + 'file/' + f.index + '/' + encodeURIComponent(f.name);
       a.setAttribute('download', f.name);
-      list.appendChild(row);
+      card.appendChild(row);
+
+      if (f.preview) {
+        const box = document.createElement('div');
+        box.className = 'preview-box';
+        const txt = document.createElement('div');
+        txt.className = 'preview-text';
+        txt.textContent = f.preview;
+        box.appendChild(txt);
+
+        const acts = document.createElement('div');
+        acts.className = 'preview-actions';
+        const copyBtn = document.createElement('button');
+        copyBtn.className = 'btn tonal';
+        copyBtn.textContent = '$btnCopy';
+        copyBtn.onclick = function() { copyToClipboard(f.preview, copyBtn); };
+        acts.appendChild(copyBtn);
+
+        const m = f.preview.match(/https?:\/\/[^\s]+/i);
+        if (m) {
+          const linkBtn = document.createElement('a');
+          linkBtn.className = 'btn tonal';
+          linkBtn.textContent = '$btnOpenLink';
+          linkBtn.href = m[0];
+          linkBtn.target = '_blank';
+          linkBtn.rel = 'noopener noreferrer';
+          acts.appendChild(linkBtn);
+        }
+        box.appendChild(acts);
+        card.appendChild(box);
+      }
+
+      list.appendChild(card);
     });
   }
   document.getElementById('uploadCard').style.display = data.allowUpload ? 'flex' : 'none';
@@ -812,28 +879,46 @@ private fun findLocalIpv4(): String? {
 }
 
 private fun resolveSharedFile(ctx: Context, uri: Uri, index: Int): WebSharedFile {
-    if (uri.scheme == "file") {
+    val (name, size) = if (uri.scheme == "file") {
         val f = File(uri.path ?: "")
-        return WebSharedFile(uri, f.name.ifBlank { "file_$index" }, f.length())
-    }
-    var name: String? = null
-    var size = -1L
-    runCatching {
-        ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)
-            ?.use { c ->
-                if (c.moveToFirst()) {
-                    val ni = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                    val si = c.getColumnIndex(OpenableColumns.SIZE)
-                    if (ni >= 0) name = c.getString(ni)
-                    if (si >= 0) size = c.getLong(si)
+        (f.name.ifBlank { "file_$index" }) to f.length()
+    } else {
+        var n: String? = null
+        var s = -1L
+        runCatching {
+            ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)
+                ?.use { c ->
+                    if (c.moveToFirst()) {
+                        val ni = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        val si = c.getColumnIndex(OpenableColumns.SIZE)
+                        if (ni >= 0) n = c.getString(ni)
+                        if (si >= 0) s = c.getLong(si)
+                    }
                 }
-            }
+        }
+        (n?.ifBlank { null } ?: uri.lastPathSegment?.substringAfterLast('/') ?: "file_$index") to s
     }
-    return WebSharedFile(
-        uri = uri,
-        name = name?.ifBlank { null } ?: uri.lastPathSegment?.substringAfterLast('/') ?: "file_$index",
-        size = size,
-    )
+    val preview = readTextPreview(ctx, uri, name, size)
+    return WebSharedFile(uri = uri, name = name, size = size, textPreview = preview)
+}
+
+private fun readTextPreview(ctx: Context, uri: Uri, name: String, size: Long): String? {
+    if (!name.endsWith(".txt", ignoreCase = true)) return null
+    if (size > 65_536L) return null
+    return runCatching {
+        openUriStream(ctx, uri)?.use { ins ->
+            val buf = ByteArray(16_384)
+            val out = ByteArrayOutputStream()
+            var total = 0
+            while (total < 16_384) {
+                val n = ins.read(buf, 0, minOf(buf.size, 16_384 - total))
+                if (n <= 0) break
+                out.write(buf, 0, n)
+                total += n
+            }
+            out.toString("UTF-8").trim().ifEmpty { null }
+        }
+    }.getOrNull()
 }
 
 private fun openUriStream(ctx: Context, uri: Uri): InputStream? {
@@ -894,4 +979,8 @@ private fun queryParam(query: String, key: String): String? {
 }
 
 private fun jsonEscape(s: String): String =
-    s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "")
+    s.replace("\\", "\\\\")
+        .replace("\"", "\\\"")
+        .replace("\n", "\\n")
+        .replace("\r", "")
+        .replace("\t", "\\t")
