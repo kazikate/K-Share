@@ -15,17 +15,34 @@ import com.kshare.core.KShareViewModel
 import com.kshare.core.SplashGate
 import com.kshare.core.Tab
 import com.kshare.core.installKShareSplash
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.flow.MutableStateFlow
 
 enum class KShareLaunchAction {
     OpenSend,
+    OpenSendWithFiles,
     OpenReceive,
     OpenWebShare,
 }
 
+data class KShareLaunchEvent(
+    val action: KShareLaunchAction,
+    val id: Long = System.nanoTime(),
+)
+
 object KShareLaunchBus {
-    val pending = MutableStateFlow<KShareLaunchAction?>(null)
+    val pending = MutableStateFlow<KShareLaunchEvent?>(null)
+
+    fun emit(action: KShareLaunchAction) {
+        pending.value = KShareLaunchEvent(action)
+    }
+
+    fun consume(id: Long) {
+        if (pending.value?.id == id) pending.value = null
+    }
 }
 
 class MainActivity : ComponentActivity() {
@@ -44,45 +61,87 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
         handleIntent(intent)
     }
 
     private fun handleIntent(intent: Intent) {
         if (intent.getBooleanExtra(EXTRA_OPEN_RECEIVE, false)) {
             vm.setTab(Tab.Receive)
-            KShareLaunchBus.pending.value = KShareLaunchAction.OpenReceive
+            KShareLaunchBus.emit(KShareLaunchAction.OpenReceive)
             return
         }
 
         when (intent.getStringExtra(EXTRA_LAUNCH_ACTION)) {
             ACTION_SEND_TAB -> {
                 vm.setTab(Tab.Send)
-                KShareLaunchBus.pending.value = KShareLaunchAction.OpenSend
+                KShareLaunchBus.emit(KShareLaunchAction.OpenSend)
                 return
             }
             ACTION_RECEIVE -> {
                 vm.setTab(Tab.Receive)
-                KShareLaunchBus.pending.value = KShareLaunchAction.OpenReceive
+                KShareLaunchBus.emit(KShareLaunchAction.OpenReceive)
                 return
             }
             ACTION_WEB_QR -> {
                 vm.setTab(Tab.Send)
-                KShareLaunchBus.pending.value = KShareLaunchAction.OpenWebShare
+                KShareLaunchBus.emit(KShareLaunchAction.OpenWebShare)
                 return
             }
         }
 
-        val uris: List<Uri> = when (intent.action) {
-            Intent.ACTION_SEND ->
-                listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
-            Intent.ACTION_SEND_MULTIPLE ->
-                IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
-            else -> return
-        }
+        val uris = extractSharedUris(intent)
         if (uris.isNotEmpty()) {
             vm.setSelected(uris)
+            vm.setTab(Tab.Send)
+            KShareLaunchBus.emit(KShareLaunchAction.OpenSendWithFiles)
         }
     }
+
+    private fun extractSharedUris(intent: Intent): List<Uri> {
+        val out = LinkedHashSet<Uri>()
+        when (intent.action) {
+            Intent.ACTION_SEND -> {
+                IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)?.let { out += it }
+                if (out.isEmpty()) {
+                    val clip = intent.clipData
+                    if (clip != null) {
+                        for (i in 0 until clip.itemCount) {
+                            clip.getItemAt(i).uri?.let { out += it }
+                        }
+                    }
+                }
+                if (out.isEmpty()) {
+                    val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()
+                        ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()?.trim()
+                    if (!sharedText.isNullOrEmpty()) {
+                        saveSharedTextToCache(sharedText)?.let { out += it }
+                    }
+                }
+            }
+            Intent.ACTION_SEND_MULTIPLE -> {
+                IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+                    ?.let { out.addAll(it) }
+                if (out.isEmpty()) {
+                    val clip = intent.clipData
+                    if (clip != null) {
+                        for (i in 0 until clip.itemCount) {
+                            clip.getItemAt(i).uri?.let { out += it }
+                        }
+                    }
+                }
+            }
+        }
+        return out.toList()
+    }
+
+    private fun saveSharedTextToCache(text: String): Uri? = runCatching {
+        val dir = File(cacheDir, "shared_text").apply { mkdirs() }
+        val stamp = SimpleDateFormat("HHmmss", Locale.US).format(Date())
+        val file = File(dir, "KShare_Note_$stamp.txt")
+        file.writeText(text)
+        Uri.fromFile(file)
+    }.getOrNull()
 
     private fun registerShortcuts() {
         val isTr = Locale.getDefault().language == "tr"
