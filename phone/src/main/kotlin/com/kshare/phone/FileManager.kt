@@ -167,16 +167,22 @@ private data class ExternalPickerApp(
 private fun tr(trText: String, enText: String): String =
     if (Locale.getDefault().language == "tr") trText else enText
 
+private val ImageExts = setOf("jpg", "jpeg", "png", "webp", "gif", "heic", "heif", "bmp", "svg")
+private val VideoExts = setOf("mp4", "mkv", "mov", "avi", "webm", "3gp", "m4v")
+private val AudioExts = setOf("mp3", "m4a", "wav", "flac", "ogg", "opus", "aac")
+private val DocExts = setOf("pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "md", "csv", "zip", "rar", "7z")
+private val ApkExts = setOf("apk", "apks", "xapk", "apkm")
+
 private fun FileFilter.matches(e: FileEntry): Boolean {
     if (this == FileFilter.All || e.isDir) return true
     val ext = e.name.substringAfterLast('.', "").lowercase(Locale.ROOT)
     return when (this) {
         FileFilter.All -> true
-        FileFilter.Images -> ext in setOf("jpg", "jpeg", "png", "webp", "gif", "heic", "heif", "bmp", "svg")
-        FileFilter.Videos -> ext in setOf("mp4", "mkv", "mov", "avi", "webm", "3gp", "m4v")
-        FileFilter.Audio -> ext in setOf("mp3", "m4a", "wav", "flac", "ogg", "opus", "aac")
-        FileFilter.Documents -> ext in setOf("pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "md", "csv", "zip", "rar", "7z")
-        FileFilter.Apks -> ext in setOf("apk", "apks", "xapk", "apkm")
+        FileFilter.Images -> ext in ImageExts
+        FileFilter.Videos -> ext in VideoExts
+        FileFilter.Audio -> ext in AudioExts
+        FileFilter.Documents -> ext in DocExts
+        FileFilter.Apks -> ext in ApkExts
     }
 }
 
@@ -193,6 +199,43 @@ private fun SortField.label(): String = when (this) {
     SortField.Name -> tr("Ada göre", "Name")
     SortField.Date -> tr("Tarihe göre", "Date")
     SortField.Size -> tr("Boyuta göre", "Size")
+}
+
+private suspend fun filterAndSortEntries(
+    source: List<FileEntry>?,
+    query: String,
+    filter: FileFilter,
+    sortField: SortField,
+    sortAsc: Boolean,
+): List<FileEntry>? = withContext(Dispatchers.IO) {
+    val list = source ?: return@withContext null
+    val q = query.trim().lowercase(Locale.getDefault())
+    val filtered = if (filter == FileFilter.All && q.isEmpty()) {
+        list
+    } else {
+        list.filter { e ->
+            filter.matches(e) && (q.isEmpty() || e.name.lowercase(Locale.getDefault()).contains(q))
+        }
+    }
+    when (sortField) {
+        SortField.Name -> {
+            val keyed = filtered.map { it to it.name.lowercase(Locale.getDefault()) }
+            val cmp = compareByDescending<Pair<FileEntry, String>> { it.first.isDir }
+                .then(if (sortAsc) compareBy { it.second } else compareByDescending { it.second })
+            keyed.sortedWith(cmp).map { it.first }
+        }
+        SortField.Date -> {
+            val keyed = filtered.map { it to it.file.lastModified() }
+            val cmp = compareByDescending<Pair<FileEntry, Long>> { it.first.isDir }
+                .then(if (sortAsc) compareBy { it.second } else compareByDescending { it.second })
+            keyed.sortedWith(cmp).map { it.first }
+        }
+        SortField.Size -> {
+            val cmp = compareByDescending<FileEntry> { it.isDir }
+                .then(if (sortAsc) compareBy { it.size } else compareByDescending { it.size })
+            filtered.sortedWith(cmp)
+        }
+    }
 }
 
 @Composable
@@ -350,28 +393,24 @@ fun FileManager(
         }
     }
 
-    fun computeVisible(source: List<FileEntry>?): List<FileEntry>? {
-        val list = source ?: return null
-        val q = query.trim().lowercase(Locale.getDefault())
-        val filtered = list.filter { e ->
-            filter.matches(e) && (q.isEmpty() || e.name.lowercase(Locale.getDefault()).contains(q))
-        }
-        val cmp = when (sortField) {
-            SortField.Name -> compareBy<FileEntry> { it.name.lowercase(Locale.getDefault()) }
-            SortField.Date -> compareBy<FileEntry> { it.file.lastModified() }
-            SortField.Size -> compareBy<FileEntry> { it.size }
-        }
-        val ordered = if (sortAsc) cmp else cmp.reversed()
-        return filtered.sortedWith(compareByDescending<FileEntry> { it.isDir }.then(ordered))
-    }
-
     val rawEntries = dirCache[dir.path]
-    val visibleEntries = remember(rawEntries, query, filter, sortField, sortAsc) {
-        computeVisible(rawEntries)
+    val visibleEntries by produceState<List<FileEntry>?>(
+        initialValue = null,
+        rawEntries,
+        query,
+        filter,
+        sortField,
+        sortAsc,
+    ) {
+        value = filterAndSortEntries(rawEntries, query, filter, sortField, sortAsc)
     }
 
-    val picked = rawEntries.orEmpty().filter { it.file.path in selection }
-    val allVisiblePaths = visibleEntries.orEmpty().map { it.file.path }.toSet()
+    val picked = remember(rawEntries, selection) {
+        rawEntries.orEmpty().filter { it.file.path in selection }
+    }
+    val allVisiblePaths = remember(visibleEntries) {
+        visibleEntries.orEmpty().map { it.file.path }.toSet()
+    }
     val allSelected = allVisiblePaths.isNotEmpty() && selection.containsAll(allVisiblePaths)
 
     fun toggle(path: String) {
@@ -599,9 +638,7 @@ fun FileManager(
                 label = "folderTransition",
             ) { currentStack ->
                 val activeDir = currentStack.last()
-                val list = remember(dirCache[activeDir.path], query, filter, sortField, sortAsc) {
-                    computeVisible(dirCache[activeDir.path])
-                }
+                val list = if (activeDir.path == dir.path) visibleEntries else dirCache[activeDir.path]
                 val listState = rememberLazyListState()
                 val currentSelection by rememberUpdatedState(selection)
                 val currentOrderedPaths by rememberUpdatedState(list.orEmpty().map { it.file.path })
@@ -773,6 +810,7 @@ fun FileManager(
                             }
                         }
                     } else if (list != null) {
+                        val animateRows = list.size <= 150
                         itemsIndexed(list, key = { _, e -> e.file.path }) { idx, e ->
                             val isSel = e.file.path in selection
                             val prevSel = idx > 0 && list[idx - 1].file.path in selection
@@ -797,9 +835,13 @@ fun FileManager(
                                     }
                                 },
                                 onMenu = { if (!busy) actionEntry = e },
-                                modifier = Modifier.animateItem(
-                                    placementSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
-                                ),
+                                modifier = if (animateRows) {
+                                    Modifier.animateItem(
+                                        placementSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
+                                    )
+                                } else {
+                                    Modifier
+                                },
                             )
                         }
                     }
