@@ -369,16 +369,28 @@ class KShareEngine(context: Context, var deviceName: String) {
             return
         }
 
-        // Önce Nearby iptal mesajının karşıya ulaşması için kısa süre bekle, sonra soketi kapat
         val sockToClose = activeItemSockets.remove(id)
         if (sockToClose != null) {
             scope.launch(Dispatchers.IO) {
-                delay(120)
+                if (receiving) {
+                    // Alıcı iptal ettiyse TCP akışına doğrudan iptal baytı yaz: gönderici Broken pipe yemeden atlar
+                    runCatching {
+                        sockToClose.getOutputStream().apply {
+                            write(V2_CANCEL_BYTE)
+                            flush()
+                        }
+                    }
+                    delay(180)
+                } else {
+                    // Gönderici iptal ettiyse runSendWorkerV2 zaten cancelledItems'ı görüp soketi temizce kapatacak
+                    delay(250)
+                }
                 runCatching { sockToClose.close() }
             }
         }
 
-        if (_state.value.transfers.isEmpty() && _state.value.stage == Stage.Transferring) {
+        // Yalnızca tüm kuyruğu bilen gönderici, listede hiç dosya kalmadığında oturumu kapatır
+        if (sending && _state.value.transfers.isEmpty() && _state.value.stage == Stage.Transferring) {
             cancelTransfer()
         }
     }
@@ -397,8 +409,12 @@ class KShareEngine(context: Context, var deviceName: String) {
             incomingFiles.remove(id)
             names.remove(id)
         }
-        activeItemSockets.remove(id)?.let { sock ->
-            runCatching { sock.close() }
+        val sockToClose = activeItemSockets.remove(id)
+        if (sockToClose != null) {
+            scope.launch(Dispatchers.IO) {
+                delay(150)
+                runCatching { sockToClose.close() }
+            }
         }
     }
 
@@ -770,7 +786,14 @@ class KShareEngine(context: Context, var deviceName: String) {
                             if (id == 0L) break
                             val name = inp.readUTF()
                             val size = inp.readLong()
-                            if (id in cancelledItems) return@launch
+                            if (id in cancelledItems) {
+                                runCatching {
+                                    out.write(V2_CANCEL_BYTE)
+                                    out.flush()
+                                }
+                                delay(120)
+                                return@launch
+                            }
 
                             currentFileId = id
                             activeItemSockets[id] = socket
@@ -804,9 +827,7 @@ class KShareEngine(context: Context, var deviceName: String) {
                         out.flush()
                     } catch (e: Exception) {
                         val cid = currentFileId
-                        if (cid != null && cid !in cancelledItems) delay(250)
-                        val isItemCancel = (cid != null && cid in cancelledItems) ||
-                            (System.currentTimeMillis() - lastItemCancelAt < 1500L)
+                        val isItemCancel = waitIfItemCancelled(cid)
                         if (isItemCancel) {
                             if (cid != null) {
                                 _state.update { s -> s.copy(transfers = s.transfers.filterNot { it.id == cid }) }
@@ -828,6 +849,18 @@ class KShareEngine(context: Context, var deviceName: String) {
             runCatching { server.close() }
             if (fastServer === server) fastServer = null
         }
+    }
+
+    private suspend fun waitIfItemCancelled(cid: Long?): Boolean {
+        if (cid != null && cid in cancelledItems) return true
+        if (System.currentTimeMillis() - lastItemCancelAt < 2000L) return true
+        repeat(30) {
+            delay(50)
+            if (cid != null && cid in cancelledItems) return true
+            if (System.currentTimeMillis() - lastItemCancelAt < 2000L) return true
+            if (System.currentTimeMillis() - cancelAt < 2500L) return true
+        }
+        return false
     }
 
     private suspend fun sendViaWifi(addr: FastAddr): Boolean = withContext(Dispatchers.IO) {
@@ -890,8 +923,22 @@ class KShareEngine(context: Context, var deviceName: String) {
             }
         } catch (e: Exception) {
             runCatching { probe.close() }
-            if (System.currentTimeMillis() - lastItemCancelAt >= 1500L) {
-                fail(app.getString(R.string.core_err_wifi_interrupted, e.message.orEmpty()))
+            val completedCount = sentCounter.get()
+            if (completedCount > 0) {
+                _state.update { it.copy(stage = Stage.Done, sentCount = completedCount) }
+                val endpoint = activeEndpoint
+                scope.launch {
+                    delay(1500)
+                    if (endpoint != null) client.disconnectFromEndpoint(endpoint)
+                }
+            } else if (sending) {
+                val now = System.currentTimeMillis()
+                peerKeys.values.forEach { peerLastSeen[it] = now }
+                _state.update { it.copy(stage = Stage.Discovering, transfers = emptyList()) }
+                if (now - lastItemCancelAt >= 2000L) {
+                    fail(app.getString(R.string.core_err_wifi_interrupted, e.message.orEmpty()))
+                }
+                startDiscoveryRefresh()
             }
         }
         true
@@ -911,7 +958,7 @@ class KShareEngine(context: Context, var deviceName: String) {
         initialSocket: Socket?,
     ) {
         var reusableSocket = initialSocket
-        val buf = ByteArray(256 * 1024)
+        val buf = ByteArray(64 * 1024)
 
         while (sending) {
             if (queue.isEmpty() && reusableSocket == null) break
@@ -923,12 +970,14 @@ class KShareEngine(context: Context, var deviceName: String) {
             fastSockets.add(socket)
 
             var currentItemId: Long? = null
+            var rawIn: java.io.InputStream? = null
             try {
                 socket.tcpNoDelay = true
                 socket.sendBufferSize = 1 shl 20
                 socket.soTimeout = 30_000
                 val out = DataOutputStream(BufferedOutputStream(socket.getOutputStream(), 1 shl 16))
                 val inp = DataInputStream(socket.getInputStream())
+                rawIn = inp
 
                 out.writeUTF(addr.token)
                 out.writeInt(V2_STREAM_MAGIC)
@@ -948,6 +997,13 @@ class KShareEngine(context: Context, var deviceName: String) {
                     (app.contentResolver.openInputStream(f.uri) ?: throw EOFException()).use { ins ->
                         while (sent < f.size) {
                             if (f.id in cancelledItems) throw ItemCancelledException()
+                            if (runCatching { inp.available() > 0 }.getOrDefault(false)) {
+                                // Alıcı bu dosya için TCP üzerinden doğrudan iptal baytı gönderdi
+                                cancelledItems.add(f.id)
+                                lastItemCancelAt = System.currentTimeMillis()
+                                _state.update { s -> s.copy(transfers = s.transfers.filterNot { it.id == f.id }) }
+                                throw ItemCancelledException()
+                            }
                             val n = ins.read(buf, 0, minOf(buf.size.toLong(), f.size - sent).toInt())
                             if (n < 0) throw EOFException()
                             out.write(buf, 0, n)
@@ -980,23 +1036,20 @@ class KShareEngine(context: Context, var deviceName: String) {
                 continue
             } catch (e: Exception) {
                 val cid = currentItemId
+                val peerSentCancelByte = runCatching { (rawIn?.available() ?: 0) > 0 }.getOrDefault(false)
                 currentItemId?.let { activeItemSockets.remove(it) }
                 fastSockets.remove(socket)
                 runCatching { socket.close() }
 
                 if (!sending || System.currentTimeMillis() - cancelAt < 2500L) return
 
-                // Karşı tarafın gönderdiği Nearby iptal mesajı TCP RST'den birkaç ms sonra gelebilir
-                if (cid != null) {
-                    if (cid !in cancelledItems) delay(300)
-                    if (cid in cancelledItems || System.currentTimeMillis() - lastItemCancelAt < 1500L) {
-                        continue
-                    }
-                } else {
-                    delay(200)
-                    if (System.currentTimeMillis() - lastItemCancelAt < 1500L || cancelledItems.isNotEmpty()) {
-                        return
-                    }
+                if (cid != null && (peerSentCancelByte || waitIfItemCancelled(cid))) {
+                    cancelledItems.add(cid)
+                    _state.update { s -> s.copy(transfers = s.transfers.filterNot { it.id == cid }) }
+                    continue
+                }
+                if (cid == null && waitIfItemCancelled(null)) {
+                    return
                 }
                 throw e
             } finally {
@@ -1202,6 +1255,7 @@ class KShareEngine(context: Context, var deviceName: String) {
         const val CANCEL_ITEM_PREFIX = "KSHARE_CANCEL_ITEM|"
         const val FAST_DONE_MSG = "KSHARE_FAST_DONE"
         const val V2_STREAM_MAGIC = -2
+        const val V2_CANCEL_BYTE = 0x58
         const val MAX_PARALLEL_STREAMS = 3
         const val LARGE_FILE_BYTES = 100L * 1024L * 1024L
         const val DISCOVERY_REFRESH_MS = 4_000L
