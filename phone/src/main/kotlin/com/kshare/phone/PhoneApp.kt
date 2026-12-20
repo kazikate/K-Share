@@ -208,42 +208,64 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
     var pendingPeer by remember { mutableStateOf<Peer?>(null) }
     var pendingWebShare by remember { mutableStateOf(false) }
 
-    // Launcher kısayollarını yakala: QR Paylaş'ta dosya yoksa önce dosya seçiciyi aç
-    val launchAction by KShareLaunchBus.pending.collectAsStateWithLifecycle()
-    LaunchedEffect(launchAction) {
-        when (launchAction) {
+    var chosen by remember { mutableStateOf<Peer?>(null) }
+    var timedOut by remember { mutableStateOf(false) }
+    var searchKey by remember { mutableIntStateOf(0) }
+    var refreshing by remember { mutableStateOf(false) }
+
+    fun restartSearch() {
+        chosen = null
+        vm.startSending()
+        searchKey++
+    }
+
+    fun closeAllOverlays() {
+        showSettings = false
+        showFilePicker = false
+        showAppPicker = false
+        showWebShare = false
+        showTextShare = false
+        showHistory = false
+        showName = false
+        fabMenuOpen = false
+        pendingPeer = null
+        pendingWebShare = false
+    }
+
+    // Launcher kısayolları ve Android Share Sheet yönlendirmelerini yakala
+    val launchEvent by KShareLaunchBus.pending.collectAsStateWithLifecycle()
+    LaunchedEffect(launchEvent) {
+        val ev = launchEvent ?: return@LaunchedEffect
+        when (ev.action) {
             KShareLaunchAction.OpenSend -> {
+                closeAllOverlays()
                 vm.setTab(Tab.Send)
-                showWebShare = false
-                showSettings = false
-                showHistory = false
-                fabMenuOpen = false
-                KShareLaunchBus.pending.value = null
+                if (vm.state.value.stage == Stage.Done) restartSearch()
+            }
+            KShareLaunchAction.OpenSendWithFiles -> {
+                closeAllOverlays()
+                vm.setTab(Tab.Send)
+                if (vm.state.value.stage != Stage.Connecting && vm.state.value.stage != Stage.Transferring) {
+                    restartSearch()
+                }
             }
             KShareLaunchAction.OpenReceive -> {
+                closeAllOverlays()
                 vm.setTab(Tab.Receive)
-                showWebShare = false
-                showSettings = false
-                showHistory = false
-                fabMenuOpen = false
-                KShareLaunchBus.pending.value = null
             }
             KShareLaunchAction.OpenWebShare -> {
+                closeAllOverlays()
                 vm.setTab(Tab.Send)
-                showSettings = false
-                showHistory = false
-                fabMenuOpen = false
+                if (vm.state.value.stage == Stage.Done) restartSearch()
                 if (vm.selected.value.isNotEmpty() || webServer.state.value.running) {
                     showWebShare = true
                 } else {
-                    pendingPeer = null
                     pendingWebShare = true
                     showFilePicker = true
                 }
-                KShareLaunchBus.pending.value = null
             }
-            null -> Unit
         }
+        KShareLaunchBus.consume(ev.id)
     }
 
     val view = LocalView.current
@@ -282,11 +304,6 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
             vm.accept()
         }
     }
-
-    var chosen by remember { mutableStateOf<Peer?>(null) }
-    var timedOut by remember { mutableStateOf(false) }
-    var searchKey by remember { mutableIntStateOf(0) }
-    var refreshing by remember { mutableStateOf(false) }
 
     DisposableEffect(vm) {
         TransferServiceBridge.onCancel = {
@@ -370,7 +387,13 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                 if (live != null) {
                     chosen = live
                     vm.sendTo(live)
+                } else {
+                    vm.setTab(Tab.Send)
+                    restartSearch()
                 }
+            } else if (vm.state.value.stage == Stage.Done || tab != Tab.Send) {
+                vm.setTab(Tab.Send)
+                restartSearch()
             }
         }
     }
@@ -440,12 +463,6 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
         }
     }
     val holdingError = tab == Tab.Send && state.error != null && chosen != null && phase == Phase.Found
-
-    fun restartSearch() {
-        chosen = null
-        vm.startSending()
-        searchKey++
-    }
 
     fun refresh() {
         if (state.stage == Stage.Connecting || state.stage == Stage.Transferring) return
@@ -634,13 +651,6 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                                     if (state.isSlow && (phase == Phase.Connecting || phase == Phase.Sending)) {
                                         item { SlowHint() }
                                     }
-                                    if (phase == Phase.Done) {
-                                        item {
-                                            Button(onClick = { restartSearch() }, modifier = Modifier.fillMaxWidth()) {
-                                                Text(stringResource(R.string.action_new_transfer))
-                                            }
-                                        }
-                                    }
                                 } else {
                                     state.error?.let { err ->
                                         item { Text(err, color = MaterialTheme.colorScheme.error) }
@@ -822,6 +832,9 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                 onResend = { uris ->
                     vm.setSelected(uris)
                     vm.setTab(Tab.Send)
+                    if (vm.state.value.stage != Stage.Connecting && vm.state.value.stage != Stage.Transferring) {
+                        restartSearch()
+                    }
                 },
                 onDismiss = { showHistory = false },
             )
@@ -1677,7 +1690,6 @@ private fun TransferRow(t: TransferItem, pos: TransferSegPos) {
                 }
             }
 
-            // Alınan metin/link önizleme kutusu + Kopyala / Linki Aç aksiyonları
             if (noteText != null) {
                 Surface(
                     shape = RoundedCornerShape(16.dp),
