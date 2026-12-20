@@ -128,6 +128,7 @@ class KShareEngine(context: Context, var deviceName: String) {
 
     /** Son iptalin zamanı: iptalin yol açtığı (soket kapandı, payload iptal edildi) hatalar gösterilmez. */
     @Volatile private var cancelAt = 0L
+    @Volatile private var lastItemCancelAt = 0L
 
     /** Eşleşme adına cihaz tipi ve sabit kimlik eklenir ("~k:W:abc123" saat, "~k:P:xyz789" telefon). */
     private fun advName() = "$deviceName$TYPE_TAG$myType:$myUid"
@@ -244,6 +245,7 @@ class KShareEngine(context: Context, var deviceName: String) {
         errorClearJob?.cancel()
         clearRetry()
         cancelledItems.clear()
+        lastItemCancelAt = 0L
         val targetKey = peerKeys[peerId]
         pendingUris = uris
         fastAddr = CompletableDeferred()
@@ -332,6 +334,7 @@ class KShareEngine(context: Context, var deviceName: String) {
     fun cancelItem(id: Long) {
         val existing = _state.value.transfers.firstOrNull { it.id == id } ?: return
         if (existing.finished) return
+        lastItemCancelAt = System.currentTimeMillis()
         cancelledItems.add(id)
         _state.update { s -> s.copy(transfers = s.transfers.filterNot { it.id == id }) }
 
@@ -366,9 +369,13 @@ class KShareEngine(context: Context, var deviceName: String) {
             return
         }
 
-        // Wi-Fi TCP akışında bu dosyayı taşıyan soketi kapat
-        activeItemSockets.remove(id)?.let { sock ->
-            runCatching { sock.close() }
+        // Önce Nearby iptal mesajının karşıya ulaşması için kısa süre bekle, sonra soketi kapat
+        val sockToClose = activeItemSockets.remove(id)
+        if (sockToClose != null) {
+            scope.launch(Dispatchers.IO) {
+                delay(120)
+                runCatching { sockToClose.close() }
+            }
         }
 
         if (_state.value.transfers.isEmpty() && _state.value.stage == Stage.Transferring) {
@@ -377,6 +384,7 @@ class KShareEngine(context: Context, var deviceName: String) {
     }
 
     private fun onRemoteCancelItem(id: Long) {
+        lastItemCancelAt = System.currentTimeMillis()
         cancelledItems.add(id)
         _state.update { s -> s.copy(transfers = s.transfers.filterNot { it.id == id }) }
         if (id in outgoing) {
@@ -532,6 +540,7 @@ class KShareEngine(context: Context, var deviceName: String) {
                 errorClearJob = null
                 clearRetry()
                 cancelledItems.clear()
+                lastItemCancelAt = 0L
                 client.stopDiscovery()
                 client.stopAdvertising()
                 activeEndpoint = id
@@ -795,8 +804,13 @@ class KShareEngine(context: Context, var deviceName: String) {
                         out.flush()
                     } catch (e: Exception) {
                         val cid = currentFileId
-                        if (cid != null && cid in cancelledItems) {
-                            _state.update { s -> s.copy(transfers = s.transfers.filterNot { it.id == cid }) }
+                        if (cid != null && cid !in cancelledItems) delay(250)
+                        val isItemCancel = (cid != null && cid in cancelledItems) ||
+                            (System.currentTimeMillis() - lastItemCancelAt < 1500L)
+                        if (isItemCancel) {
+                            if (cid != null) {
+                                _state.update { s -> s.copy(transfers = s.transfers.filterNot { it.id == cid }) }
+                            }
                         } else if (!fastDone && System.currentTimeMillis() - cancelAt >= 2500) {
                             fail(app.getString(R.string.core_err_wifi_interrupted, e.message.orEmpty()))
                         }
@@ -876,7 +890,9 @@ class KShareEngine(context: Context, var deviceName: String) {
             }
         } catch (e: Exception) {
             runCatching { probe.close() }
-            fail(app.getString(R.string.core_err_wifi_interrupted, e.message.orEmpty()))
+            if (System.currentTimeMillis() - lastItemCancelAt >= 1500L) {
+                fail(app.getString(R.string.core_err_wifi_interrupted, e.message.orEmpty()))
+            }
         }
         true
     }
@@ -888,7 +904,7 @@ class KShareEngine(context: Context, var deviceName: String) {
         return minOf(target, peerMaxStreams, files.size)
     }
 
-    private fun runSendWorkerV2(
+    private suspend fun runSendWorkerV2(
         addr: FastAddr,
         queue: ConcurrentLinkedQueue<QueuedFile>,
         sentCounter: AtomicInteger,
@@ -967,8 +983,20 @@ class KShareEngine(context: Context, var deviceName: String) {
                 currentItemId?.let { activeItemSockets.remove(it) }
                 fastSockets.remove(socket)
                 runCatching { socket.close() }
-                if (cid != null && cid in cancelledItems) {
-                    continue
+
+                if (!sending || System.currentTimeMillis() - cancelAt < 2500L) return
+
+                // Karşı tarafın gönderdiği Nearby iptal mesajı TCP RST'den birkaç ms sonra gelebilir
+                if (cid != null) {
+                    if (cid !in cancelledItems) delay(300)
+                    if (cid in cancelledItems || System.currentTimeMillis() - lastItemCancelAt < 1500L) {
+                        continue
+                    }
+                } else {
+                    delay(200)
+                    if (System.currentTimeMillis() - lastItemCancelAt < 1500L || cancelledItems.isNotEmpty()) {
+                        return
+                    }
                 }
                 throw e
             } finally {
