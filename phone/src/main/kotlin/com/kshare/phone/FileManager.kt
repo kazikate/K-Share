@@ -29,6 +29,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -156,6 +157,13 @@ private enum class FileFilter { All, Images, Videos, Audio, Documents, Apks }
 private enum class SortField { Name, Date, Size }
 private enum class SheetSegPos { Single, Top, Middle, Bottom }
 
+private data class FilterSortKey(
+    val query: String,
+    val filter: FileFilter,
+    val sortField: SortField,
+    val sortAsc: Boolean,
+)
+
 private data class ExternalPickerApp(
     val packageName: String,
     val activityName: String,
@@ -202,18 +210,17 @@ private fun SortField.label(): String = when (this) {
 }
 
 private suspend fun filterAndSortEntries(
-    source: List<FileEntry>?,
+    source: List<FileEntry>,
     query: String,
     filter: FileFilter,
     sortField: SortField,
     sortAsc: Boolean,
-): List<FileEntry>? = withContext(Dispatchers.IO) {
-    val list = source ?: return@withContext null
+): List<FileEntry> = withContext(Dispatchers.IO) {
     val q = query.trim().lowercase(Locale.getDefault())
     val filtered = if (filter == FileFilter.All && q.isEmpty()) {
-        list
+        source
     } else {
-        list.filter { e ->
+        source.filter { e ->
             filter.matches(e) && (q.isEmpty() || e.name.lowercase(Locale.getDefault()).contains(q))
         }
     }
@@ -260,6 +267,7 @@ fun FileManager(
 
     var access by remember { mutableStateOf(FileBrowser.hasAllFilesAccess()) }
     var stack by remember { mutableStateOf(listOf(root)) }
+    var navForward by remember { mutableStateOf(true) }
     val dir = stack.last()
 
     var tick by remember { mutableIntStateOf(0) }
@@ -267,7 +275,9 @@ fun FileManager(
     var zipping by remember { mutableStateOf(false) }
     var extractingName by remember { mutableStateOf<String?>(null) }
     val busy = zipping || extractingName != null
+
     val dirCache = remember { mutableStateMapOf<String, List<FileEntry>>() }
+    val visibleCache = remember { mutableStateMapOf<String, Pair<FilterSortKey, List<FileEntry>>>() }
 
     var searchOpen by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
@@ -287,6 +297,17 @@ fun FileManager(
     var renaming by remember { mutableStateOf<FileEntry?>(null) }
 
     val searchFocus = remember { FocusRequester() }
+    val currentKey = FilterSortKey(query, filter, sortField, sortAsc)
+
+    val quickFolders = remember(root) {
+        listOf(
+            R.string.chip_storage to root,
+            R.string.chip_downloads to File(root, "Download"),
+            null to File(root, "Download/K-Share"),
+            R.string.chip_camera to File(root, "DCIM"),
+            R.string.chip_documents to File(root, "Documents"),
+        )
+    }
 
     val consent = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
         selection = emptySet()
@@ -299,9 +320,22 @@ fun FileManager(
         onPauseOrDispose { }
     }
 
-    LaunchedEffect(dir, tick) {
-        val loaded = withContext(Dispatchers.IO) { FileBrowser.list(dir) }
-        dirCache[dir.path] = loaded.orEmpty()
+    LaunchedEffect(dir.path, tick) {
+        val loaded = withContext(Dispatchers.IO) { FileBrowser.list(dir) }.orEmpty()
+        dirCache[dir.path] = loaded
+    }
+
+    val rawEntries = dirCache[dir.path]
+    LaunchedEffect(dir.path, rawEntries, currentKey) {
+        val src = rawEntries ?: return@LaunchedEffect
+        val computed = filterAndSortEntries(
+            source = src,
+            query = currentKey.query,
+            filter = currentKey.filter,
+            sortField = currentKey.sortField,
+            sortAsc = currentKey.sortAsc,
+        )
+        visibleCache[dir.path] = currentKey to computed
     }
 
     LaunchedEffect(searchOpen) {
@@ -313,15 +347,25 @@ fun FileManager(
         }
     }
 
-    fun navigateTo(target: File) {
+    fun navigateToSubfolder(target: File) {
         if (target == dir) return
         selection = emptySet()
+        navForward = true
         stack = if (target == root) listOf(root) else stack + target
+    }
+
+    fun navigateToQuickFolder(target: File, targetIndex: Int) {
+        if (target == dir) return
+        val curIndex = quickFolders.indexOfFirst { it.second == dir }
+        navForward = if (curIndex >= 0) targetIndex >= curIndex else target != root
+        selection = emptySet()
+        stack = if (target == root) listOf(root) else listOf(root, target)
     }
 
     fun goUp() {
         selection = emptySet()
         if (stack.size > 1) {
+            navForward = false
             stack = stack.dropLast(1)
         } else {
             onBack()
@@ -393,23 +437,12 @@ fun FileManager(
         }
     }
 
-    val rawEntries = dirCache[dir.path]
-    val visibleEntries by produceState<List<FileEntry>?>(
-        initialValue = null,
-        rawEntries,
-        query,
-        filter,
-        sortField,
-        sortAsc,
-    ) {
-        value = filterAndSortEntries(rawEntries, query, filter, sortField, sortAsc)
-    }
-
+    val currentVisible = visibleCache[dir.path]?.second
     val picked = remember(rawEntries, selection) {
         rawEntries.orEmpty().filter { it.file.path in selection }
     }
-    val allVisiblePaths = remember(visibleEntries) {
-        visibleEntries.orEmpty().map { it.file.path }.toSet()
+    val allVisiblePaths = remember(currentVisible) {
+        currentVisible.orEmpty().map { it.file.path }.toSet()
     }
     val allSelected = allVisiblePaths.isNotEmpty() && selection.containsAll(allVisiblePaths)
 
@@ -420,16 +453,6 @@ fun FileManager(
     fun selectAllOrNone() {
         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         selection = if (allSelected) emptySet() else allVisiblePaths
-    }
-
-    val quickFolders = remember(root) {
-        listOf(
-            R.string.chip_storage to root,
-            R.string.chip_downloads to File(root, "Download"),
-            null to File(root, "Download/K-Share"),
-            R.string.chip_camera to File(root, "DCIM"),
-            R.string.chip_documents to File(root, "Documents"),
-        )
     }
 
     Scaffold(
@@ -534,14 +557,14 @@ fun FileManager(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    quickFolders.forEach { (resId, folder) ->
+                    quickFolders.forEachIndexed { idx, (resId, folder) ->
                         val label = if (resId != null) stringResource(resId) else "K-Share"
                         ExpressiveFolderChip(
                             label = label,
                             selected = dir == folder,
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                navigateTo(folder)
+                                navigateToQuickFolder(folder, idx)
                             },
                         )
                     }
@@ -619,15 +642,14 @@ fun FileManager(
     ) { pad ->
         Box(modifier = Modifier.fillMaxSize()) {
             AnimatedContent(
-                targetState = stack,
+                targetState = dir.path,
                 modifier = Modifier
                     .fillMaxSize()
                     .hazeSource(state = hazeState),
                 transitionSpec = {
-                    val forward = targetState.size >= initialState.size
-                    val slideSpec = spring<IntOffset>(dampingRatio = 0.78f, stiffness = 420f)
+                    val slideSpec = spring<IntOffset>(dampingRatio = 0.80f, stiffness = 420f)
                     val fadeSpec = motion.fastEffectsSpec<Float>()
-                    if (forward) {
+                    if (navForward) {
                         (slideInHorizontally(slideSpec) { it / 4 } + fadeIn(fadeSpec)) togetherWith
                             (slideOutHorizontally(slideSpec) { -it / 4 } + fadeOut(fadeSpec))
                     } else {
@@ -636,14 +658,19 @@ fun FileManager(
                     }
                 },
                 label = "folderTransition",
-            ) { currentStack ->
-                val activeDir = currentStack.last()
-                val list = if (activeDir.path == dir.path) visibleEntries else dirCache[activeDir.path]
+            ) { activePath ->
+                val list = visibleCache[activePath]?.second
                 val listState = rememberLazyListState()
                 val currentSelection by rememberUpdatedState(selection)
                 val currentOrderedPaths by rememberUpdatedState(list.orEmpty().map { it.file.path })
                 val currentBusy by rememberUpdatedState(busy)
                 var autoScrollSpeed by remember { mutableFloatStateOf(0f) }
+
+                LaunchedEffect(filter, sortField, sortAsc) {
+                    if (activePath == dir.path && listState.firstVisibleItemIndex > 0) {
+                        listState.scrollToItem(0)
+                    }
+                }
 
                 LaunchedEffect(autoScrollSpeed) {
                     if (autoScrollSpeed == 0f) return@LaunchedEffect
@@ -657,7 +684,7 @@ fun FileManager(
                     state = listState,
                     modifier = Modifier
                         .fillMaxSize()
-                        .pointerInput(activeDir.path) {
+                        .pointerInput(activePath) {
                             var anchorIdx = -1
                             var lastIdx = -1
                             var dragAdding = true
@@ -810,7 +837,6 @@ fun FileManager(
                             }
                         }
                     } else if (list != null) {
-                        val animateRows = list.size <= 150
                         itemsIndexed(list, key = { _, e -> e.file.path }) { idx, e ->
                             val isSel = e.file.path in selection
                             val prevSel = idx > 0 && list[idx - 1].file.path in selection
@@ -829,19 +855,17 @@ fun FileManager(
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         toggle(e.file.path)
                                     } else if (e.isDir) {
-                                        navigateTo(e.file)
+                                        navigateToSubfolder(e.file)
                                     } else {
                                         onPickFiles(listOf(Uri.fromFile(e.file)))
                                     }
                                 },
                                 onMenu = { if (!busy) actionEntry = e },
-                                modifier = if (animateRows) {
-                                    Modifier.animateItem(
-                                        placementSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
-                                    )
-                                } else {
-                                    Modifier
-                                },
+                                modifier = Modifier.animateItem(
+                                    fadeInSpec = tween(220),
+                                    placementSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
+                                    fadeOutSpec = tween(160),
+                                ),
                             )
                         }
                     }
