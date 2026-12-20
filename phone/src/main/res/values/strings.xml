@@ -17,6 +17,10 @@
     <string name="error_open_link">Could not open link</string>
     <string name="error_open_settings">Could not open settings</string>
 
+    <!-- System-Wide Activity Labels -->
+    <string name="label_package_installer">K-Share Package Installer</string>
+    <string name="label_text_viewer">K-Share Text Viewer</string>
+
     <!-- Main / Tabs -->
     <string name="tab_send">Send</string>
     <string name="tab_receive">Receive</string>
@@ -107,7 +111,7 @@
     <string name="settings_save_location_summary">Received files are saved to Downloads/K-Share</string>
     <string name="settings_section_about">About</string>
     <string name="about_version">Version %1$s (%2$d)</string>
-    <string name="about_tagline">Fast, offline file transfer between phone and watch.</string>
+    <string name="about_tagline">Fast, offline file transfer between phone, watch, and browser.</string>
     <string name="about_developer">Developer</string>
     <string name="about_source_code">Source code</string>
     <string name="about_view_github">View on GitHub</string>
@@ -117,6 +121,6 @@
     <string name="about_open_source_licenses">Open source licenses</string>
     <string name="about_license">License</string>
     <string name="about_license_value">GNU GPLv3</string>
-    <string name="privacy_dialog_text">K-Share contains no accounts, ads, analytics, or tracking and never sends any data over the internet.\n\nFiles are transferred directly between the two devices (Google Nearby Connections and local Wi-Fi). They never pass through any server or cloud.\n\nLocation permission is only requested so Android allows scanning for nearby devices; your location is never recorded or shared.\n\nReceived files are saved to the Downloads/K-Share folder.</string>
-    <string name="licenses_dialog_text">K-Share is licensed under the GNU GPLv3.\n\nComponents used:\n\n• Jetpack Compose and Material 3 (Apache 2.0)\n• Wear Compose (Apache 2.0)\n• AndroidX Core, Lifecycle, Activity, Graphics Shapes (Apache 2.0)\n• Kotlin and Kotlin Coroutines (Apache 2.0)\n• Google Play Services, Nearby Connections (Google Play Services Terms)</string>
+    <string name="privacy_dialog_text">K-Share contains no accounts, ads, analytics, or tracking.\n\nFiles are transferred directly between devices over Google Nearby Connections and local Wi-Fi (or local HTTP in Web/QR Share). They never pass through any external server or cloud.\n\nThe only optional internet request is checking GitHub Releases when you manually check for updates in Settings.\n\nLocation permission is only requested so Android allows scanning for nearby devices; your location is never recorded or shared.\n\nReceived files are saved to the Downloads/K-Share folder.</string>
+    <string name="licenses_dialog_text">K-Share is licensed under the GNU GPLv3.\n\nComponents used:\n\n• Jetpack Compose and Material 3 (Apache 2.0)\n• Wear Compose (Apache 2.0)\n• AndroidX Core, Lifecycle, Activity, Graphics Shapes (Apache 2.0)\n• Kotlin and Kotlin Coroutines (Apache 2.0)\n• Haze by Chris Banes (Apache 2.0)\n• ZXing Core (Apache 2.0)\n• Shizuku API (Apache 2.0)\n• Google Play Services — Nearby Connections &amp; Wearable (Google Play Services Terms)</string>
 </resources>
