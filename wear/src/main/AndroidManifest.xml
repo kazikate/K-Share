@@ -73,10 +73,9 @@
                 <data android:scheme="file" />
                 <data android:mimeType="application/vnd.android.package-archive" />
                 <data android:mimeType="application/octet-stream" />
-                <data android:mimeType="application/x-xapk" />
-                <data android:mimeType="application/vnd.apkm" />
-                <data android:mimeType="application/apks" />
-                <data android:mimeType="application/vnd.android.apks" />
+                <data android:mimeType="application/zip" />
+                <data android:mimeType="application/x-zip-compressed" />
+                <data android:mimeType="application/*" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.INSTALL_PACKAGE" />
