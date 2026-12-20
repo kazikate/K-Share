@@ -1,5 +1,9 @@
 package com.kshare.wear
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.view.HapticFeedbackConstants
@@ -141,6 +145,7 @@ import com.kshare.core.Thumbs
 import com.kshare.core.TransferItem
 import com.kshare.core.WifiHelper
 import java.io.File
+import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -151,6 +156,41 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private enum class Screen { Home, Pick, Peers, Receive, Files, Name }
+
+private data class WearTextSource(
+    val name: String,
+    val uri: Uri? = null,
+    val file: File? = null,
+)
+
+private val WearUrlPattern = Regex("https?://[^\\s]+", RegexOption.IGNORE_CASE)
+
+private fun wearTr(trText: String, enText: String): String =
+    if (Locale.getDefault().language == "tr") trText else enText
+
+private fun isWearTextFile(name: String, size: Long): Boolean =
+    name.endsWith(".txt", ignoreCase = true) && size in 1L..65_536L
+
+private suspend fun readWearText(ctx: Context, source: WearTextSource): String? = withContext(Dispatchers.IO) {
+    runCatching {
+        when {
+            source.file != null && source.file.exists() ->
+                source.file.readText(Charsets.UTF_8).trim().ifEmpty { null }
+            source.uri != null && source.uri.scheme == "file" ->
+                File(source.uri.path ?: return@runCatching null).readText(Charsets.UTF_8).trim().ifEmpty { null }
+            source.uri != null ->
+                ctx.contentResolver.openInputStream(source.uri)?.bufferedReader()?.use { it.readText() }
+                    ?.trim()?.ifEmpty { null }
+            else -> null
+        }
+    }.getOrNull()
+}
+
+private fun copyWearText(ctx: Context, text: String) {
+    val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+    cm.setPrimaryClip(ClipData.newPlainText("K-Share", text))
+    Toast.makeText(ctx, wearTr("Panoya kopyalandı", "Copied to clipboard"), Toast.LENGTH_SHORT).show()
+}
 
 private fun depthOf(s: Screen): Int = when (s) {
     Screen.Home -> 0
@@ -191,6 +231,7 @@ fun WearApp(vm: KShareViewModel, onReady: () -> Unit = {}) {
     var granted by remember { mutableStateOf(KSharePermissions.granted(ctx)) }
     var resumeTick by remember { mutableIntStateOf(0) }
     var installSource by remember { mutableStateOf<InstallSource?>(null) }
+    var textSource by remember { mutableStateOf<WearTextSource?>(null) }
 
     val permLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
@@ -216,7 +257,7 @@ fun WearApp(vm: KShareViewModel, onReady: () -> Unit = {}) {
         if (idle && screen == Screen.Receive) vm.startReceiving()
     }
 
-    BackHandler(enabled = screen != Screen.Home && installSource == null) {
+    BackHandler(enabled = screen != Screen.Home && installSource == null && textSource == null) {
         vm.stop()
         screen = Screen.Home
     }
@@ -253,10 +294,12 @@ fun WearApp(vm: KShareViewModel, onReady: () -> Unit = {}) {
                         onDecline = vm::decline,
                         onCancel = vm::cancel,
                         onInstall = { installSource = it },
+                        onPreviewText = { textSource = it },
                     )
                     Screen.Files -> FilesScreen(
                         onSendUris = { uris -> vm.setSelected(uris); screen = Screen.Peers },
                         onInstall = { installSource = it },
+                        onPreviewText = { textSource = it },
                     )
                     Screen.Name -> NameScreen(
                         current = name,
@@ -281,6 +324,110 @@ fun WearApp(vm: KShareViewModel, onReady: () -> Unit = {}) {
                         onDismiss = { installSource = null },
                     )
                 }
+            }
+
+            // M3 Expressive metin/link önizleme & kopyalama katmanı
+            AnimatedVisibility(
+                visible = textSource != null,
+                enter = fadeIn(tween(240)) + scaleIn(
+                    animationSpec = spring(dampingRatio = 0.65f, stiffness = 320f),
+                    initialScale = 0.86f,
+                ),
+                exit = fadeOut(tween(180)) + scaleOut(targetScale = 0.88f),
+            ) {
+                textSource?.let { src ->
+                    WearTextPreviewScreen(
+                        source = src,
+                        onDismiss = { textSource = null },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WearTextPreviewScreen(
+    source: WearTextSource,
+    onDismiss: () -> Unit,
+) {
+    val ctx = LocalContext.current
+    val view = LocalView.current
+    val scheme = MaterialTheme.colorScheme
+
+    BackHandler(onBack = onDismiss)
+
+    val text by produceState<String?>(initialValue = null, source) {
+        value = readWearText(ctx, source)
+    }
+    val detectedUrl = remember(text) { text?.let { WearUrlPattern.find(it)?.value } }
+
+    Box(Modifier.fillMaxSize().background(scheme.background)) {
+        ListScreen { spec ->
+            item { KHeader(spec, wearTr("Metin Önizleme", "Text Preview")) }
+            item {
+                val content = text
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(scheme.surfaceContainer)
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                ) {
+                    Text(
+                        text = content ?: wearTr("Yükleniyor…", "Loading…"),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (content != null) scheme.onSurface else scheme.onSurfaceVariant,
+                        textAlign = TextAlign.Start,
+                    )
+                }
+            }
+            if (text != null) {
+                item {
+                    KButton(
+                        spec,
+                        onClick = {
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            copyWearText(ctx, text.orEmpty())
+                        },
+                        icon = { CopyGlyph() },
+                        label = { Text(wearTr("Kopyala", "Copy")) },
+                    )
+                }
+                if (detectedUrl != null) {
+                    item {
+                        KButton(
+                            spec,
+                            onClick = {
+                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                runCatching {
+                                    ctx.startActivity(
+                                        Intent(Intent.ACTION_VIEW, Uri.parse(detectedUrl))
+                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                    )
+                                }.onFailure {
+                                    Toast.makeText(
+                                        ctx,
+                                        wearTr("Link açılamadı", "Could not open link"),
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                }
+                            },
+                            tonal = true,
+                            icon = { LinkGlyph() },
+                            label = { Text(wearTr("Linki Aç", "Open Link")) },
+                        )
+                    }
+                }
+            }
+            item {
+                KButton(
+                    spec,
+                    onClick = onDismiss,
+                    tonal = true,
+                    icon = { Icon(Icons.Filled.Close, contentDescription = null) },
+                    label = { Text(wearTr("Kapat", "Close")) },
+                )
             }
         }
     }
@@ -450,6 +597,7 @@ private fun TransformingLazyColumnItemScope.FilePill(
     spec: TransformationSpec,
     t: TransferItem,
     onInstall: (InstallSource) -> Unit,
+    onPreviewText: (WearTextSource) -> Unit,
 ) {
     val ctx = LocalContext.current
     val thumb by produceState<Bitmap?>(initialValue = null, t.uri) {
@@ -458,8 +606,19 @@ private fun TransformingLazyColumnItemScope.FilePill(
             Thumbs.load(ctx, Uri.parse(u), t.name, 96)
         }
     }
+    val isTextNote = t.finished && !t.sending && t.uri != null && isWearTextFile(t.name, t.total)
+    val noteSnippet by produceState<String?>(initialValue = null, t.uri, isTextNote) {
+        if (!isTextNote) {
+            value = null
+            return@produceState
+        }
+        val u = t.uri?.let { Uri.parse(it) }
+        value = if (u != null) readWearText(ctx, WearTextSource(name = t.name, uri = u)) else null
+    }
+
     val pct = (t.fraction * 100).toInt()
     val sizeLine = when {
+        noteSnippet != null -> noteSnippet!!.replace('\n', ' ')
         t.total <= 0 -> "…"
         t.finished -> FileStore.sizeText(t.total)
         else -> "${FileStore.sizeText(t.done)} / ${FileStore.sizeText(t.total)}"
@@ -470,12 +629,15 @@ private fun TransformingLazyColumnItemScope.FilePill(
             val u = t.uri
             if (t.finished && !t.sending && u != null) {
                 val parsedUri = Uri.parse(u)
-                if (FileActions.isInstallable(t.name)) {
-                    onInstall(InstallSource(name = t.name, uri = parsedUri))
-                } else {
-                    FileActions.openUri(ctx, parsedUri, t.name)?.let {
-                        Toast.makeText(ctx, it, Toast.LENGTH_LONG).show()
-                    }
+                when {
+                    FileActions.isInstallable(t.name) ->
+                        onInstall(InstallSource(name = t.name, uri = parsedUri))
+                    isWearTextFile(t.name, t.total) ->
+                        onPreviewText(WearTextSource(name = t.name, uri = parsedUri))
+                    else ->
+                        FileActions.openUri(ctx, parsedUri, t.name)?.let {
+                            Toast.makeText(ctx, it, Toast.LENGTH_LONG).show()
+                        }
                 }
             }
         },
@@ -527,8 +689,8 @@ private fun TransformingLazyColumnItemScope.FilePill(
                 }
             }
         },
-        secondaryLabel = { Text(sizeLine, maxLines = 1) },
-        label = { Text(t.name, maxLines = 1) },
+        secondaryLabel = { Text(sizeLine, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        label = { Text(t.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
     )
 }
 
@@ -537,6 +699,7 @@ private fun TransferView(
     live: ShareState,
     onCancel: () -> Unit,
     onInstall: (InstallSource) -> Unit,
+    onPreviewText: (WearTextSource) -> Unit,
 ) {
     val ctx = LocalContext.current
     val state = rememberThrottled(live, 200L)
@@ -582,7 +745,7 @@ private fun TransferView(
             ListScreen(edgeButton = wifi, listState = listState, trailingSpace = 0.dp) { spec ->
                 item { KHeader(spec, headerText) }
                 for (t in state.transfers) {
-                    item(key = t.id) { FilePill(spec, t, onInstall) }
+                    item(key = t.id) { FilePill(spec, t, onInstall, onPreviewText) }
                 }
                 if (state.isSlow && active) {
                     item {
@@ -1180,6 +1343,7 @@ private fun ReceiveScreen(
     onDecline: () -> Unit,
     onCancel: () -> Unit,
     onInstall: (InstallSource) -> Unit,
+    onPreviewText: (WearTextSource) -> Unit,
 ) {
     val inc = state.incoming
     val hasTransfers = state.transfers.isNotEmpty()
@@ -1209,7 +1373,14 @@ private fun ReceiveScreen(
             enter = fadeIn(tween(350, delayMillis = 150)) +
                 scaleIn(animationSpec = tween(350, delayMillis = 150), initialScale = 0.85f),
             exit = fadeOut(),
-        ) { TransferView(live = state, onCancel = onCancel, onInstall = onInstall) }
+        ) {
+            TransferView(
+                live = state,
+                onCancel = onCancel,
+                onInstall = onInstall,
+                onPreviewText = onPreviewText,
+            )
+        }
     }
 }
 
@@ -1307,8 +1478,11 @@ private data class FNav(
 private fun FilesScreen(
     onSendUris: (List<Uri>) -> Unit,
     onInstall: (InstallSource) -> Unit,
+    onPreviewText: (WearTextSource) -> Unit,
 ) {
     val ctx = LocalContext.current
+    val view = LocalView.current
+    val scope = rememberCoroutineScope()
     val scheme = MaterialTheme.colorScheme
     val root = remember { FileBrowser.root }
     var access by remember { mutableStateOf(FileBrowser.hasAllFilesAccess()) }
@@ -1418,24 +1592,53 @@ private fun FilesScreen(
                 }
                 d != null -> {
                     val isPkg = FileActions.isInstallable(d.name)
+                    val isTxt = isWearTextFile(d.name, d.length())
                     ListScreen { spec ->
                         item { KHeader(spec, stringResource(R.string.header_file)) }
                         item {
                             Text(d.name, textAlign = TextAlign.Center, maxLines = 3, modifier = Modifier.fillMaxWidth())
                         }
-                        item {
-                            KButton(
-                                spec,
-                                onClick = {
-                                    if (isPkg) {
-                                        onInstall(InstallSource(name = d.name, file = d))
-                                    } else {
-                                        FileActions.open(ctx, d)?.let { Toast.makeText(ctx, it, Toast.LENGTH_LONG).show() }
-                                    }
-                                },
-                                icon = { Icon(Icons.Filled.Check, contentDescription = null) },
-                                label = { Text(stringResource(if (isPkg) R.string.action_install else R.string.action_open)) },
-                            )
+                        if (isTxt) {
+                            item {
+                                KButton(
+                                    spec,
+                                    onClick = { onPreviewText(WearTextSource(name = d.name, file = d)) },
+                                    icon = { CopyGlyph() },
+                                    label = { Text(wearTr("Önizle ve Kopyala", "Preview & Copy")) },
+                                )
+                            }
+                            item {
+                                KButton(
+                                    spec,
+                                    onClick = {
+                                        scope.launch {
+                                            val content = readWearText(ctx, WearTextSource(name = d.name, file = d))
+                                            if (content != null) {
+                                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                                copyWearText(ctx, content)
+                                            }
+                                        }
+                                    },
+                                    tonal = true,
+                                    icon = { Icon(Icons.Filled.Check, contentDescription = null) },
+                                    label = { Text(wearTr("Panoya Kopyala", "Copy to Clipboard")) },
+                                )
+                            }
+                        } else {
+                            item {
+                                KButton(
+                                    spec,
+                                    onClick = {
+                                        if (isPkg) {
+                                            onInstall(InstallSource(name = d.name, file = d))
+                                        } else {
+                                            FileActions.open(ctx, d)?.let { Toast.makeText(ctx, it, Toast.LENGTH_LONG).show() }
+                                        }
+                                    },
+                                    icon = { Icon(Icons.Filled.Check, contentDescription = null) },
+                                    label = { Text(stringResource(if (isPkg) R.string.action_install else R.string.action_open)) },
+                                )
+                            }
                         }
                         item {
                             KButton(
@@ -1612,6 +1815,59 @@ private fun NameScreen(current: String, onSave: (String) -> Unit, onReset: () ->
 }
 
 // ---------- özel M3 vektör ikonları ----------
+
+@Composable
+private fun CopyGlyph(size: Dp = 20.dp, color: Color = LocalContentColor.current) {
+    Canvas(Modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val sw = w * 0.10f
+        val r = CornerRadius(w * 0.12f, w * 0.12f)
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(w * 0.30f, h * 0.26f),
+            size = Size(w * 0.56f, h * 0.62f),
+            cornerRadius = r,
+            style = Stroke(width = sw),
+        )
+        val back = Path().apply {
+            moveTo(w * 0.64f, h * 0.22f)
+            lineTo(w * 0.64f, h * 0.18f)
+            quadraticTo(w * 0.64f, h * 0.12f, w * 0.56f, h * 0.12f)
+            lineTo(w * 0.22f, h * 0.12f)
+            quadraticTo(w * 0.14f, h * 0.12f, w * 0.14f, h * 0.20f)
+            lineTo(w * 0.14f, h * 0.66f)
+            quadraticTo(w * 0.14f, h * 0.74f, w * 0.22f, h * 0.74f)
+            lineTo(w * 0.26f, h * 0.74f)
+        }
+        drawPath(back, color, style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    }
+}
+
+@Composable
+private fun LinkGlyph(size: Dp = 20.dp, color: Color = LocalContentColor.current) {
+    Canvas(Modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val sw = w * 0.105f
+        val st = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val leftLoop = Path().apply {
+            moveTo(w * 0.44f, h * 0.34f)
+            lineTo(w * 0.30f, h * 0.34f)
+            cubicTo(w * 0.14f, h * 0.34f, w * 0.14f, h * 0.66f, w * 0.30f, h * 0.66f)
+            lineTo(w * 0.44f, h * 0.66f)
+        }
+        val rightLoop = Path().apply {
+            moveTo(w * 0.56f, h * 0.34f)
+            lineTo(w * 0.70f, h * 0.34f)
+            cubicTo(w * 0.86f, h * 0.34f, w * 0.86f, h * 0.66f, w * 0.70f, h * 0.66f)
+            lineTo(w * 0.56f, h * 0.66f)
+        }
+        drawPath(leftLoop, color, style = st)
+        drawPath(rightLoop, color, style = st)
+        drawLine(color, Offset(w * 0.36f, h * 0.50f), Offset(w * 0.64f, h * 0.50f), sw, StrokeCap.Round)
+    }
+}
 
 @Composable
 private fun SendGlyph(size: Dp = 22.dp, color: Color = LocalContentColor.current) {
