@@ -56,6 +56,7 @@ data class WebServerState(
     val allowUpload: Boolean = true,
     val pinEnabled: Boolean = false,
     val pinCode: String? = null,
+    val oneTime: Boolean = false,
     val sharedCount: Int = 0,
     val remainingSeconds: Int = 0,
     val activeDownload: String? = null,
@@ -66,7 +67,7 @@ data class WebServerState(
 
 /**
  * Sıfır bağımlılıklı, HEAD / Range (206), medya önizleme (foto/video/ses/metin),
- * canlı indirme takibi ve PIN korumalı yerel HTTP sunucusu.
+ * canlı indirme takibi, tek seferlik paylaşım ve PIN korumalı yerel HTTP sunucusu.
  */
 class LocalWebServer(private val ctx: Context) {
     private val _state = MutableStateFlow(WebServerState())
@@ -77,6 +78,7 @@ class LocalWebServer(private val ctx: Context) {
     @Volatile private var allowUpload: Boolean = true
     @Volatile private var pinEnabled: Boolean = false
     @Volatile private var pinCode: String = ""
+    @Volatile private var oneTime: Boolean = false
     @Volatile private var token: String = ""
     @Volatile private var expiresAtMs: Long = 0L
 
@@ -99,6 +101,7 @@ class LocalWebServer(private val ctx: Context) {
                 allowUpload = allowUpload,
                 pinEnabled = pinEnabled,
                 pinCode = if (pinEnabled) pinCode else null,
+                oneTime = oneTime,
                 sharedCount = sharedFiles.size,
                 error = webTr(
                     "Wi-Fi veya Hotspot bağlantısı bulunamadı.",
@@ -120,6 +123,7 @@ class LocalWebServer(private val ctx: Context) {
                 allowUpload = allowUpload,
                 pinEnabled = pinEnabled,
                 pinCode = if (pinEnabled) pinCode else null,
+                oneTime = oneTime,
                 sharedCount = sharedFiles.size,
                 error = webTr("Yerel sunucu başlatılamadı.", "Failed to start local server."),
             )
@@ -135,6 +139,7 @@ class LocalWebServer(private val ctx: Context) {
             allowUpload = allowUpload,
             pinEnabled = pinEnabled,
             pinCode = if (pinEnabled) pinCode else null,
+            oneTime = oneTime,
             sharedCount = sharedFiles.size,
             remainingSeconds = durationSeconds,
         )
@@ -172,6 +177,11 @@ class LocalWebServer(private val ctx: Context) {
             pinCode = generatePin()
         }
         _state.update { it.copy(pinEnabled = enabled, pinCode = if (enabled) pinCode else null) }
+    }
+
+    fun setOneTime(enabled: Boolean) {
+        oneTime = enabled
+        _state.update { it.copy(oneTime = enabled) }
     }
 
     fun stop() {
@@ -469,6 +479,9 @@ class LocalWebServer(private val ctx: Context) {
                         downloadCount = if (completed) st.downloadCount + 1 else st.downloadCount,
                     )
                 }
+                if (completed && oneTime && left == 0) {
+                    scheduler.schedule({ stop() }, 800L, TimeUnit.MILLISECONDS)
+                }
             }
         }
     }
@@ -519,6 +532,9 @@ class LocalWebServer(private val ctx: Context) {
                     activeDownload = if (left == 0) null else st.activeDownload,
                     downloadCount = if (completed) st.downloadCount + 1 else st.downloadCount,
                 )
+            }
+            if (completed && oneTime && left == 0) {
+                scheduler.schedule({ stop() }, 800L, TimeUnit.MILLISECONDS)
             }
         }
     }
