@@ -11,6 +11,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
+import android.view.HapticFeedbackConstants
 import android.widget.Toast
 import androidx.activity.BackEventCompat
 import androidx.activity.compose.BackHandler
@@ -334,6 +335,11 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
         if (state.stage == Stage.Transferring || state.stage == Stage.Connecting) {
             TransferServiceBridge.cancelledByUser = false
         }
+        if (state.stage == Stage.Done && state.sentCount > 0) {
+            if (Build.VERSION.SDK_INT >= 30) {
+                view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+            }
+        }
     }
 
     LaunchedEffect(hasActiveTransfer) {
@@ -623,7 +629,8 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                         label = "tabContentSwitch",
                     ) { activeTab ->
                         BoxWithConstraints(Modifier.fillMaxSize()) {
-                            val minStageHeight = maxHeight * 0.68f
+                            val showSendQueue = activeTab == Tab.Send && phase == Phase.Sending && state.transfers.isNotEmpty()
+                            val minStageHeight = if (showSendQueue) 240.dp else maxHeight * 0.68f
                             LazyColumn(
                                 modifier = Modifier.fillMaxSize(),
                                 contentPadding = PaddingValues(
@@ -682,11 +689,27 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                                     if (state.isSlow && (phase == Phase.Connecting || phase == Phase.Sending)) {
                                         item { SlowHint() }
                                     }
+                                    if (showSendQueue) {
+                                        sendingQueueItems(
+                                            transfers = state.transfers,
+                                            onCancelItem = { id ->
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                vm.cancelItem(id)
+                                            },
+                                        )
+                                    }
                                 } else {
                                     state.error?.let { err ->
                                         item { Text(err, color = MaterialTheme.colorScheme.error) }
                                     }
-                                    receiveItems(state, deviceName)
+                                    receiveItems(
+                                        state = state,
+                                        deviceName = deviceName,
+                                        onCancelItem = { id ->
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            vm.cancelItem(id)
+                                        },
+                                    )
                                 }
                             }
                         }
@@ -1515,7 +1538,178 @@ private fun pickedUris(data: Intent): List<Uri> {
     return listOfNotNull(data.data)
 }
 
-private fun LazyListScope.receiveItems(state: ShareState, deviceName: String) {
+private fun LazyListScope.sendingQueueItems(
+    transfers: List<TransferItem>,
+    onCancelItem: (Long) -> Unit,
+) {
+    val doneCount = transfers.count { it.finished }
+    item(key = "sending_queue_header") {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = homeTr("Aktarım Kuyruğu", "Transfer Queue"),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            Text(
+                text = "$doneCount / ${transfers.size}",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+    item(key = "sending_queue_group") {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            transfers.forEachIndexed { idx, t ->
+                val pos = when {
+                    transfers.size == 1 -> TransferSegPos.Single
+                    idx == 0 -> TransferSegPos.Top
+                    idx == transfers.lastIndex -> TransferSegPos.Bottom
+                    else -> TransferSegPos.Middle
+                }
+                key(t.id) {
+                    SendingQueueRow(
+                        t = t,
+                        pos = pos,
+                        onCancel = { onCancelItem(t.id) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SendingQueueRow(
+    t: TransferItem,
+    pos: TransferSegPos,
+    onCancel: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val p by animateFloatAsState(targetValue = t.fraction, animationSpec = tween(260), label = "qProg")
+    val topR = when (pos) {
+        TransferSegPos.Single, TransferSegPos.Top -> 24.dp
+        TransferSegPos.Middle, TransferSegPos.Bottom -> 6.dp
+    }
+    val bottomR = when (pos) {
+        TransferSegPos.Single, TransferSegPos.Bottom -> 24.dp
+        TransferSegPos.Top, TransferSegPos.Middle -> 6.dp
+    }
+    val shape = RoundedCornerShape(
+        topStart = topR,
+        topEnd = topR,
+        bottomStart = bottomR,
+        bottomEnd = bottomR,
+    )
+    val ext = remember(t.name) {
+        t.name.substringAfterLast('.', "").take(4).uppercase().ifBlank { "FILE" }
+    }
+    val isQueued = !t.finished && t.done <= 0L
+
+    Surface(
+        shape = shape,
+        color = scheme.surfaceContainer,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(
+                            when {
+                                t.finished -> scheme.primaryContainer
+                                isQueued -> scheme.surfaceContainerHighest
+                                else -> scheme.secondaryContainer
+                            },
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (t.finished) {
+                        Icon(
+                            imageVector = Icons.Filled.Check,
+                            contentDescription = null,
+                            tint = scheme.onPrimaryContainer,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    } else {
+                        Text(
+                            text = ext,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isQueued) scheme.onSurfaceVariant else scheme.onSecondaryContainer,
+                            maxLines = 1,
+                        )
+                    }
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = t.name,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Medium,
+                        color = scheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = when {
+                            t.finished -> "${homeTr("Gönderildi", "Sent")} · ${FileStore.sizeText(t.total)}"
+                            isQueued -> "${homeTr("Sırada", "Queued")} · ${FileStore.sizeText(t.total)}"
+                            else -> "${FileStore.sizeText(t.done)} / ${FileStore.sizeText(t.total)} · %${(t.fraction * 100).toInt()}"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (!t.finished) {
+                    IconButton(onClick = onCancel) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = stringResource(R.string.action_cancel),
+                            tint = scheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                } else {
+                    Spacer(Modifier.width(8.dp))
+                }
+            }
+
+            AnimatedVisibility(
+                visible = !t.finished && t.done > 0L,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut(tween(200)) + shrinkVertically(tween(240)),
+            ) {
+                LinearWavyProgressIndicator(
+                    progress = { p },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(end = 8.dp),
+                )
+            }
+        }
+    }
+}
+
+private fun LazyListScope.receiveItems(
+    state: ShareState,
+    deviceName: String,
+    onCancelItem: (Long) -> Unit,
+) {
     item {
         Surface(
             modifier = Modifier.fillMaxWidth(),
@@ -1548,7 +1742,11 @@ private fun LazyListScope.receiveItems(state: ShareState, deviceName: String) {
                         else -> TransferSegPos.Middle
                     }
                     key(t.id) {
-                        TransferRow(t = t, pos = pos)
+                        TransferRow(
+                            t = t,
+                            pos = pos,
+                            onCancel = { onCancelItem(t.id) },
+                        )
                     }
                 }
             }
@@ -1559,7 +1757,11 @@ private fun LazyListScope.receiveItems(state: ShareState, deviceName: String) {
 private val UrlPattern = Regex("https?://[^\\s]+", RegexOption.IGNORE_CASE)
 
 @Composable
-private fun TransferRow(t: TransferItem, pos: TransferSegPos) {
+private fun TransferRow(
+    t: TransferItem,
+    pos: TransferSegPos,
+    onCancel: () -> Unit,
+) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
@@ -1743,6 +1945,16 @@ private fun TransferRow(t: TransferItem, pos: TransferSegPos) {
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                }
+                if (!t.finished) {
+                    IconButton(onClick = onCancel) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = stringResource(R.string.action_cancel),
+                            tint = scheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                 }
             }
 
