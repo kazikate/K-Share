@@ -16,7 +16,20 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -50,6 +63,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -61,6 +75,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -157,9 +172,6 @@ fun installerModeLabel(mode: Int): String = when (mode) {
     else -> instTr("Varsayılan", "Default")
 }
 
-/**
- * Tekli APK ve Split APK (.apks, .xapk, .apkm) kurulumlarını seçili yükleyici motoruna yönlendirir.
- */
 object ApkBundleInstaller {
 
     fun isBundle(name: String): Boolean {
@@ -665,233 +677,308 @@ fun PackageInstallSheet(
         containerColor = scheme.surfaceContainerLow,
         dragHandle = { BottomSheetDefaults.DragHandle() },
     ) {
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            val info = preview
-            if (info == null) {
-                Box(Modifier.fillMaxWidth().padding(vertical = 28.dp), contentAlignment = Alignment.Center) {
-                    LoadingIndicator(Modifier.size(44.dp))
-                }
-            } else {
-                val bmp = info.icon
-                if (bmp != null) {
-                    Image(
-                        bitmap = bmp.asImageBitmap(),
-                        contentDescription = null,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.size(64.dp),
-                    )
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .size(64.dp)
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(scheme.primaryContainer),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = "APK",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = scheme.onPrimaryContainer,
-                        )
-                    }
-                }
-
-                Spacer(Modifier.height(14.dp))
-
-                Text(
-                    text = info.appName,
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = scheme.onSurface,
-                    textAlign = TextAlign.Center,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
+                .animateContentSize(
+                    animationSpec = spring(dampingRatio = 0.72f, stiffness = 360f),
                 )
-
-                if (info.packageName != null) {
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = info.packageName,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = scheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-
-                Spacer(Modifier.height(10.dp))
-
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    val verText = when {
-                        info.installedVersion != null && info.versionName != null ->
-                            "v${info.installedVersion} → v${info.versionName}"
-                        info.versionName != null -> "v${info.versionName}"
-                        else -> null
-                    }
-                    if (verText != null) {
-                        Surface(shape = CircleShape, color = scheme.secondaryContainer) {
-                            Text(
-                                text = verText,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = scheme.onSecondaryContainer,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-                            )
-                        }
-                    }
-                    Surface(shape = CircleShape, color = scheme.surfaceContainerHigh) {
-                        val extra = if (info.splitCount > 1) " · ${info.splitCount} APK" else ""
+                .padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 24.dp),
+        ) {
+            AnimatedContent(
+                targetState = preview,
+                transitionSpec = {
+                    (fadeIn(tween(240, delayMillis = 60)) +
+                        scaleIn(
+                            animationSpec = spring(dampingRatio = 0.68f, stiffness = 380f),
+                            initialScale = 0.92f,
+                        ) +
+                        slideInVertically(
+                            animationSpec = spring(dampingRatio = 0.74f, stiffness = 360f),
+                        ) { it / 10 }) togetherWith
+                        (fadeOut(tween(140)) +
+                            scaleOut(
+                                animationSpec = tween(160),
+                                targetScale = 0.86f,
+                            ))
+                },
+                label = "packagePreviewReveal",
+            ) { info ->
+                if (info == null) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 32.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        LoadingIndicator(Modifier.size(48.dp))
                         Text(
-                            text = FileStore.sizeText(info.totalSize) + extra,
-                            style = MaterialTheme.typography.labelMedium,
+                            text = instTr("Paket hazırlanıyor…", "Preparing package…"),
+                            style = MaterialTheme.typography.bodyMedium,
                             color = scheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
                         )
                     }
-                }
+                } else {
+                    val iconPop = remember(info.packageName, info.appName) { Animatable(0.72f) }
+                    LaunchedEffect(info) {
+                        iconPop.animateTo(
+                            targetValue = 1f,
+                            animationSpec = spring(dampingRatio = 0.52f, stiffness = 340f),
+                        )
+                    }
 
-                Spacer(Modifier.height(8.dp))
-
-                Surface(shape = CircleShape, color = scheme.tertiaryContainer) {
-                    Text(
-                        text = backendLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = scheme.onTertiaryContainer,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                    )
-                }
-
-                AnimatedVisibility(visible = installing) {
                     Column(
-                        modifier = Modifier.fillMaxWidth().padding(top = 18.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        LinearWavyProgressIndicator(
-                            progress = { progress },
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            text = instTr("Kuruluyor… %${(progress * 100).toInt()}", "Installing… ${(progress * 100).toInt()}%"),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = scheme.onSurfaceVariant,
-                        )
-                    }
-                }
-
-                if (errorMsg != null) {
-                    Spacer(Modifier.height(14.dp))
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = scheme.errorContainer,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        val bmp = info.icon
+                        Box(
+                            modifier = Modifier.graphicsLayer {
+                                scaleX = iconPop.value
+                                scaleY = iconPop.value
+                            },
                         ) {
-                            Icon(Icons.Filled.Warning, contentDescription = null, tint = scheme.onErrorContainer)
-                            Text(
-                                text = errorMsg.orEmpty(),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = scheme.onErrorContainer,
-                            )
-                        }
-                    }
-                }
-
-                if (doneSuccess) {
-                    Spacer(Modifier.height(14.dp))
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = scheme.primaryContainer,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Icon(Icons.Filled.Check, contentDescription = null, tint = scheme.onPrimaryContainer)
-                            Text(
-                                text = instTr("Uygulama başarıyla kuruldu.", "App installed successfully."),
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = scheme.onPrimaryContainer,
-                            )
-                        }
-                    }
-                }
-
-                Spacer(Modifier.height(22.dp))
-
-                if (doneSuccess) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        FilledTonalButton(
-                            onClick = onDismiss,
-                            shape = CircleShape,
-                            modifier = Modifier.weight(1f).height(52.dp),
-                        ) {
-                            Text(stringResource(R.string.action_ok), fontWeight = FontWeight.SemiBold)
-                        }
-                        val pkg = info.packageName
-                        if (pkg != null) {
-                            Button(
-                                onClick = {
-                                    ctx.packageManager.getLaunchIntentForPackage(pkg)?.let {
-                                        runCatching { ctx.startActivity(it) }
-                                    }
-                                    onDismiss()
-                                },
-                                shape = CircleShape,
-                                modifier = Modifier.weight(1.2f).height(52.dp),
-                            ) {
-                                Text(stringResource(R.string.action_open), fontWeight = FontWeight.SemiBold)
+                            if (bmp != null) {
+                                Image(
+                                    bitmap = bmp.asImageBitmap(),
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier.size(64.dp),
+                                )
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .size(64.dp)
+                                        .clip(RoundedCornerShape(20.dp))
+                                        .background(scheme.primaryContainer),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = "APK",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = scheme.onPrimaryContainer,
+                                    )
+                                }
                             }
                         }
-                    }
-                } else {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        FilledTonalButton(
-                            onClick = onDismiss,
-                            enabled = !installing,
-                            shape = CircleShape,
-                            modifier = Modifier.weight(1f).height(52.dp),
-                        ) {
-                            Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(stringResource(R.string.action_cancel), fontWeight = FontWeight.SemiBold)
-                        }
-                        Button(
-                            onClick = { startInstall() },
-                            enabled = !installing,
-                            shape = CircleShape,
-                            modifier = Modifier.weight(1.3f).height(52.dp),
-                        ) {
-                            Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
+
+                        Spacer(Modifier.height(14.dp))
+
+                        Text(
+                            text = info.appName,
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = scheme.onSurface,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+
+                        if (info.packageName != null) {
+                            Spacer(Modifier.height(2.dp))
                             Text(
-                                text = if (info.installedVersion != null) instTr("Güncelle", "Update")
-                                else stringResource(R.string.action_install),
-                                fontWeight = FontWeight.SemiBold,
+                                text = info.packageName,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = scheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
+                        }
+
+                        Spacer(Modifier.height(10.dp))
+
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            val verText = when {
+                                info.installedVersion != null && info.versionName != null ->
+                                    "v${info.installedVersion} → v${info.versionName}"
+                                info.versionName != null -> "v${info.versionName}"
+                                else -> null
+                            }
+                            if (verText != null) {
+                                Surface(shape = CircleShape, color = scheme.secondaryContainer) {
+                                    Text(
+                                        text = verText,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = scheme.onSecondaryContainer,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                                    )
+                                }
+                            }
+                            Surface(shape = CircleShape, color = scheme.surfaceContainerHigh) {
+                                val extra = if (info.splitCount > 1) " · ${info.splitCount} APK" else ""
+                                Text(
+                                    text = FileStore.sizeText(info.totalSize) + extra,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = scheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                                )
+                            }
+                        }
+
+                        Spacer(Modifier.height(8.dp))
+
+                        Surface(shape = CircleShape, color = scheme.tertiaryContainer) {
+                            Text(
+                                text = backendLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = scheme.onTertiaryContainer,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                            )
+                        }
+
+                        AnimatedVisibility(
+                            visible = installing,
+                            enter = fadeIn(tween(200)) + expandVertically(spring(dampingRatio = 0.78f, stiffness = 400f)),
+                            exit = fadeOut(tween(160)) + shrinkVertically(),
+                        ) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(top = 18.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                LinearWavyProgressIndicator(
+                                    progress = { progress },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                Text(
+                                    text = instTr(
+                                        "Kuruluyor… %${(progress * 100).toInt()}",
+                                        "Installing… ${(progress * 100).toInt()}%",
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = scheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+
+                        AnimatedVisibility(
+                            visible = errorMsg != null,
+                            enter = fadeIn(tween(200)) + expandVertically() + scaleIn(initialScale = 0.94f),
+                            exit = fadeOut(tween(150)) + shrinkVertically(),
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = scheme.errorContainer,
+                                modifier = Modifier.fillMaxWidth().padding(top = 14.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Icon(Icons.Filled.Warning, contentDescription = null, tint = scheme.onErrorContainer)
+                                    Text(
+                                        text = errorMsg.orEmpty(),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = scheme.onErrorContainer,
+                                    )
+                                }
+                            }
+                        }
+
+                        AnimatedVisibility(
+                            visible = doneSuccess,
+                            enter = fadeIn(tween(220)) + expandVertically() +
+                                scaleIn(spring(dampingRatio = 0.6f, stiffness = 380f), initialScale = 0.92f),
+                            exit = fadeOut(tween(150)) + shrinkVertically(),
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = scheme.primaryContainer,
+                                modifier = Modifier.fillMaxWidth().padding(top = 14.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Icon(Icons.Filled.Check, contentDescription = null, tint = scheme.onPrimaryContainer)
+                                    Text(
+                                        text = instTr("Uygulama başarıyla kuruldu.", "App installed successfully."),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = scheme.onPrimaryContainer,
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(Modifier.height(22.dp))
+
+                        AnimatedContent(
+                            targetState = doneSuccess,
+                            transitionSpec = {
+                                (fadeIn(tween(200)) + scaleIn(initialScale = 0.95f)) togetherWith
+                                    (fadeOut(tween(140)) + scaleOut(targetScale = 0.95f))
+                            },
+                            label = "installActionsSwitch",
+                        ) { done ->
+                            if (done) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    FilledTonalButton(
+                                        onClick = onDismiss,
+                                        shape = CircleShape,
+                                        modifier = Modifier.weight(1f).height(52.dp),
+                                    ) {
+                                        Text(stringResource(R.string.action_ok), fontWeight = FontWeight.SemiBold)
+                                    }
+                                    val pkg = info.packageName
+                                    if (pkg != null) {
+                                        Button(
+                                            onClick = {
+                                                ctx.packageManager.getLaunchIntentForPackage(pkg)?.let {
+                                                    runCatching { ctx.startActivity(it) }
+                                                }
+                                                onDismiss()
+                                            },
+                                            shape = CircleShape,
+                                            modifier = Modifier.weight(1.2f).height(52.dp),
+                                        ) {
+                                            Text(stringResource(R.string.action_open), fontWeight = FontWeight.SemiBold)
+                                        }
+                                    }
+                                }
+                            } else {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    FilledTonalButton(
+                                        onClick = onDismiss,
+                                        enabled = !installing,
+                                        shape = CircleShape,
+                                        modifier = Modifier.weight(1f).height(52.dp),
+                                    ) {
+                                        Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(stringResource(R.string.action_cancel), fontWeight = FontWeight.SemiBold)
+                                    }
+                                    Button(
+                                        onClick = { startInstall() },
+                                        enabled = !installing,
+                                        shape = CircleShape,
+                                        modifier = Modifier.weight(1.3f).height(52.dp),
+                                    ) {
+                                        Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            text = if (info.installedVersion != null) instTr("Güncelle", "Update")
+                                            else stringResource(R.string.action_install),
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
