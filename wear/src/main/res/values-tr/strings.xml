@@ -16,6 +16,9 @@
     <string name="cd_select_all">Tümünü seç</string>
     <string name="percent_format">%%%1$d</string>
 
+    <!-- Sistem Geneli Etiketler -->
+    <string name="label_package_installer">K-Share Paket Yükleyici</string>
+
     <!-- Hatalar -->
     <string name="error_open_wifi">Wi-Fi ayarları açılamadı</string>
     <string name="error_delete_failed">Silinemedi</string>
