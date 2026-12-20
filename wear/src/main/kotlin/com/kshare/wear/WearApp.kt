@@ -112,12 +112,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
@@ -144,6 +146,7 @@ import com.kshare.core.Stage
 import com.kshare.core.Thumbs
 import com.kshare.core.TransferItem
 import com.kshare.core.WifiHelper
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.Locale
 import kotlin.math.PI
@@ -157,7 +160,7 @@ import kotlinx.coroutines.withContext
 
 private enum class Screen { Home, Pick, Peers, Receive, Files, Name }
 
-private data class WearTextSource(
+internal data class WearTextSource(
     val name: String,
     val uri: Uri? = null,
     val file: File? = null,
@@ -165,23 +168,48 @@ private data class WearTextSource(
 
 private val WearUrlPattern = Regex("https?://[^\\s]+", RegexOption.IGNORE_CASE)
 
+private val WearTextExtensions = setOf(
+    "txt", "md", "log", "json", "csv", "xml", "ini", "cfg", "conf",
+    "yaml", "yml", "kt", "java", "py", "js", "html", "css",
+)
+
 private fun wearTr(trText: String, enText: String): String =
     if (Locale.getDefault().language == "tr") trText else enText
 
-private fun isWearTextFile(name: String, size: Long): Boolean =
-    name.endsWith(".txt", ignoreCase = true) && size in 1L..65_536L
+internal fun isWearTextFile(name: String): Boolean {
+    val ext = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+    return ext in WearTextExtensions
+}
 
 private suspend fun readWearText(ctx: Context, source: WearTextSource): String? = withContext(Dispatchers.IO) {
     runCatching {
-        when {
-            source.file != null && source.file.exists() ->
-                source.file.readText(Charsets.UTF_8).trim().ifEmpty { null }
+        val stream = when {
+            source.file != null && source.file.exists() -> source.file.inputStream()
             source.uri != null && source.uri.scheme == "file" ->
-                File(source.uri.path ?: return@runCatching null).readText(Charsets.UTF_8).trim().ifEmpty { null }
-            source.uri != null ->
-                ctx.contentResolver.openInputStream(source.uri)?.bufferedReader()?.use { it.readText() }
-                    ?.trim()?.ifEmpty { null }
+                File(source.uri.path ?: return@runCatching null).inputStream()
+            source.uri != null -> ctx.contentResolver.openInputStream(source.uri)
             else -> null
+        } ?: return@runCatching null
+
+        stream.use { ins ->
+            val maxBytes = 128 * 1024
+            val buf = ByteArray(8192)
+            val out = ByteArrayOutputStream()
+            var total = 0
+            var truncated = false
+            while (true) {
+                val toRead = minOf(buf.size, maxBytes - total)
+                if (toRead <= 0) {
+                    if (ins.read() != -1) truncated = true
+                    break
+                }
+                val n = ins.read(buf, 0, toRead)
+                if (n <= 0) break
+                out.write(buf, 0, n)
+                total += n
+            }
+            val text = out.toString(Charsets.UTF_8.name()).trim()
+            if (text.isEmpty()) "" else if (truncated) "$text\n\n…" else text
         }
     }.getOrNull()
 }
@@ -222,7 +250,12 @@ private fun <T> SlideSwitch(target: T, depth: (T) -> Int, content: @Composable (
 }
 
 @Composable
-fun WearApp(vm: KShareViewModel, onReady: () -> Unit = {}) {
+fun WearApp(
+    vm: KShareViewModel,
+    externalText: WearTextSource? = null,
+    onConsumeExternalText: () -> Unit = {},
+    onReady: () -> Unit = {},
+) {
     val ctx = LocalContext.current
     val state by vm.state.collectAsStateWithLifecycle()
     val selected by vm.selected.collectAsStateWithLifecycle()
@@ -239,6 +272,13 @@ fun WearApp(vm: KShareViewModel, onReady: () -> Unit = {}) {
 
     // İlk kompozisyon tamamlandı: sistem splash ekranı kalkabilir
     LaunchedEffect(Unit) { onReady() }
+
+    LaunchedEffect(externalText) {
+        if (externalText != null) {
+            textSource = externalText
+            onConsumeExternalText()
+        }
+    }
 
     LaunchedEffect(Unit) {
         if (!granted) permLauncher.launch(KSharePermissions.required() + mediaPermissions())
@@ -326,7 +366,7 @@ fun WearApp(vm: KShareViewModel, onReady: () -> Unit = {}) {
                 }
             }
 
-            // M3 Expressive metin/link önizleme & kopyalama katmanı
+            // Dahili AMOLED siyah metin/txt görüntüleyici katmanı
             AnimatedVisibility(
                 visible = textSource != null,
                 enter = fadeIn(tween(240)) + scaleIn(
@@ -336,7 +376,7 @@ fun WearApp(vm: KShareViewModel, onReady: () -> Unit = {}) {
                 exit = fadeOut(tween(180)) + scaleOut(targetScale = 0.88f),
             ) {
                 textSource?.let { src ->
-                    WearTextPreviewScreen(
+                    WearTextViewerScreen(
                         source = src,
                         onDismiss = { textSource = null },
                     )
@@ -347,7 +387,7 @@ fun WearApp(vm: KShareViewModel, onReady: () -> Unit = {}) {
 }
 
 @Composable
-private fun WearTextPreviewScreen(
+private fun WearTextViewerScreen(
     source: WearTextSource,
     onDismiss: () -> Unit,
 ) {
@@ -357,32 +397,53 @@ private fun WearTextPreviewScreen(
 
     BackHandler(onBack = onDismiss)
 
-    val text by produceState<String?>(initialValue = null, source) {
-        value = readWearText(ctx, source)
-    }
-    val detectedUrl = remember(text) { text?.let { WearUrlPattern.find(it)?.value } }
+    var loaded by remember(source) { mutableStateOf(false) }
+    var text by remember(source) { mutableStateOf<String?>(null) }
+    var sizeIdx by remember { mutableIntStateOf(1) }
+    val fontSizes = listOf(13, 15, 18)
+    val fontSp = fontSizes[sizeIdx]
 
-    Box(Modifier.fillMaxSize().background(scheme.background)) {
+    LaunchedEffect(source) {
+        loaded = false
+        text = readWearText(ctx, source)
+        loaded = true
+    }
+
+    val detectedUrl = remember(text) { text?.let { WearUrlPattern.find(it)?.value } }
+    val amoledCard = Color(0xFF101014)
+    val amoledText = Color(0xFFECECF1)
+
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
         ListScreen { spec ->
-            item { KHeader(spec, wearTr("Metin Önizleme", "Text Preview")) }
             item {
-                val content = text
+                KHeader(spec, source.name)
+            }
+            item {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(scheme.surfaceContainer)
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(amoledCard)
+                        .padding(horizontal = 14.dp, vertical = 14.dp),
                 ) {
+                    val body = when {
+                        !loaded -> wearTr("Yükleniyor…", "Loading…")
+                        text == null -> wearTr("Dosya okunamadı.", "Could not read file.")
+                        text!!.isEmpty() -> wearTr("Dosya boş.", "File is empty.")
+                        else -> text!!
+                    }
                     Text(
-                        text = content ?: wearTr("Yükleniyor…", "Loading…"),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = if (content != null) scheme.onSurface else scheme.onSurfaceVariant,
+                        text = body,
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontSize = fontSp.sp,
+                            lineHeight = (fontSp + 5).sp,
+                        ),
+                        color = if (!loaded || text.isNullOrEmpty()) scheme.onSurfaceVariant else amoledText,
                         textAlign = TextAlign.Start,
                     )
                 }
             }
-            if (text != null) {
+            if (!text.isNullOrEmpty()) {
                 item {
                     KButton(
                         spec,
@@ -418,6 +479,30 @@ private fun WearTextPreviewScreen(
                             label = { Text(wearTr("Linki Aç", "Open Link")) },
                         )
                     }
+                }
+                item {
+                    val sizeLabel = when (sizeIdx) {
+                        0 -> wearTr("Küçük", "Small")
+                        1 -> wearTr("Orta", "Medium")
+                        else -> wearTr("Büyük", "Large")
+                    }
+                    KButton(
+                        spec,
+                        onClick = {
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            sizeIdx = (sizeIdx + 1) % fontSizes.size
+                        },
+                        tonal = true,
+                        icon = {
+                            Text(
+                                "Aa",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        },
+                        secondary = { Text(sizeLabel) },
+                        label = { Text(wearTr("Yazı Boyutu", "Text Size")) },
+                    )
                 }
             }
             item {
@@ -492,7 +577,7 @@ private fun TransformingLazyColumnItemScope.KHeader(spec: TransformationSpec, te
     ListHeader(
         modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
         transformation = SurfaceTransformation(spec),
-    ) { Text(text, color = MaterialTheme.colorScheme.primary) }
+    ) { Text(text, color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis) }
 }
 
 private val HomeTopGap = 17.dp
@@ -606,14 +691,14 @@ private fun TransformingLazyColumnItemScope.FilePill(
             Thumbs.load(ctx, Uri.parse(u), t.name, 96)
         }
     }
-    val isTextNote = t.finished && !t.sending && t.uri != null && isWearTextFile(t.name, t.total)
+    val isTextNote = t.finished && !t.sending && t.uri != null && isWearTextFile(t.name)
     val noteSnippet by produceState<String?>(initialValue = null, t.uri, isTextNote) {
         if (!isTextNote) {
             value = null
             return@produceState
         }
         val u = t.uri?.let { Uri.parse(it) }
-        value = if (u != null) readWearText(ctx, WearTextSource(name = t.name, uri = u)) else null
+        value = if (u != null) readWearText(ctx, WearTextSource(name = t.name, uri = u))?.ifEmpty { null } else null
     }
 
     val pct = (t.fraction * 100).toInt()
@@ -632,7 +717,7 @@ private fun TransformingLazyColumnItemScope.FilePill(
                 when {
                     FileActions.isInstallable(t.name) ->
                         onInstall(InstallSource(name = t.name, uri = parsedUri))
-                    isWearTextFile(t.name, t.total) ->
+                    isWearTextFile(t.name) ->
                         onPreviewText(WearTextSource(name = t.name, uri = parsedUri))
                     else ->
                         FileActions.openUri(ctx, parsedUri, t.name)?.let {
@@ -932,7 +1017,6 @@ private fun PeersScreen(
         else -> WPhase.Searching
     }
 
-    // Hata KShareEngine tarafından 5 sn sonra temizlenir; temizlenince seçiciye dönülür
     LaunchedEffect(state.error, phase) {
         if (state.error == null && phase == WPhase.Found && chosen != null) {
             chosen = null
@@ -1592,7 +1676,7 @@ private fun FilesScreen(
                 }
                 d != null -> {
                     val isPkg = FileActions.isInstallable(d.name)
-                    val isTxt = isWearTextFile(d.name, d.length())
+                    val isTxt = isWearTextFile(d.name)
                     ListScreen { spec ->
                         item { KHeader(spec, stringResource(R.string.header_file)) }
                         item {
@@ -1604,7 +1688,7 @@ private fun FilesScreen(
                                     spec,
                                     onClick = { onPreviewText(WearTextSource(name = d.name, file = d)) },
                                     icon = { CopyGlyph() },
-                                    label = { Text(wearTr("Önizle ve Kopyala", "Preview & Copy")) },
+                                    label = { Text(wearTr("Oku ve Kopyala", "Read & Copy")) },
                                 )
                             }
                             item {
@@ -1613,7 +1697,7 @@ private fun FilesScreen(
                                     onClick = {
                                         scope.launch {
                                             val content = readWearText(ctx, WearTextSource(name = d.name, file = d))
-                                            if (content != null) {
+                                            if (!content.isNullOrEmpty()) {
                                                 view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                                                 copyWearText(ctx, content)
                                             }
