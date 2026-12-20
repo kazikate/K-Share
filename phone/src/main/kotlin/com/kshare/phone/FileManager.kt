@@ -15,7 +15,9 @@ import android.graphics.Canvas as AndroidCanvas
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.net.Uri
+import android.os.Build
 import android.provider.MediaStore
+import android.view.HapticFeedbackConstants
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -119,8 +121,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -134,11 +138,13 @@ import com.kshare.core.FileStore
 import com.kshare.core.Thumbs
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
+import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.util.Locale
 import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 import kotlin.math.abs
 import kotlinx.coroutines.Dispatchers
@@ -196,6 +202,7 @@ fun FileManager(
     onBack: () -> Unit,
 ) {
     val ctx = LocalContext.current
+    val view = LocalView.current
     val scheme = MaterialTheme.colorScheme
     val motion = MaterialTheme.motionScheme
     val scope = rememberCoroutineScope()
@@ -215,6 +222,8 @@ fun FileManager(
     var tick by remember { mutableIntStateOf(0) }
     var selection by remember { mutableStateOf(setOf<String>()) }
     var zipping by remember { mutableStateOf(false) }
+    var extractingName by remember { mutableStateOf<String?>(null) }
+    val busy = zipping || extractingName != null
     val dirCache = remember { mutableStateMapOf<String, List<FileEntry>>() }
 
     var searchOpen by remember { mutableStateOf(false) }
@@ -276,7 +285,7 @@ fun FileManager(
         }
     }
 
-    BackHandler(enabled = !zipping) {
+    BackHandler(enabled = !busy) {
         when {
             selection.isNotEmpty() -> selection = emptySet()
             searchOpen -> searchOpen = false
@@ -286,7 +295,7 @@ fun FileManager(
     }
 
     fun sendEntries(entries: List<FileEntry>) {
-        if (entries.isEmpty() || zipping) return
+        if (entries.isEmpty() || busy) return
         val hasDir = entries.any { it.isDir }
         if (!hasDir) {
             onPickFiles(entries.map { Uri.fromFile(it.file) })
@@ -307,6 +316,35 @@ fun FileManager(
                     ctx,
                     tr("Klasör boş veya sıkıştırılamadı.", "Folder is empty or could not be zipped."),
                     Toast.LENGTH_SHORT,
+                ).show()
+            }
+        }
+    }
+
+    fun extractZipEntry(entry: FileEntry) {
+        if (busy) return
+        extractingName = entry.name
+        scope.launch {
+            val outDir = withContext(Dispatchers.IO) { extractZipHere(entry.file) }
+            extractingName = null
+            if (outDir != null) {
+                if (Build.VERSION.SDK_INT >= 30) {
+                    view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                }
+                tick++
+                Toast.makeText(
+                    ctx,
+                    tr("\"${outDir.name}\" klasörüne çıkarıldı.", "Extracted to \"${outDir.name}\"."),
+                    Toast.LENGTH_SHORT,
+                ).show()
+            } else {
+                if (Build.VERSION.SDK_INT >= 30) {
+                    view.performHapticFeedback(HapticFeedbackConstants.REJECT)
+                }
+                Toast.makeText(
+                    ctx,
+                    tr("ZIP dosyası çıkarılamadı.", "Failed to extract ZIP archive."),
+                    Toast.LENGTH_LONG,
                 ).show()
             }
         }
@@ -419,7 +457,7 @@ fun FileManager(
                     },
                     navigationIcon = {
                         FilledTonalIconButton(
-                            enabled = !zipping,
+                            enabled = !busy,
                             onClick = {
                                 if (selection.isNotEmpty()) selection = emptySet() else goUp()
                             },
@@ -501,6 +539,42 @@ fun FileManager(
                         }
                     }
                 }
+
+                // ZIP çıkarma durum çubuğu
+                AnimatedVisibility(
+                    visible = extractingName != null,
+                    enter = expandVertically(motion.fastSpatialSpec()) + fadeIn(motion.fastEffectsSpec()),
+                    exit = shrinkVertically(motion.fastSpatialSpec()) + fadeOut(motion.fastEffectsSpec()),
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = scheme.primaryContainer,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            LoadingIndicator(
+                                modifier = Modifier.size(18.dp),
+                                color = scheme.onPrimaryContainer,
+                            )
+                            Text(
+                                text = tr(
+                                    "Çıkarılıyor: ${extractingName.orEmpty()}",
+                                    "Extracting: ${extractingName.orEmpty()}",
+                                ),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = scheme.onPrimaryContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
             }
         },
     ) { pad ->
@@ -531,7 +605,7 @@ fun FileManager(
                 val listState = rememberLazyListState()
                 val currentSelection by rememberUpdatedState(selection)
                 val currentOrderedPaths by rememberUpdatedState(list.orEmpty().map { it.file.path })
-                val currentZipping by rememberUpdatedState(zipping)
+                val currentBusy by rememberUpdatedState(busy)
                 var autoScrollSpeed by remember { mutableFloatStateOf(0f) }
 
                 LaunchedEffect(autoScrollSpeed) {
@@ -565,7 +639,7 @@ fun FileManager(
 
                             detectDragGesturesAfterLongPress(
                                 onDragStart = { offset ->
-                                    if (currentZipping) return@detectDragGesturesAfterLongPress
+                                    if (currentBusy) return@detectDragGesturesAfterLongPress
                                     val idx = hitIndex(offset.y)
                                     if (idx < 0) return@detectDragGesturesAfterLongPress
                                     val path = currentOrderedPaths[idx]
@@ -587,7 +661,7 @@ fun FileManager(
                                     autoScrollSpeed = 0f
                                 },
                                 onDrag = { change, _ ->
-                                    if (currentZipping || anchorIdx < 0) return@detectDragGesturesAfterLongPress
+                                    if (currentBusy || anchorIdx < 0) return@detectDragGesturesAfterLongPress
                                     change.consume()
                                     val y = change.position.y
                                     val h = size.height.toFloat()
@@ -637,17 +711,66 @@ fun FileManager(
                     }
 
                     if (list != null && list.isEmpty()) {
-                        item {
-                            Text(
-                                text = if (query.isNotBlank() || filter != FileFilter.All) {
-                                    tr("Eşleşen dosya bulunamadı.", "No matching files found.")
-                                } else {
-                                    stringResource(R.string.files_empty_or_no_access)
-                                },
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = scheme.onSurfaceVariant,
-                                modifier = Modifier.padding(vertical = 24.dp, horizontal = 8.dp),
-                            )
+                        item(key = "empty_folder_card") {
+                            val isFiltering = query.isNotBlank() || filter != FileFilter.All
+                            Surface(
+                                shape = RoundedCornerShape(28.dp),
+                                color = scheme.surfaceContainer,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 12.dp),
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 24.dp, vertical = 32.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(64.dp)
+                                            .clip(cookie)
+                                            .background(if (isFiltering) scheme.secondaryContainer else scheme.primaryContainer),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        if (isFiltering) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Search,
+                                                contentDescription = null,
+                                                tint = scheme.onSecondaryContainer,
+                                                modifier = Modifier.size(28.dp),
+                                            )
+                                        } else {
+                                            FolderGlyph(30.dp, scheme.onPrimaryContainer)
+                                        }
+                                    }
+                                    Text(
+                                        text = if (isFiltering) {
+                                            tr("Eşleşen dosya yok", "No matching files")
+                                        } else {
+                                            tr("Bu klasör boş", "This folder is empty")
+                                        },
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = scheme.onSurface,
+                                        textAlign = TextAlign.Center,
+                                    )
+                                    Text(
+                                        text = if (isFiltering) {
+                                            tr(
+                                                "Arama metnini veya dosya türü filtresini temizleyip tekrar dene.",
+                                                "Try clearing your search query or file type filter.",
+                                            )
+                                        } else {
+                                            stringResource(R.string.files_empty_or_no_access)
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = scheme.onSurfaceVariant,
+                                        textAlign = TextAlign.Center,
+                                    )
+                                }
+                            }
                         }
                     } else if (list != null) {
                         itemsIndexed(list, key = { _, e -> e.file.path }) { idx, e ->
@@ -663,7 +786,7 @@ fun FileManager(
                                 nextSelected = nextSel,
                                 selecting = selection.isNotEmpty(),
                                 onClick = {
-                                    if (zipping) return@EntryRow
+                                    if (busy) return@EntryRow
                                     if (selection.isNotEmpty()) {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         toggle(e.file.path)
@@ -673,7 +796,10 @@ fun FileManager(
                                         onPickFiles(listOf(Uri.fromFile(e.file)))
                                     }
                                 },
-                                onMenu = { if (!zipping) actionEntry = e },
+                                onMenu = { if (!busy) actionEntry = e },
+                                modifier = Modifier.animateItem(
+                                    placementSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
+                                ),
                             )
                         }
                     }
@@ -715,7 +841,7 @@ fun FileManager(
                             label = "selAllFg",
                         )
                         SpringCircleButton(
-                            onClick = { if (!zipping) selectAllOrNone() },
+                            onClick = { if (!busy) selectAllOrNone() },
                             containerColor = selAllBg,
                             contentColor = selAllFg,
                             border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.6f)),
@@ -729,7 +855,7 @@ fun FileManager(
                         }
 
                         SpringCircleButton(
-                            onClick = { if (!zipping) deleting = picked },
+                            onClick = { if (!busy) deleting = picked },
                             containerColor = scheme.errorContainer,
                             contentColor = scheme.onErrorContainer,
                             border = BorderStroke(1.dp, scheme.error.copy(alpha = 0.28f)),
@@ -972,6 +1098,10 @@ fun FileManager(
                     }
                 }
             },
+            onExtractZip = {
+                actionEntry = null
+                extractZipEntry(e)
+            },
             onShare = {
                 actionEntry = null
                 FileActions.share(ctx, e.file)?.let { Toast.makeText(ctx, it, Toast.LENGTH_SHORT).show() }
@@ -1024,6 +1154,58 @@ fun FileManager(
             },
             onDismiss = { renaming = null },
         )
+    }
+}
+
+private fun extractZipHere(zipFile: File): File? {
+    if (!zipFile.exists() || !zipFile.isFile) return null
+    val parent = zipFile.parentFile ?: return null
+    val baseName = zipFile.nameWithoutExtension.ifBlank { "extracted" }
+    var targetDir = File(parent, baseName)
+    var suffix = 1
+    while (targetDir.exists()) {
+        targetDir = File(parent, "${baseName}_$suffix")
+        suffix++
+    }
+    if (!targetDir.mkdirs()) return null
+    val canonicalRoot = targetDir.canonicalPath + File.separator
+    val buffer = ByteArray(65_536)
+
+    return try {
+        var extractedAny = false
+        ZipInputStream(BufferedInputStream(FileInputStream(zipFile), 65_536)).use { zis ->
+            while (true) {
+                val entry = zis.nextEntry ?: break
+                val outFile = File(targetDir, entry.name)
+                if (!outFile.canonicalPath.startsWith(canonicalRoot)) {
+                    zis.closeEntry()
+                    continue
+                }
+                if (entry.isDirectory) {
+                    outFile.mkdirs()
+                } else {
+                    outFile.parentFile?.mkdirs()
+                    FileOutputStream(outFile).use { fos ->
+                        while (true) {
+                            val n = zis.read(buffer)
+                            if (n <= 0) break
+                            fos.write(buffer, 0, n)
+                        }
+                    }
+                    extractedAny = true
+                }
+                zis.closeEntry()
+            }
+        }
+        if (extractedAny) {
+            targetDir
+        } else {
+            targetDir.deleteRecursively()
+            null
+        }
+    } catch (_: Exception) {
+        targetDir.deleteRecursively()
+        null
     }
 }
 
@@ -1169,51 +1351,59 @@ private fun ExternalAppsSheet(
                     LoadingIndicator(Modifier.size(40.dp))
                 }
             } else {
-                LazyColumn(
+                val listState = rememberLazyListState()
+                SheetScrollFadeBox(
+                    listState = listState,
+                    fadeColor = scheme.surfaceContainerLow,
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(max = 380.dp),
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
-                    val total = list.size + 1
-                    itemsIndexed(list, key = { _, a -> "${a.packageName}/${a.activityName}" }) { idx, app ->
-                        val pos = when {
-                            total == 1 -> SheetSegPos.Single
-                            idx == 0 -> SheetSegPos.Top
-                            else -> SheetSegPos.Middle
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        val total = list.size + 1
+                        itemsIndexed(list, key = { _, a -> "${a.packageName}/${a.activityName}" }) { idx, app ->
+                            val pos = when {
+                                total == 1 -> SheetSegPos.Single
+                                idx == 0 -> SheetSegPos.Top
+                                else -> SheetSegPos.Middle
+                            }
+                            SheetOptionRow(
+                                title = app.label,
+                                pos = pos,
+                                leading = {
+                                    val bmp = app.icon
+                                    if (bmp != null) {
+                                        Image(
+                                            bitmap = bmp.asImageBitmap(),
+                                            contentDescription = null,
+                                            modifier = Modifier
+                                                .size(34.dp)
+                                                .clip(RoundedCornerShape(10.dp)),
+                                        )
+                                    }
+                                },
+                                onClick = { onLaunch(app.intent) },
+                            )
                         }
-                        SheetOptionRow(
-                            title = app.label,
-                            pos = pos,
-                            leading = {
-                                val bmp = app.icon
-                                if (bmp != null) {
-                                    Image(
-                                        bitmap = bmp.asImageBitmap(),
-                                        contentDescription = null,
-                                        modifier = Modifier
-                                            .size(34.dp)
-                                            .clip(RoundedCornerShape(10.dp)),
-                                    )
-                                }
-                            },
-                            onClick = { onLaunch(app.intent) },
-                        )
-                    }
 
-                    item(key = "system_chooser_fallback") {
-                        SheetOptionRow(
-                            title = tr("Sistem Dosya Seçicisi", "System File Picker"),
-                            pos = if (list.isEmpty()) SheetSegPos.Single else SheetSegPos.Bottom,
-                            onClick = {
-                                val fallback = Intent(Intent.ACTION_GET_CONTENT).apply {
-                                    type = "*/*"
-                                    addCategory(Intent.CATEGORY_OPENABLE)
-                                    putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-                                }
-                                onLaunch(Intent.createChooser(fallback, ctx.getString(R.string.action_pick_files)))
-                            },
-                        )
+                        item(key = "system_chooser_fallback") {
+                            SheetOptionRow(
+                                title = tr("Sistem Dosya Seçicisi", "System File Picker"),
+                                pos = if (list.isEmpty()) SheetSegPos.Single else SheetSegPos.Bottom,
+                                onClick = {
+                                    val fallback = Intent(Intent.ACTION_GET_CONTENT).apply {
+                                        type = "*/*"
+                                        addCategory(Intent.CATEGORY_OPENABLE)
+                                        putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                                    }
+                                    onLaunch(Intent.createChooser(fallback, ctx.getString(R.string.action_pick_files)))
+                                },
+                            )
+                        }
                     }
                 }
             }
@@ -1382,6 +1572,7 @@ private fun EntryRow(
     selecting: Boolean,
     onClick: () -> Unit,
     onMenu: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
     val motion = MaterialTheme.motionScheme
@@ -1428,7 +1619,7 @@ private fun EntryRow(
     Surface(
         shape = rowShape,
         color = rowBg,
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .padding(top = topGap.coerceAtLeast(0.dp))
             .graphicsLayer { scaleX = pressScale; scaleY = pressScale }
@@ -1608,6 +1799,7 @@ private fun SheetOptionRow(
 private fun FileActionSheet(
     e: FileEntry,
     onOpen: () -> Unit,
+    onExtractZip: () -> Unit,
     onShare: () -> Unit,
     onSend: () -> Unit,
     onRename: () -> Unit,
@@ -1616,6 +1808,7 @@ private fun FileActionSheet(
 ) {
     val scheme = MaterialTheme.colorScheme
     val isPkg = FileActions.isInstallable(e.name) || ApkBundleInstaller.isBundle(e.name)
+    val isZip = !e.isDir && e.name.endsWith(".zip", ignoreCase = true)
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     ModalBottomSheet(
@@ -1657,6 +1850,14 @@ private fun FileActionSheet(
                         trailing = { Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(20.dp)) },
                         onClick = onSend,
                     )
+                    if (isZip) {
+                        SheetOptionRow(
+                            title = tr("Buraya çıkar (ZIP)", "Extract here (ZIP)"),
+                            pos = SheetSegPos.Middle,
+                            trailing = { FolderGlyph(20.dp, LocalContentColor.current) },
+                            onClick = onExtractZip,
+                        )
+                    }
                     SheetOptionRow(
                         title = stringResource(if (isPkg) R.string.action_install else R.string.action_open),
                         pos = SheetSegPos.Middle,
