@@ -27,8 +27,13 @@
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" tools:ignore="ScopedStorage" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
-    <!-- App Sharing & Diğer Uygulamalardan Dosya Seçici Sorguları -->
+    <!-- App Sharing, Diğer Dosya Seçiciler ve Paket Yükleyici Arka Uçları -->
     <queries>
+        <package android:name="moe.shizuku.privileged.api" />
+        <package android:name="com.rosan.dhizuku" />
+        <package android:name="com.rosan.installer.x.revived" />
+        <package android:name="com.rosan.installer.x" />
+        <package android:name="com.rosan.installer" />
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
@@ -83,6 +88,15 @@
                 <data android:mimeType="*/*" />
             </intent-filter>
         </activity>
+
+        <!-- Shizuku Binder Provider (İzin diyaloğu ve servis bağlantısı için zorunlu) -->
+        <provider
+            android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="${applicationId}.shizuku"
+            android:enabled="true"
+            android:exported="true"
+            android:multiprocess="false"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
 
         <!-- Split APK (.apks / .xapk / .apkm) ve güncelleme kurulum sonucu -->
         <receiver
