@@ -32,6 +32,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -173,7 +174,7 @@ fun UpdateSheet(
                     ) {
                         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(
-                                text = updTr("Telefon uygulaması güncel!", "Phone app is up to date!"),
+                                text = updTr("K-Share güncel!", "K-Share is up to date!"),
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = scheme.onPrimaryContainer,
@@ -205,22 +206,6 @@ fun UpdateSheet(
 
                     Spacer(Modifier.height(18.dp))
 
-                    if (rel.wearApkUrl != null) {
-                        FilledTonalButton(
-                            onClick = { startWearDownload(rel) },
-                            enabled = !downloading,
-                            shape = CircleShape,
-                            modifier = Modifier.fillMaxWidth().height(50.dp),
-                        ) {
-                            val sz = if (rel.wearApkSize > 0L) " (${FileStore.sizeText(rel.wearApkSize)})" else ""
-                            Text(
-                                text = updTr("Saati Güncelle · ${rel.tag}$sz", "Update Watch · ${rel.tag}$sz"),
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                        }
-                        Spacer(Modifier.height(10.dp))
-                    }
-
                     Button(
                         onClick = onDismiss,
                         enabled = !downloading,
@@ -228,6 +213,20 @@ fun UpdateSheet(
                         modifier = Modifier.fillMaxWidth().height(50.dp),
                     ) {
                         Text(stringResource(R.string.action_ok), fontWeight = FontWeight.SemiBold)
+                    }
+
+                    if (rel.wearApkUrl != null) {
+                        Spacer(Modifier.height(6.dp))
+                        TextButton(
+                            onClick = { startWearDownload(rel) },
+                            enabled = !downloading,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = updTr("Wear APK'sını saate tekrar gönder (${rel.tag})", "Resend Wear APK to watch (${rel.tag})"),
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                        }
                     }
                 }
                 is UpdateState.Error -> {
