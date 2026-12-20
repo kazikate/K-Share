@@ -5,7 +5,6 @@ plugins {
 }
 
 val kshareKeystore = rootProject.file("kshare.jks")
-// İmza bilgileri: GitHub Secrets / ortam değişkeni varsa oradan, yoksa depodaki anahtarın varsayılanları
 fun envOr(name: String, fallback: String): String = System.getenv(name)?.takeIf { it.isNotEmpty() } ?: fallback
 val kshareStorePassword = envOr("KSHARE_KEYSTORE_PASSWORD", "kshare123")
 val kshareKeyAlias = envOr("KSHARE_KEY_ALIAS", "kshare")
@@ -15,15 +14,14 @@ android {
     namespace = "com.kshare.wear"
     compileSdk = 37
     defaultConfig {
-        // Telefon uygulamasından farklı paket adı: saatteki eski kurulumla çakışmaz
-        applicationId = "com.kshare.watch"
+        // Wearable Data Layer'ın telefonla konuşabilmesi için telefonla aynı paket adı
+        applicationId = "com.kshare.app"
         minSdk = 30
         targetSdk = 36
         versionCode = envOr("KSHARE_VERSION_CODE", "10").toInt()
         versionName = envOr("KSHARE_VERSION_NAME", "1.0.0")
     }
     buildFeatures { compose = true }
-    // Yayın derlemesi lint "vital" denetiminde takılmasın (kod zaten derleme sırasında denetleniyor)
     lint { checkReleaseBuilds = false }
 
     signingConfigs {
@@ -41,7 +39,6 @@ android {
             isDebuggable = false
             if (kshareKeystore.exists()) signingConfig = signingConfigs.getByName("kshare")
         }
-        // Yayın (release) sürümü: aynı anahtarla imzalanır, böylece güncellemeler üstüne kurulur.
         getByName("release") {
             isMinifyEnabled = false
             isShrinkResources = false
@@ -66,4 +63,5 @@ dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.graphics.shapes)
     implementation(libs.compose.animation)
+    implementation("com.google.android.gms:play-services-wearable:18.2.0")
 }
