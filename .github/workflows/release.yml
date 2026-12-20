@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v1.6.0)'
+        description: 'Release tag (e.g. v2.1.0)'
         required: true
         type: string
 
@@ -36,20 +36,21 @@ jobs:
         env:
           KEYSTORE_SECRET: ${{ secrets.KEYSTORE_SECRET || secrets.KSHARE_KEYSTORE_BASE64 || secrets.KSHARE_KEYSTORE_B64 || secrets.KSHARE_KEYSTORE }}
         run: |
-          if [ -n "$KEYSTORE_SECRET" ]; then
-            echo "$KEYSTORE_SECRET" | base64 -d > kshare.jks
-            echo "Keystore decoded from GitHub Secret."
-          elif [ -f kshare.jks.b64 ]; then
-            base64 -d kshare.jks.b64 > kshare.jks
-            echo "Keystore decoded from kshare.jks.b64."
+          if [ -z "$KEYSTORE_SECRET" ]; then
+            echo "::error::KEYSTORE_SECRET is not set in GitHub Secrets."
+            exit 1
           fi
+          echo "$KEYSTORE_SECRET" | base64 -d > kshare.jks
           ls -lh kshare.jks
           test -s kshare.jks
 
       - name: Set release version
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ github.event.inputs.tag }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            TAG="${{ github.event.inputs.tag }}"
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            TAG="$INPUT_TAG"
           else
             TAG="${GITHUB_REF_NAME}"
           fi
@@ -57,6 +58,10 @@ jobs:
             v*) ;;
             *) TAG="v$TAG" ;;
           esac
+          if ! printf '%s' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?$'; then
+            echo "::error::Invalid SemVer tag: $TAG"
+            exit 1
+          fi
           VER="${TAG#v}"
           CODE=$(git rev-list --count HEAD)
           echo "RELEASE_TAG=$TAG" >> "$GITHUB_ENV"
