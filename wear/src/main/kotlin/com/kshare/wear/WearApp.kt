@@ -160,7 +160,7 @@ import kotlinx.coroutines.withContext
 
 private enum class Screen { Home, Pick, Peers, Receive, Files, Name }
 
-internal data class WearTextSource(
+data class WearTextSource(
     val name: String,
     val uri: Uri? = null,
     val file: File? = null,
