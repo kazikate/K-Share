@@ -153,6 +153,8 @@ import com.kshare.core.TransferItem
 import com.kshare.core.WifiHelper
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
@@ -164,7 +166,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private enum class Screen { Home, Pick, Peers, Receive, Files, Name }
+private enum class Screen { Home, Pick, Note, Peers, Receive, Files, Name }
 
 data class WearTextSource(
     val name: String,
@@ -186,6 +188,14 @@ internal fun isWearTextFile(name: String): Boolean {
     val ext = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
     return ext in WearTextExtensions
 }
+
+private fun saveWearNoteToCache(ctx: Context, text: String): Uri? = runCatching {
+    val dir = File(ctx.cacheDir, "shared_text").apply { mkdirs() }
+    val stamp = SimpleDateFormat("HHmmss", Locale.US).format(Date())
+    val file = File(dir, "KShare_Note_$stamp.txt")
+    file.writeText(text)
+    Uri.fromFile(file)
+}.getOrNull()
 
 private suspend fun readWearText(ctx: Context, source: WearTextSource): String? = withContext(Dispatchers.IO) {
     runCatching {
@@ -276,7 +286,6 @@ fun WearApp(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { granted = KSharePermissions.granted(ctx) }
 
-    // İlk kompozisyon tamamlandı: sistem splash ekranı kalkabilir
     LaunchedEffect(Unit) { onReady() }
 
     LaunchedEffect(externalText) {
@@ -290,7 +299,6 @@ fun WearApp(
         if (!granted) permLauncher.launch(KSharePermissions.required() + mediaPermissions())
     }
 
-    // Wi-Fi ayarlarından dönünce bağlantıyı yeniden başlat
     LifecycleResumeEffect(Unit) {
         resumeTick++
         onPauseOrDispose { }
@@ -308,7 +316,6 @@ fun WearApp(
         screen = Screen.Home
     }
 
-    // timeText = {} → üstteki saat/durum çubuğu kalkar
     AppScaffold(timeText = {}) {
         Box(Modifier.fillMaxSize()) {
             SlideSwitch(target = screen, depth = { depthOf(it) }) { s ->
@@ -316,6 +323,7 @@ fun WearApp(
                     Screen.Home -> HomeScreen(
                         name = name,
                         onSend = { vm.clearSelected(); screen = Screen.Pick },
+                        onSendNote = { vm.clearSelected(); screen = Screen.Note },
                         onReceive = { screen = Screen.Receive },
                         onFiles = { screen = Screen.Files },
                         onName = { screen = Screen.Name },
@@ -324,6 +332,12 @@ fun WearApp(
                         selected = selected,
                         onToggle = vm::toggle,
                         onNext = { screen = Screen.Peers },
+                    )
+                    Screen.Note -> NoteScreen(
+                        onSend = { uri ->
+                            vm.setSelected(listOf(uri))
+                            screen = Screen.Peers
+                        },
                     )
                     Screen.Peers -> PeersScreen(
                         state = state,
@@ -387,6 +401,98 @@ fun WearApp(
                         onDismiss = { textSource = null },
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NoteScreen(onSend: (Uri) -> Unit) {
+    val ctx = LocalContext.current
+    val view = LocalView.current
+    val scheme = MaterialTheme.colorScheme
+    var text by remember { mutableStateOf("") }
+
+    val clipboardText = remember {
+        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        cm?.primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString()?.trim().orEmpty()
+    }
+
+    ListScreen(
+        edgeButton = {
+            EdgeButton(
+                enabled = text.trim().isNotEmpty(),
+                onClick = {
+                    val trimmed = text.trim()
+                    if (trimmed.isEmpty()) return@EdgeButton
+                    val uri = saveWearNoteToCache(ctx, trimmed)
+                    if (uri != null) {
+                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        onSend(uri)
+                    } else {
+                        Toast.makeText(
+                            ctx,
+                            wearTr("Not hazırlanamadı", "Could not prepare note"),
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                },
+            ) { Text(wearTr("Gönder", "Send")) }
+        },
+    ) { spec ->
+        item { KHeader(spec, wearTr("Not Gönder", "Send Note")) }
+        item {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(scheme.surfaceContainer)
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+            ) {
+                if (text.isEmpty()) {
+                    Text(
+                        text = wearTr("Yaz veya dikte et…", "Type or dictate…"),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
+                BasicTextField(
+                    value = text,
+                    onValueChange = { text = it.take(4096) },
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                        color = scheme.onSurface,
+                        textAlign = TextAlign.Start,
+                    ),
+                    cursorBrush = SolidColor(scheme.primary),
+                    minLines = 2,
+                    maxLines = 6,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+        if (clipboardText.isNotEmpty() && text != clipboardText) {
+            item {
+                KButton(
+                    spec,
+                    onClick = {
+                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        text = clipboardText
+                    },
+                    tonal = true,
+                    icon = { CopyGlyph() },
+                    label = { Text(wearTr("Panodan Yapıştır", "Paste Clipboard")) },
+                )
+            }
+        }
+        if (text.isNotEmpty()) {
+            item {
+                KButton(
+                    spec,
+                    onClick = { text = "" },
+                    tonal = true,
+                    icon = { Icon(Icons.Filled.Close, contentDescription = null) },
+                    label = { Text(wearTr("Temizle", "Clear")) },
+                )
             }
         }
     }
@@ -920,6 +1026,7 @@ private fun SendFab(onClick: () -> Unit, modifier: Modifier = Modifier) {
 private fun HomeScreen(
     name: String,
     onSend: () -> Unit,
+    onSendNote: () -> Unit,
     onReceive: () -> Unit,
     onFiles: () -> Unit,
     onName: () -> Unit,
@@ -940,6 +1047,14 @@ private fun HomeScreen(
                 icon = { ReceiveGlyph() },
                 secondary = { Text(stringResource(R.string.home_receive_sub)) },
                 label = { Text(stringResource(R.string.home_receive)) },
+            )
+        }
+        item {
+            KButton(
+                spec, onClick = onSendNote, tonal = true,
+                icon = { NoteGlyph() },
+                secondary = { Text(wearTr("Metin veya sesli dikte", "Text or voice note")) },
+                label = { Text(wearTr("Not Gönder", "Send Note")) },
             )
         }
         item {
@@ -1923,6 +2038,25 @@ private fun NameScreen(current: String, onSave: (String) -> Unit, onReset: () ->
 }
 
 // ---------- özel M3 vektör ikonları ----------
+
+@Composable
+private fun NoteGlyph(size: Dp = 20.dp, color: Color = LocalContentColor.current) {
+    Canvas(Modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val sw = w * 0.095f
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(w * 0.16f, h * 0.12f),
+            size = Size(w * 0.68f, h * 0.76f),
+            cornerRadius = CornerRadius(w * 0.14f, w * 0.14f),
+            style = Stroke(sw),
+        )
+        drawLine(color, Offset(w * 0.30f, h * 0.36f), Offset(w * 0.70f, h * 0.36f), sw, StrokeCap.Round)
+        drawLine(color, Offset(w * 0.30f, h * 0.52f), Offset(w * 0.70f, h * 0.52f), sw, StrokeCap.Round)
+        drawLine(color, Offset(w * 0.30f, h * 0.68f), Offset(w * 0.54f, h * 0.68f), sw, StrokeCap.Round)
+    }
+}
 
 @Composable
 private fun CopyGlyph(size: Dp = 20.dp, color: Color = LocalContentColor.current) {
