@@ -6,9 +6,10 @@ plugins {
 
 val kshareKeystore = rootProject.file("kshare.jks")
 fun envOr(name: String, fallback: String): String = System.getenv(name)?.takeIf { it.isNotEmpty() } ?: fallback
-val kshareStorePassword = envOr("KSHARE_KEYSTORE_PASSWORD", "kshare123")
-val kshareKeyAlias = envOr("KSHARE_KEY_ALIAS", "kshare")
-val kshareKeyPassword = envOr("KSHARE_KEY_PASSWORD", kshareStorePassword)
+val kshareStorePassword = System.getenv("KSHARE_KEYSTORE_PASSWORD").orEmpty()
+val kshareKeyAlias = System.getenv("KSHARE_KEY_ALIAS").orEmpty()
+val kshareKeyPassword = System.getenv("KSHARE_KEY_PASSWORD")?.takeIf { it.isNotEmpty() } ?: kshareStorePassword
+val hasReleaseSigning = kshareKeystore.exists() && kshareStorePassword.isNotEmpty() && kshareKeyAlias.isNotEmpty()
 
 android {
     namespace = "com.kshare.phone"
@@ -24,7 +25,7 @@ android {
     lint { checkReleaseBuilds = false }
 
     signingConfigs {
-        if (kshareKeystore.exists()) {
+        if (hasReleaseSigning) {
             create("kshare") {
                 storeFile = kshareKeystore
                 storePassword = kshareStorePassword
@@ -35,13 +36,13 @@ android {
     }
     buildTypes {
         getByName("debug") {
-            isDebuggable = false
-            if (kshareKeystore.exists()) signingConfig = signingConfigs.getByName("kshare")
+            isDebuggable = true
+            if (hasReleaseSigning) signingConfig = signingConfigs.getByName("kshare")
         }
         getByName("release") {
             isMinifyEnabled = false
             isShrinkResources = false
-            if (kshareKeystore.exists()) signingConfig = signingConfigs.getByName("kshare")
+            if (hasReleaseSigning) signingConfig = signingConfigs.getByName("kshare")
         }
     }
 }
