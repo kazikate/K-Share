@@ -63,6 +63,8 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
@@ -115,9 +117,12 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -369,7 +374,6 @@ fun WearApp(
                 }
             }
 
-            // M3 Expressive dahili APK/APKS/XAPK/APKM yükleyici katmanı
             AnimatedVisibility(
                 visible = installSource != null,
                 enter = fadeIn(tween(240)) + scaleIn(
@@ -386,7 +390,6 @@ fun WearApp(
                 }
             }
 
-            // Dahili AMOLED siyah metin/txt görüntüleyici katmanı
             AnimatedVisibility(
                 visible = textSource != null,
                 enter = fadeIn(tween(240)) + scaleIn(
@@ -410,6 +413,8 @@ fun WearApp(
 private fun NoteScreen(onSend: (Uri) -> Unit) {
     val ctx = LocalContext.current
     val view = LocalView.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val scheme = MaterialTheme.colorScheme
     var text by remember { mutableStateOf("") }
 
@@ -425,6 +430,8 @@ private fun NoteScreen(onSend: (Uri) -> Unit) {
                 onClick = {
                     val trimmed = text.trim()
                     if (trimmed.isEmpty()) return@EdgeButton
+                    keyboardController?.hide()
+                    focusManager.clearFocus()
                     val uri = saveWearNoteToCache(ctx, trimmed)
                     if (uri != null) {
                         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -459,13 +466,19 @@ private fun NoteScreen(onSend: (Uri) -> Unit) {
                 BasicTextField(
                     value = text,
                     onValueChange = { text = it.take(4096) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(
+                        onDone = {
+                            keyboardController?.hide()
+                            focusManager.clearFocus()
+                        },
+                    ),
                     textStyle = MaterialTheme.typography.bodyMedium.copy(
                         color = scheme.onSurface,
                         textAlign = TextAlign.Start,
                     ),
                     cursorBrush = SolidColor(scheme.primary),
-                    minLines = 2,
-                    maxLines = 6,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
@@ -2009,6 +2022,8 @@ private fun FilesScreen(
 
 @Composable
 private fun NameScreen(current: String, onSave: (String) -> Unit, onReset: () -> Unit) {
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     var text by remember { mutableStateOf(current) }
     ListScreen(
         edgeButton = { EdgeButton(onClick = { onSave(text) }) { Text(stringResource(R.string.action_save)) } },
@@ -2019,6 +2034,13 @@ private fun NameScreen(current: String, onSave: (String) -> Unit, onReset: () ->
                 value = text,
                 onValueChange = { text = it.take(32) },
                 singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(
+                    onDone = {
+                        keyboardController?.hide()
+                        focusManager.clearFocus()
+                    },
+                ),
                 textStyle = MaterialTheme.typography.bodyLarge.copy(
                     color = MaterialTheme.colorScheme.onSurface,
                     textAlign = TextAlign.Center,
