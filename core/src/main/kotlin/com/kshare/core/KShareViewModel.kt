@@ -5,11 +5,11 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.launch
 
 enum class Tab { Send, Receive, Files }
@@ -29,7 +29,12 @@ class KShareViewModel(app: Application) : AndroidViewModel(app) {
     val deviceNameFlow: StateFlow<String> = _deviceName.asStateFlow()
     val deviceName: String get() = _deviceName.value
 
-    private val engine = KShareEngine(app, _deviceName.value)
+    private val _parallelEnabled = MutableStateFlow(prefs.getBoolean("parallel", true))
+    val parallelEnabled: StateFlow<Boolean> = _parallelEnabled.asStateFlow()
+
+    private val engine = KShareEngine(app, _deviceName.value).apply {
+        parallelEnabled = _parallelEnabled.value
+    }
     val state: StateFlow<ShareState> = engine.state
 
     private val _selected = MutableStateFlow<List<Uri>>(emptyList())
@@ -62,6 +67,12 @@ class KShareViewModel(app: Application) : AndroidViewModel(app) {
 
     fun resetDeviceName() = setDeviceName(systemName)
 
+    fun setParallelEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("parallel", enabled).apply()
+        _parallelEnabled.value = enabled
+        engine.parallelEnabled = enabled
+    }
+
     fun refreshFiles() {
         _files.value = FileStore.list(getApplication<Application>())
     }
@@ -71,7 +82,7 @@ class KShareViewModel(app: Application) : AndroidViewModel(app) {
         refreshFiles()
     }
 
-        fun startSending() {
+    fun startSending() {
         engine.clearTransfers()
         engine.startDiscovery()
     }
@@ -80,15 +91,19 @@ class KShareViewModel(app: Application) : AndroidViewModel(app) {
         engine.clearTransfers()
         engine.startReceiving()
     }
+
     fun sendTo(peer: Peer) = engine.sendTo(peer.id, _selected.value)
     fun accept() = engine.accept()
     fun decline() = engine.decline()
     fun stop() = engine.stopAll()
 
-    /** Süren aktarımı iptal eder (iki tarafta da durur). */
+    /** Süren aktarımı tamamen iptal eder (iki tarafta da durur). */
     fun cancel() = engine.cancelTransfer()
 
-        fun remove(uri: Uri) = _selected.update { it - uri }
+    /** Kuyruktaki veya o an aktarılan tek bir dosyayı iptal eder. */
+    fun cancelItem(id: Long) = engine.cancelItem(id)
+
+    fun remove(uri: Uri) = _selected.update { it - uri }
 
     fun clearSelected() {
         _selected.value = emptyList()
@@ -102,7 +117,7 @@ class KShareViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
     }
-    
+
     override fun onCleared() {
         engine.stopAll()
     }
