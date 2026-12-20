@@ -46,6 +46,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -715,41 +716,55 @@ private fun InstallerPickerSheet(
                 modifier = Modifier.padding(horizontal = 4.dp),
             )
             Spacer(Modifier.height(14.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                options.forEachIndexed { idx, (mode, desc) ->
-                    val shape = when (idx) {
-                        0 -> RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 6.dp, bottomEnd = 6.dp)
-                        options.lastIndex -> RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomStart = 22.dp, bottomEnd = 22.dp)
-                        else -> RoundedCornerShape(6.dp)
-                    }
-                    val sel = mode == current
-                    Surface(
-                        shape = shape,
-                        color = if (sel) scheme.secondaryContainer else scheme.surfaceContainerHigh,
-                        contentColor = if (sel) scheme.onSecondaryContainer else scheme.onSurface,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(shape)
-                            .clickable { onSelect(mode) },
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+            val listState = rememberLazyListState()
+            SheetScrollFadeBox(
+                listState = listState,
+                fadeColor = scheme.surfaceContainerLow,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp),
+            ) {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    items(options.size) { idx ->
+                        val (mode, desc) = options[idx]
+                        val shape = when (idx) {
+                            0 -> RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 6.dp, bottomEnd = 6.dp)
+                            options.lastIndex -> RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomStart = 22.dp, bottomEnd = 22.dp)
+                            else -> RoundedCornerShape(6.dp)
+                        }
+                        val sel = mode == current
+                        Surface(
+                            shape = shape,
+                            color = if (sel) scheme.secondaryContainer else scheme.surfaceContainerHigh,
+                            contentColor = if (sel) scheme.onSecondaryContainer else scheme.onSurface,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(shape)
+                                .clickable { onSelect(mode) },
                         ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    text = installerModeLabel(mode),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium,
-                                )
-                                Text(
-                                    text = desc,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (sel) scheme.onSecondaryContainer.copy(alpha = 0.8f) else scheme.onSurfaceVariant,
-                                )
-                            }
-                            if (sel) {
-                                Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(20.dp))
+                            Row(
+                                modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        text = installerModeLabel(mode),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium,
+                                    )
+                                    Text(
+                                        text = desc,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (sel) scheme.onSecondaryContainer.copy(alpha = 0.8f) else scheme.onSurfaceVariant,
+                                    )
+                                }
+                                if (sel) {
+                                    Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(20.dp))
+                                }
                             }
                         }
                     }
@@ -927,6 +942,7 @@ private fun TrustedDevicesSheet(
 ) {
     val scheme = MaterialTheme.colorScheme
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val badgeShape = remember { SettingsPolygonShape(settingsBadgePolygon) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -960,49 +976,88 @@ private fun TrustedDevicesSheet(
 
             if (devices.isEmpty()) {
                 Surface(
-                    shape = RoundedCornerShape(22.dp),
+                    shape = RoundedCornerShape(26.dp),
                     color = scheme.surfaceContainerHigh,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text(
-                        text = setTr("Henüz güvenilir cihaz eklenmedi.", "No trusted devices added yet."),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = scheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(22.dp),
-                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp, vertical = 26.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(60.dp)
+                                .clip(badgeShape)
+                                .background(scheme.primaryContainer),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Lock,
+                                contentDescription = null,
+                                tint = scheme.onPrimaryContainer,
+                                modifier = Modifier.size(26.dp),
+                            )
+                        }
+                        Text(
+                            text = setTr("Henüz güvenilir cihaz yok", "No trusted devices yet"),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = scheme.onSurface,
+                            textAlign = TextAlign.Center,
+                        )
+                        Text(
+                            text = setTr(
+                                "Sık aktarım yaptığın cihazları tek dokunuşla buraya ekleyebilirsin.",
+                                "Add devices you frequently transfer with for one-tap receiving.",
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
                 }
             } else {
-                LazyColumn(
+                val listState = rememberLazyListState()
+                SheetScrollFadeBox(
+                    listState = listState,
+                    fadeColor = scheme.surfaceContainerLow,
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(max = 300.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    items(devices, key = { it }) { name ->
-                        Surface(
-                            shape = RoundedCornerShape(20.dp),
-                            color = scheme.surfaceContainerHigh,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        items(devices, key = { it }) { name ->
+                            Surface(
+                                shape = RoundedCornerShape(20.dp),
+                                color = scheme.surfaceContainerHigh,
+                                modifier = Modifier.fillMaxWidth(),
                             ) {
-                                Text(
-                                    text = name,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = scheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                IconButton(onClick = { onRemove(name) }) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Delete,
-                                        contentDescription = stringResource(R.string.action_delete),
-                                        tint = scheme.error,
+                                Row(
+                                    modifier = Modifier.padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = name,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = scheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
                                     )
+                                    IconButton(onClick = { onRemove(name) }) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Delete,
+                                            contentDescription = stringResource(R.string.action_delete),
+                                            tint = scheme.error,
+                                        )
+                                    }
                                 }
                             }
                         }
