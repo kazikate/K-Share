@@ -2,9 +2,12 @@ package com.kshare.wear
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.OpenableColumns
 import android.text.format.DateFormat
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -60,11 +63,9 @@ class MainActivity : ComponentActivity() {
     private val vm: KShareViewModel by viewModels()
     private val splashGate = SplashGate()
 
-    /** Saat kısık (AOD / ambient) moddayken true. */
     private var ambient by mutableStateOf(false)
-
-    /** Ambient güncellemesi (dakikada bir) sayacı: yanma korumasında içeriği kaydırmak için. */
     private var ambientTick by mutableIntStateOf(0)
+    private var externalText by mutableStateOf<WearTextSource?>(null)
 
     private val notifPerm = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
@@ -85,10 +86,11 @@ class MainActivity : ComponentActivity() {
     private val ambientObserver = AmbientLifecycleObserver(this, ambientCallback)
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        // Sistem splash ekranı: ilk kare hazır olana kadar görünür kalır
         installKShareSplash(splashGate)
         super.onCreate(savedInstanceState)
         lifecycle.addObserver(ambientObserver)
+        WearVersionSync.publish(this)
+        handleViewIntent(intent)
 
         if (Build.VERSION.SDK_INT >= 33 &&
             KSharePermissions.granted(this) &&
@@ -103,7 +105,6 @@ class MainActivity : ComponentActivity() {
                 val state by vm.state.collectAsStateWithLifecycle()
                 val deviceName by vm.deviceNameFlow.collectAsStateWithLifecycle()
 
-                // Aktif modlarda Foreground Service + Ongoing Activity canlı tutulur
                 val serviceStatus = remember(state.stage, state.incoming, state.transfers, deviceName) {
                     activeServiceStatus(this@MainActivity, state, deviceName)
                 }
@@ -116,7 +117,12 @@ class MainActivity : ComponentActivity() {
                 }
 
                 Box(Modifier.fillMaxSize()) {
-                    WearApp(vm, onReady = splashGate::release)
+                    WearApp(
+                        vm = vm,
+                        externalText = externalText,
+                        onConsumeExternalText = { externalText = null },
+                        onReady = splashGate::release,
+                    )
                     if (ambient) {
                         AmbientScreen(
                             state = state,
@@ -129,9 +135,41 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleViewIntent(intent)
+    }
+
     override fun onDestroy() {
         if (isFinishing) KShareService.stop(this)
         super.onDestroy()
+    }
+
+    private fun handleViewIntent(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_VIEW) return
+        val uri: Uri = intent.data ?: return
+        val name = resolveDisplayName(uri)
+        val mime = intent.type.orEmpty()
+        if (mime.startsWith("text/") || isWearTextFile(name)) {
+            externalText = WearTextSource(name = name, uri = uri)
+        }
+    }
+
+    private fun resolveDisplayName(uri: Uri): String {
+        if (uri.scheme == "content") {
+            runCatching {
+                contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) {
+                        val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        if (idx >= 0) {
+                            val n = c.getString(idx)
+                            if (!n.isNullOrBlank()) return n
+                        }
+                    }
+                }
+            }
+        }
+        return uri.lastPathSegment?.substringAfterLast('/')?.ifBlank { null } ?: "note.txt"
     }
 }
 
@@ -159,10 +197,6 @@ private fun activeServiceStatus(ctx: Context, state: ShareState, deviceName: Str
     }
 }
 
-/**
- * AOD ekranı: AMOLED siyah zemin, büyük Material You rozetli ikon ve altında büyük saat.
- * Boştayken sadece ikon + saat görünür; Al, Ara, Bağlanıyor ve Aktarım modlarında durum da eklenir.
- */
 @Composable
 private fun AmbientScreen(state: ShareState, deviceName: String, tick: Int) {
     val ctx = LocalContext.current
