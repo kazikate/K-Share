@@ -1038,7 +1038,7 @@ class KShareEngine(context: Context, var deviceName: String) {
             fastSockets.remove(socket)
             runCatching { socket.close() }
         }
-        true
+        return true
     }
 
     private fun localIp(): String? {
