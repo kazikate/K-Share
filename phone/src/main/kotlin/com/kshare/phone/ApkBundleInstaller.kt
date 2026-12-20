@@ -61,6 +61,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -238,7 +239,6 @@ object ApkBundleInstaller {
             ctx.startActivity(intent)
             null
         }.getOrElse {
-            // Bazı .apks uzantıları için genel MIME ile tekrar dene
             runCatching {
                 val fallback = Intent(Intent.ACTION_VIEW).apply {
                     setDataAndType(contentUri, "*/*")
@@ -550,7 +550,7 @@ private fun inspectPackage(ctx: Context, req: InstallRequest): PackagePreview {
             publicSourceDir = baseApk.absolutePath
         }
         val label = ai?.loadLabel(pm)?.toString()?.ifBlank { null } ?: req.displayName
-        val bmp = ai?.let { runCatching { pkgDrawableToBitmap(it.loadIcon(pm), 128) }.getOrNull() }
+        val bmp = ai?.let { runCatching { pkgDrawableToBitmap(it.loadIcon(pm), 192) }.getOrNull() }
         val pkgName = pi?.packageName
         val existingVer = pkgName?.let { p ->
             runCatching {
@@ -589,8 +589,7 @@ private fun pkgDrawableToBitmap(drawable: Drawable, sizePx: Int): Bitmap {
 }
 
 /**
- * K-Share M3 Expressive Paket Yükleyici BottomSheet'i (Saat sürümündeki yükleyicinin telefon karşılığı).
- * Seçili arka uca göre Root / Shizuku ile sistem penceresini atlayarak veya standart PackageInstaller ile kurar.
+ * K-Share M3 Expressive Paket Yükleyici BottomSheet'i.
  */
 @Composable
 fun PackageInstallSheet(
@@ -654,7 +653,6 @@ fun PackageInstallSheet(
             } else if (useRoot || useShizuku) {
                 doneSuccess = true
             } else {
-                // Sistem onay penceresi açıldı, sheet'i kapat
                 onDismiss()
             }
         }
@@ -680,21 +678,22 @@ fun PackageInstallSheet(
                     LoadingIndicator(Modifier.size(44.dp))
                 }
             } else {
-                Box(
-                    modifier = Modifier
-                        .size(64.dp)
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(scheme.primaryContainer),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    val bmp = info.icon
-                    if (bmp != null) {
-                        Image(
-                            bitmap = bmp.asImageBitmap(),
-                            contentDescription = null,
-                            modifier = Modifier.size(64.dp).clip(RoundedCornerShape(20.dp)),
-                        )
-                    } else {
+                val bmp = info.icon
+                if (bmp != null) {
+                    Image(
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = null,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.size(64.dp),
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(64.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(scheme.primaryContainer),
+                        contentAlignment = Alignment.Center,
+                    ) {
                         Text(
                             text = "APK",
                             style = MaterialTheme.typography.titleMedium,
