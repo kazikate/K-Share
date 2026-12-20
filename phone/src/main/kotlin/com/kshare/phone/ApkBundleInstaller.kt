@@ -15,6 +15,7 @@ import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.view.HapticFeedbackConstants
 import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -78,6 +79,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -357,6 +359,7 @@ object ApkBundleInstaller {
         ctx: Context,
         req: InstallRequest,
         useShizuku: Boolean,
+        allowDowngrade: Boolean = false,
         onProgress: (Float) -> Unit,
     ): String? = withContext(Dispatchers.IO) {
         if (useShizuku) {
@@ -393,7 +396,8 @@ object ApkBundleInstaller {
         var sessionId: String? = null
         try {
             onProgress(0.05f)
-            val createProc = startCmd("pm install-create -r")
+            val flags = if (allowDowngrade) "-r -d" else "-r"
+            val createProc = startCmd("pm install-create $flags")
             val createOut = createProc.inputStream.bufferedReader().readText()
             val createErr = createProc.errorStream.bufferedReader().readText()
             createProc.waitFor()
@@ -528,7 +532,10 @@ private data class PackagePreview(
     val appName: String,
     val packageName: String?,
     val versionName: String?,
+    val versionCode: Long?,
     val installedVersion: String?,
+    val installedVersionCode: Long?,
+    val targetSdkVersion: Int?,
     val totalSize: Long,
     val splitCount: Int,
     val icon: Bitmap?,
@@ -541,7 +548,10 @@ private fun inspectPackage(ctx: Context, req: InstallRequest): PackagePreview {
             appName = req.displayName,
             packageName = null,
             versionName = null,
+            versionCode = null,
             installedVersion = null,
+            installedVersionCode = null,
+            targetSdkVersion = null,
             totalSize = req.file?.length() ?: 0L,
             splitCount = 1,
             icon = null,
@@ -564,22 +574,24 @@ private fun inspectPackage(ctx: Context, req: InstallRequest): PackagePreview {
         val label = ai?.loadLabel(pm)?.toString()?.ifBlank { null } ?: req.displayName
         val bmp = ai?.let { runCatching { pkgDrawableToBitmap(it.loadIcon(pm), 192) }.getOrNull() }
         val pkgName = pi?.packageName
-        val existingVer = pkgName?.let { p ->
+        val curInfo = pkgName?.let { p ->
             runCatching {
-                val cur = if (Build.VERSION.SDK_INT >= 33) {
+                if (Build.VERSION.SDK_INT >= 33) {
                     pm.getPackageInfo(p, PackageManager.PackageInfoFlags.of(0))
                 } else {
                     @Suppress("DEPRECATION")
                     pm.getPackageInfo(p, 0)
                 }
-                cur.versionName
             }.getOrNull()
         }
         PackagePreview(
             appName = label,
             packageName = pkgName,
             versionName = pi?.versionName,
-            installedVersion = existingVer,
+            versionCode = pi?.longVersionCode,
+            installedVersion = curInfo?.versionName,
+            installedVersionCode = curInfo?.longVersionCode,
+            targetSdkVersion = ai?.targetSdkVersion,
             totalSize = total,
             splitCount = apks.files.size,
             icon = bmp,
@@ -610,6 +622,7 @@ fun PackageInstallSheet(
     onDismiss: () -> Unit,
 ) {
     val ctx = LocalContext.current
+    val view = LocalView.current
     val scope = rememberCoroutineScope()
     val scheme = MaterialTheme.colorScheme
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -635,7 +648,7 @@ fun PackageInstallSheet(
         }
     }
 
-    fun startInstall() {
+    fun startInstall(isDowngrade: Boolean) {
         if (installing) return
         installing = true
         errorMsg = null
@@ -647,8 +660,12 @@ fun PackageInstallSheet(
                 (effectiveMode == AppSettings.INSTALLER_KSHARE && settings.bypassBackend == AppSettings.BYPASS_SHIZUKU)
 
             val err = when {
-                useRoot -> ApkBundleInstaller.installViaPrivilegedShell(ctx, req, useShizuku = false) { progress = it }
-                useShizuku -> ApkBundleInstaller.installViaPrivilegedShell(ctx, req, useShizuku = true) { progress = it }
+                useRoot -> ApkBundleInstaller.installViaPrivilegedShell(
+                    ctx, req, useShizuku = false, allowDowngrade = isDowngrade,
+                ) { progress = it }
+                useShizuku -> ApkBundleInstaller.installViaPrivilegedShell(
+                    ctx, req, useShizuku = true, allowDowngrade = isDowngrade,
+                ) { progress = it }
                 effectiveMode == AppSettings.INSTALLER_DHIZUKU -> {
                     if (!InstallerPrivileges.isDhizukuInstalled(ctx)) {
                         instTr("Dhizuku cihazda kurulu değil.", "Dhizuku is not installed.")
@@ -662,8 +679,18 @@ fun PackageInstallSheet(
             installing = false
             if (err != null) {
                 errorMsg = err
+                if (Build.VERSION.SDK_INT >= 30) {
+                    view.performHapticFeedback(HapticFeedbackConstants.REJECT)
+                } else {
+                    view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                }
             } else if (useRoot || useShizuku) {
                 doneSuccess = true
+                if (Build.VERSION.SDK_INT >= 30) {
+                    view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                } else {
+                    view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                }
             } else {
                 onDismiss()
             }
@@ -721,6 +748,11 @@ fun PackageInstallSheet(
                         )
                     }
                 } else {
+                    val isDowngrade = info.installedVersionCode != null &&
+                        info.versionCode != null &&
+                        info.versionCode < info.installedVersionCode
+                    val isLegacyApi = info.targetSdkVersion != null && info.targetSdkVersion in 1..28
+
                     val iconPop = remember(info.packageName, info.appName) { Animatable(0.72f) }
                     LaunchedEffect(info) {
                         iconPop.animateTo(
@@ -823,14 +855,41 @@ fun PackageInstallSheet(
 
                         Spacer(Modifier.height(8.dp))
 
-                        Surface(shape = CircleShape, color = scheme.tertiaryContainer) {
-                            Text(
-                                text = backendLabel,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = scheme.onTertiaryContainer,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                            )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Surface(shape = CircleShape, color = scheme.tertiaryContainer) {
+                                Text(
+                                    text = backendLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = scheme.onTertiaryContainer,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                                )
+                            }
+                            if (isDowngrade) {
+                                Surface(shape = CircleShape, color = scheme.errorContainer) {
+                                    Text(
+                                        text = instTr("Sürüm Düşürme", "Downgrade"),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = scheme.onErrorContainer,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                    )
+                                }
+                            }
+                            if (isLegacyApi) {
+                                Surface(shape = CircleShape, color = scheme.errorContainer) {
+                                    Text(
+                                        text = instTr("Eski API (${info.targetSdkVersion})", "Legacy API (${info.targetSdkVersion})"),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = scheme.onErrorContainer,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                    )
+                                }
+                            }
                         }
 
                         AnimatedVisibility(
@@ -964,7 +1023,7 @@ fun PackageInstallSheet(
                                         Text(stringResource(R.string.action_cancel), fontWeight = FontWeight.SemiBold)
                                     }
                                     Button(
-                                        onClick = { startInstall() },
+                                        onClick = { startInstall(isDowngrade) },
                                         enabled = !installing,
                                         shape = CircleShape,
                                         modifier = Modifier.weight(1.3f).height(52.dp),
@@ -972,8 +1031,11 @@ fun PackageInstallSheet(
                                         Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(18.dp))
                                         Spacer(Modifier.width(6.dp))
                                         Text(
-                                            text = if (info.installedVersion != null) instTr("Güncelle", "Update")
-                                            else stringResource(R.string.action_install),
+                                            text = when {
+                                                isDowngrade -> instTr("Düşür", "Downgrade")
+                                                info.installedVersion != null -> instTr("Güncelle", "Update")
+                                                else -> stringResource(R.string.action_install)
+                                            },
                                             fontWeight = FontWeight.SemiBold,
                                         )
                                     }
