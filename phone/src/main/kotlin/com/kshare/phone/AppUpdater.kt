@@ -68,13 +68,15 @@ data class ReleaseInfo(
     val title: String,
     val notes: String,
     val htmlUrl: String,
-    val apkUrl: String?,
-    val apkSize: Long,
+    val phoneApkUrl: String?,
+    val phoneApkSize: Long,
+    val wearApkUrl: String?,
+    val wearApkSize: Long,
 )
 
 private sealed interface UpdateState {
     data object Checking : UpdateState
-    data class UpToDate(val current: String, val latest: String) : UpdateState
+    data class UpToDate(val current: String, val release: ReleaseInfo) : UpdateState
     data class Available(val release: ReleaseInfo, val current: String) : UpdateState
     data class Error(val message: String) : UpdateState
 }
@@ -82,6 +84,7 @@ private sealed interface UpdateState {
 @Composable
 fun UpdateSheet(
     currentVersion: String,
+    onSendWearApk: (Uri) -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     val ctx = LocalContext.current
@@ -90,11 +93,38 @@ fun UpdateSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     var state by remember { mutableStateOf<UpdateState>(UpdateState.Checking) }
-    var downloading by remember { mutableStateOf(false) }
+    var downloadingTarget by remember { mutableStateOf<String?>(null) }
     var dlProgress by remember { mutableFloatStateOf(0f) }
+
+    val downloading = downloadingTarget != null
 
     LaunchedEffect(Unit) {
         state = checkLatestRelease(currentVersion)
+    }
+
+    fun startWearDownload(rel: ReleaseInfo) {
+        val url = rel.wearApkUrl ?: return
+        downloadingTarget = "wear"
+        dlProgress = 0f
+        scope.launch {
+            val file = downloadApk(ctx, url, "Wear_${rel.tag}") { dlProgress = it }
+            downloadingTarget = null
+            if (file != null) {
+                onDismiss()
+                onSendWearApk(Uri.fromFile(file))
+                Toast.makeText(
+                    ctx,
+                    updTr("Wear APK hazır · Saatini seçip gönder", "Wear APK ready · Tap your watch to send"),
+                    Toast.LENGTH_LONG,
+                ).show()
+            } else {
+                Toast.makeText(
+                    ctx,
+                    updTr("Saat güncellemesi indirilemedi.", "Failed to download watch update."),
+                    Toast.LENGTH_LONG,
+                ).show()
+            }
+        }
     }
 
     ModalBottomSheet(
@@ -121,7 +151,10 @@ fun UpdateSheet(
             when (val st = state) {
                 UpdateState.Checking -> {
                     Box(Modifier.fillMaxWidth().padding(vertical = 24.dp), contentAlignment = Alignment.Center) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
                             LoadingIndicator(Modifier.size(44.dp))
                             Text(
                                 text = updTr("GitHub Releases kontrol ediliyor…", "Checking GitHub Releases…"),
@@ -132,6 +165,7 @@ fun UpdateSheet(
                     }
                 }
                 is UpdateState.UpToDate -> {
+                    val rel = st.release
                     Surface(
                         shape = RoundedCornerShape(22.dp),
                         color = scheme.primaryContainer,
@@ -139,24 +173,57 @@ fun UpdateSheet(
                     ) {
                         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(
-                                text = updTr("K-Share güncel!", "K-Share is up to date!"),
+                                text = updTr("Telefon uygulaması güncel!", "Phone app is up to date!"),
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = scheme.onPrimaryContainer,
                             )
                             Text(
                                 text = updTr(
-                                    "Mevcut: v${st.current} · Son yayın: ${st.latest}",
-                                    "Current: v${st.current} · Latest: ${st.latest}",
+                                    "Mevcut: v${st.current} · Son yayın: ${rel.tag}",
+                                    "Current: v${st.current} · Latest: ${rel.tag}",
                                 ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = scheme.onPrimaryContainer.copy(alpha = 0.85f),
                             )
                         }
                     }
+
+                    if (downloading) {
+                        Spacer(Modifier.height(16.dp))
+                        LinearWavyProgressIndicator(progress = { dlProgress }, modifier = Modifier.fillMaxWidth())
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = updTr(
+                                "Wear APK indiriliyor… %${(dlProgress * 100).toInt()}",
+                                "Downloading Wear APK… ${(dlProgress * 100).toInt()}%",
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onSurfaceVariant,
+                        )
+                    }
+
                     Spacer(Modifier.height(18.dp))
+
+                    if (rel.wearApkUrl != null) {
+                        FilledTonalButton(
+                            onClick = { startWearDownload(rel) },
+                            enabled = !downloading,
+                            shape = CircleShape,
+                            modifier = Modifier.fillMaxWidth().height(50.dp),
+                        ) {
+                            val sz = if (rel.wearApkSize > 0L) " (${FileStore.sizeText(rel.wearApkSize)})" else ""
+                            Text(
+                                text = updTr("Saati Güncelle · ${rel.tag}$sz", "Update Watch · ${rel.tag}$sz"),
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                        Spacer(Modifier.height(10.dp))
+                    }
+
                     Button(
                         onClick = onDismiss,
+                        enabled = !downloading,
                         shape = CircleShape,
                         modifier = Modifier.fillMaxWidth().height(50.dp),
                     ) {
@@ -190,7 +257,7 @@ fun UpdateSheet(
                     Surface(shape = CircleShape, color = scheme.secondaryContainer) {
                         Text(
                             text = "v${st.current} → ${rel.tag}" +
-                                if (rel.apkSize > 0L) " · ${FileStore.sizeText(rel.apkSize)}" else "",
+                                if (rel.phoneApkSize > 0L) " · ${FileStore.sizeText(rel.phoneApkSize)}" else "",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold,
                             color = scheme.onSecondaryContainer,
@@ -225,14 +292,35 @@ fun UpdateSheet(
                             modifier = Modifier.fillMaxWidth(),
                         )
                         Spacer(Modifier.height(6.dp))
+                        val label = if (downloadingTarget == "wear") {
+                            updTr("Wear APK indiriliyor…", "Downloading Wear APK…")
+                        } else {
+                            updTr("İndiriliyor…", "Downloading…")
+                        }
                         Text(
-                            text = updTr("İndiriliyor… %${(dlProgress * 100).toInt()}", "Downloading… ${(dlProgress * 100).toInt()}%"),
+                            text = "$label %${(dlProgress * 100).toInt()}",
                             style = MaterialTheme.typography.bodySmall,
                             color = scheme.onSurfaceVariant,
                         )
                     }
 
-                    Spacer(Modifier.height(18.dp))
+                    if (rel.wearApkUrl != null) {
+                        Spacer(Modifier.height(14.dp))
+                        FilledTonalButton(
+                            onClick = { startWearDownload(rel) },
+                            enabled = !downloading,
+                            shape = CircleShape,
+                            modifier = Modifier.fillMaxWidth().height(48.dp),
+                        ) {
+                            val sz = if (rel.wearApkSize > 0L) " (${FileStore.sizeText(rel.wearApkSize)})" else ""
+                            Text(
+                                text = updTr("Saate Gönder (Wear APK)$sz", "Send to Watch (Wear APK)$sz"),
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(12.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -247,18 +335,18 @@ fun UpdateSheet(
                         }
                         Button(
                             onClick = {
-                                val url = rel.apkUrl
+                                val url = rel.phoneApkUrl
                                 if (url == null) {
                                     runCatching {
                                         ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(rel.htmlUrl)))
                                     }
                                     onDismiss()
                                 } else {
-                                    downloading = true
+                                    downloadingTarget = "phone"
                                     dlProgress = 0f
                                     scope.launch {
                                         val file = downloadApk(ctx, url, rel.tag) { dlProgress = it }
-                                        downloading = false
+                                        downloadingTarget = null
                                         if (file != null) {
                                             onDismiss()
                                             ApkBundleInstaller.installFile(ctx, file)?.let { err ->
@@ -279,7 +367,7 @@ fun UpdateSheet(
                             modifier = Modifier.weight(1.3f).height(52.dp),
                         ) {
                             Text(
-                                text = if (rel.apkUrl != null) updTr("İndir ve Kur", "Download & Install")
+                                text = if (rel.phoneApkUrl != null) updTr("İndir ve Kur", "Download & Install")
                                 else updTr("GitHub'da Aç", "Open on GitHub"),
                                 fontWeight = FontWeight.SemiBold,
                             )
@@ -313,37 +401,63 @@ private suspend fun checkLatestRelease(currentVersion: String): UpdateState = wi
         val notes = json.optString("body")
         val htmlUrl = json.optString("html_url").ifBlank { "https://github.com/kazikate/K-Share/releases" }
 
-        var apkUrl: String? = null
-        var apkSize = 0L
+        var phoneApkUrl: String? = null
+        var phoneApkSize = 0L
+        var wearApkUrl: String? = null
+        var wearApkSize = 0L
+        var fallbackPhoneUrl: String? = null
+        var fallbackPhoneSize = 0L
+
         val assets = json.optJSONArray("assets")
         if (assets != null) {
-            var fallbackUrl: String? = null
-            var fallbackSize = 0L
             for (i in 0 until assets.length()) {
                 val a = assets.getJSONObject(i)
                 val name = a.optString("name").lowercase(Locale.ROOT)
                 if (!name.endsWith(".apk")) continue
                 val dl = a.optString("browser_download_url")
                 val sz = a.optLong("size", 0L)
-                if (name.contains("phone")) {
-                    apkUrl = dl
-                    apkSize = sz
-                    break
-                } else if (!name.contains("wear") && fallbackUrl == null) {
-                    fallbackUrl = dl
-                    fallbackSize = sz
+                when {
+                    name.contains("wear") || name.contains("watch") -> {
+                        if (wearApkUrl == null) {
+                            wearApkUrl = dl
+                            wearApkSize = sz
+                        }
+                    }
+                    name.contains("phone") -> {
+                        if (phoneApkUrl == null) {
+                            phoneApkUrl = dl
+                            phoneApkSize = sz
+                        }
+                    }
+                    else -> {
+                        if (fallbackPhoneUrl == null) {
+                            fallbackPhoneUrl = dl
+                            fallbackPhoneSize = sz
+                        }
+                    }
                 }
             }
-            if (apkUrl == null) {
-                apkUrl = fallbackUrl
-                apkSize = fallbackSize
+            if (phoneApkUrl == null) {
+                phoneApkUrl = fallbackPhoneUrl
+                phoneApkSize = fallbackPhoneSize
             }
         }
 
+        val rel = ReleaseInfo(
+            tag = tag,
+            title = title,
+            notes = notes,
+            htmlUrl = htmlUrl,
+            phoneApkUrl = phoneApkUrl,
+            phoneApkSize = phoneApkSize,
+            wearApkUrl = wearApkUrl,
+            wearApkSize = wearApkSize,
+        )
+
         if (isNewerVersion(tag, currentVersion)) {
-            UpdateState.Available(ReleaseInfo(tag, title, notes, htmlUrl, apkUrl, apkSize), currentVersion)
+            UpdateState.Available(rel, currentVersion)
         } else {
-            UpdateState.UpToDate(currentVersion, tag)
+            UpdateState.UpToDate(currentVersion, rel)
         }
     }.getOrElse { e ->
         UpdateState.Error(e.localizedMessage ?: updTr("Bağlantı hatası.", "Connection error."))
