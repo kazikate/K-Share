@@ -68,6 +68,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -629,87 +630,96 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                         label = "tabContentSwitch",
                     ) { activeTab ->
                         BoxWithConstraints(Modifier.fillMaxSize()) {
+                            val listState = rememberLazyListState()
                             val showSendQueue = activeTab == Tab.Send && phase == Phase.Sending && state.transfers.isNotEmpty()
                             val minStageHeight = if (showSendQueue) 240.dp else maxHeight * 0.68f
-                            LazyColumn(
+                            SheetScrollFadeBox(
+                                listState = listState,
+                                fadeColor = scheme.background,
+                                fadeHeight = 28.dp,
                                 modifier = Modifier.fillMaxSize(),
-                                contentPadding = PaddingValues(
-                                    start = 16.dp,
-                                    end = 16.dp,
-                                    top = 8.dp,
-                                    bottom = pad.calculateBottomPadding() + if (barVisible) 224.dp else 116.dp,
-                                ),
-                                verticalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                if (!granted) {
-                                    item {
-                                        Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge) {
-                                            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                                Text(
-                                                    stringResource(R.string.permission_nearby_needed),
-                                                    style = MaterialTheme.typography.titleMedium,
-                                                )
-                                                Button(onClick = { permLauncher.launch(allRequiredPermissions()) }) {
-                                                    Text(stringResource(R.string.action_grant_permission))
+                                LazyColumn(
+                                    state = listState,
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentPadding = PaddingValues(
+                                        start = 16.dp,
+                                        end = 16.dp,
+                                        top = 8.dp,
+                                        bottom = pad.calculateBottomPadding() + if (barVisible) 224.dp else 116.dp,
+                                    ),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    if (!granted) {
+                                        item {
+                                            Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge) {
+                                                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                                    Text(
+                                                        stringResource(R.string.permission_nearby_needed),
+                                                        style = MaterialTheme.typography.titleMedium,
+                                                    )
+                                                    Button(onClick = { permLauncher.launch(allRequiredPermissions()) }) {
+                                                        Text(stringResource(R.string.action_grant_permission))
+                                                    }
                                                 }
                                             }
                                         }
                                     }
-                                }
 
-                                if (activeTab == Tab.Send) {
-                                    item {
-                                        PeerStage(
-                                            phase = phase,
-                                            peers = state.peers,
-                                            chosen = chosen,
-                                            progress = state.overall,
-                                            sentCount = state.sentCount,
-                                            needsFiles = selected.isEmpty(),
-                                            error = state.error,
-                                            holdingError = holdingError,
-                                            onPeer = { p ->
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                if (selected.isEmpty()) {
-                                                    pendingPeer = p
-                                                    fabMenuOpen = true
-                                                } else {
-                                                    chosen = p
-                                                    vm.sendTo(p)
-                                                }
-                                            },
-                                            onRetry = {
-                                                val keep = vm.selected.value
-                                                restartSearch()
-                                                if (keep.isNotEmpty()) vm.setSelected(keep)
-                                            },
-                                            modifier = Modifier.fillMaxWidth().heightIn(min = minStageHeight),
-                                        )
-                                    }
-                                    if (state.isSlow && (phase == Phase.Connecting || phase == Phase.Sending)) {
-                                        item { SlowHint() }
-                                    }
-                                    if (showSendQueue) {
-                                        sendingQueueItems(
-                                            transfers = state.transfers,
+                                    if (activeTab == Tab.Send) {
+                                        item {
+                                            PeerStage(
+                                                phase = phase,
+                                                peers = state.peers,
+                                                chosen = chosen,
+                                                progress = state.overall,
+                                                sentCount = state.sentCount,
+                                                needsFiles = selected.isEmpty(),
+                                                error = state.error,
+                                                holdingError = holdingError,
+                                                onPeer = { p ->
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    if (selected.isEmpty()) {
+                                                        pendingPeer = p
+                                                        fabMenuOpen = true
+                                                    } else {
+                                                        chosen = p
+                                                        vm.sendTo(p)
+                                                    }
+                                                },
+                                                onRetry = {
+                                                    val keep = vm.selected.value
+                                                    restartSearch()
+                                                    if (keep.isNotEmpty()) vm.setSelected(keep)
+                                                },
+                                                modifier = Modifier.fillMaxWidth().heightIn(min = minStageHeight),
+                                            )
+                                        }
+                                        if (state.isSlow && (phase == Phase.Connecting || phase == Phase.Sending)) {
+                                            item { SlowHint() }
+                                        }
+                                        if (showSendQueue) {
+                                            sendingQueueItems(
+                                                transfers = state.transfers,
+                                                onCancelItem = { id ->
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    vm.cancelItem(id)
+                                                },
+                                            )
+                                        }
+                                    } else {
+                                        state.error?.let { err ->
+                                            item { Text(err, color = MaterialTheme.colorScheme.error) }
+                                        }
+                                        receiveItems(
+                                            state = state,
+                                            deviceName = deviceName,
                                             onCancelItem = { id ->
                                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                 vm.cancelItem(id)
                                             },
                                         )
                                     }
-                                } else {
-                                    state.error?.let { err ->
-                                        item { Text(err, color = MaterialTheme.colorScheme.error) }
-                                    }
-                                    receiveItems(
-                                        state = state,
-                                        deviceName = deviceName,
-                                        onCancelItem = { id ->
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            vm.cancelItem(id)
-                                        },
-                                    )
                                 }
                             }
                         }
@@ -1167,6 +1177,48 @@ internal fun BottomFadeScrim(modifier: Modifier = Modifier, height: Dp = 120.dp)
 }
 
 @Composable
+private fun ExpressiveItemCancelButton(onClick: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.86f else 1f,
+        animationSpec = spring(dampingRatio = 0.44f, stiffness = 480f),
+        label = "itemCancelScale",
+    )
+    val corner by animateDpAsState(
+        targetValue = if (pressed) 10.dp else 18.dp,
+        animationSpec = spring(dampingRatio = 0.50f, stiffness = 460f),
+        label = "itemCancelCorner",
+    )
+    val bg by animateColorAsState(
+        targetValue = if (pressed) scheme.errorContainer else scheme.errorContainer.copy(alpha = 0.65f),
+        animationSpec = tween(140),
+        label = "itemCancelBg",
+    )
+
+    Surface(
+        onClick = onClick,
+        interactionSource = interaction,
+        shape = RoundedCornerShape(corner.coerceAtLeast(0.dp)),
+        color = bg,
+        contentColor = scheme.onErrorContainer,
+        modifier = Modifier
+            .size(36.dp)
+            .graphicsLayer { scaleX = scale; scaleY = scale },
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = Icons.Filled.Close,
+                contentDescription = stringResource(R.string.action_cancel),
+                modifier = Modifier.size(18.dp),
+            )
+        }
+    }
+}
+
+@Composable
 private fun ExtendedActionFab(
     expanded: Boolean,
     expandedWidth: Dp,
@@ -1618,7 +1670,7 @@ private fun SendingQueueRow(
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
-            modifier = Modifier.padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1676,16 +1728,8 @@ private fun SendingQueueRow(
                     )
                 }
                 if (!t.finished) {
-                    IconButton(onClick = onCancel) {
-                        Icon(
-                            imageVector = Icons.Filled.Close,
-                            contentDescription = stringResource(R.string.action_cancel),
-                            tint = scheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                } else {
-                    Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.width(10.dp))
+                    ExpressiveItemCancelButton(onClick = onCancel)
                 }
             }
 
@@ -1696,9 +1740,7 @@ private fun SendingQueueRow(
             ) {
                 LinearWavyProgressIndicator(
                     progress = { p },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(end = 8.dp),
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
         }
@@ -1947,14 +1989,8 @@ private fun TransferRow(
                     )
                 }
                 if (!t.finished) {
-                    IconButton(onClick = onCancel) {
-                        Icon(
-                            imageVector = Icons.Filled.Close,
-                            contentDescription = stringResource(R.string.action_cancel),
-                            tint = scheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
+                    Spacer(Modifier.width(10.dp))
+                    ExpressiveItemCancelButton(onClick = onCancel)
                 }
             }
 
