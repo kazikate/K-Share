@@ -13,8 +13,6 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -34,7 +32,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -267,15 +264,22 @@ fun TransferHistorySheet(
 
     fun openEntry(entry: HistoryEntry) {
         val parsedUri = entry.uri?.let { runCatching { Uri.parse(it) }.getOrNull() } ?: return
-        if (ApkBundleInstaller.isBundle(entry.name)) {
-            scope.launch {
-                ApkBundleInstaller.installUri(ctx, parsedUri)?.let { err ->
-                    Toast.makeText(ctx, err, Toast.LENGTH_LONG).show()
+        when {
+            ApkBundleInstaller.isPackage(entry.name) -> {
+                scope.launch {
+                    ApkBundleInstaller.installUri(ctx, parsedUri, entry.name)?.let { err ->
+                        Toast.makeText(ctx, err, Toast.LENGTH_LONG).show()
+                    }
                 }
             }
-        } else {
-            FileActions.openUri(ctx, parsedUri, entry.name)?.let { err ->
-                Toast.makeText(ctx, err, Toast.LENGTH_LONG).show()
+            isPhoneTextFile(entry.name) -> {
+                onDismiss()
+                PhoneTextViewerBus.open(PhoneTextSource(name = entry.name, uri = parsedUri))
+            }
+            else -> {
+                FileActions.openUri(ctx, parsedUri, entry.name)?.let { err ->
+                    Toast.makeText(ctx, err, Toast.LENGTH_LONG).show()
+                }
             }
         }
     }
@@ -331,20 +335,48 @@ fun TransferHistorySheet(
 
             if (list.isEmpty()) {
                 Surface(
-                    shape = RoundedCornerShape(24.dp),
+                    shape = RoundedCornerShape(26.dp),
                     color = scheme.surfaceContainerHigh,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text(
-                        text = histTr(
-                            "Henüz tamamlanan dosya aktarımı yok.",
-                            "No completed transfers yet.",
-                        ),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = scheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(24.dp),
-                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp, vertical = 28.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(60.dp)
+                                .clip(cookie)
+                                .background(scheme.primaryContainer),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Send,
+                                contentDescription = null,
+                                tint = scheme.onPrimaryContainer,
+                                modifier = Modifier.size(26.dp),
+                            )
+                        }
+                        Text(
+                            text = histTr("Henüz transfer yok", "No transfers yet"),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = scheme.onSurface,
+                            textAlign = TextAlign.Center,
+                        )
+                        Text(
+                            text = histTr(
+                                "Gönderdiğin veya aldığın dosyalar burada listelenir.",
+                                "Files you send or receive will appear here.",
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
                 }
             } else {
                 val listState = rememberLazyListState()
@@ -360,98 +392,105 @@ fun TransferHistorySheet(
                     }
                 }
 
-                LazyColumn(
-                    state = listState,
+                SheetScrollFadeBox(
+                    listState = listState,
+                    fadeColor = scheme.surfaceContainerLow,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 380.dp)
-                        .pointerInput(Unit) {
-                            var anchorIdx = -1
-                            var lastIdx = -1
-                            var dragAdding = true
-                            var baseSel = emptySet<Long>()
-
-                            fun hitIndex(yPx: Float): Int {
-                                val info = listState.layoutInfo
-                                val visible = info.visibleItemsInfo
-                                if (visible.isEmpty()) return -1
-                                val y = yPx.toInt() - info.beforeContentPadding
-                                val hit = visible.firstOrNull { y in it.offset..(it.offset + it.size) }
-                                    ?: visible.minByOrNull { abs((it.offset + it.size / 2) - y) }
-                                val id = hit?.key as? Long ?: return -1
-                                return currentOrderedIds.indexOf(id)
-                            }
-
-                            detectDragGesturesAfterLongPress(
-                                onDragStart = { offset ->
-                                    val idx = hitIndex(offset.y)
-                                    if (idx < 0) return@detectDragGesturesAfterLongPress
-                                    val id = currentOrderedIds[idx]
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    anchorIdx = idx
-                                    lastIdx = idx
-                                    baseSel = currentSelection
-                                    dragAdding = id !in baseSel
-                                    selection = if (dragAdding) baseSel + id else baseSel - id
-                                },
-                                onDragCancel = {
-                                    anchorIdx = -1
-                                    lastIdx = -1
-                                    autoScrollSpeed = 0f
-                                },
-                                onDragEnd = {
-                                    anchorIdx = -1
-                                    lastIdx = -1
-                                    autoScrollSpeed = 0f
-                                },
-                                onDrag = { change, _ ->
-                                    if (anchorIdx < 0) return@detectDragGesturesAfterLongPress
-                                    change.consume()
-                                    val y = change.position.y
-                                    val h = size.height.toFloat()
-                                    autoScrollSpeed = when {
-                                        y < 90f -> -14f
-                                        y > h - 90f -> 14f
-                                        else -> 0f
-                                    }
-                                    val idx = hitIndex(y)
-                                    if (idx >= 0 && idx != lastIdx) {
-                                        lastIdx = idx
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        val lo = minOf(anchorIdx, idx)
-                                        val hi = maxOf(anchorIdx, idx)
-                                        val rangeIds = currentOrderedIds.subList(lo, hi + 1)
-                                        selection = if (dragAdding) baseSel + rangeIds else baseSel - rangeIds
-                                    }
-                                },
-                            )
-                        },
+                        .heightIn(max = 380.dp),
                 ) {
-                    itemsIndexed(list, key = { _, e -> e.id }) { idx, entry ->
-                        val isSel = entry.id in selection
-                        val prevSel = idx > 0 && list[idx - 1].id in selection
-                        val nextSel = idx < list.lastIndex && list[idx + 1].id in selection
-                        HistoryRow(
-                            entry = entry,
-                            shape = cookie,
-                            isFirst = idx == 0,
-                            isLast = idx == list.lastIndex,
-                            selected = isSel,
-                            prevSelected = prevSel,
-                            nextSelected = nextSel,
-                            selecting = selection.isNotEmpty(),
-                            onClick = {
-                                if (selection.isNotEmpty()) {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    selection = if (isSel) selection - entry.id else selection + entry.id
-                                } else if (!entry.sending && entry.uri != null) {
-                                    openEntry(entry)
-                                } else {
-                                    actionEntry = entry
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .pointerInput(Unit) {
+                                var anchorIdx = -1
+                                var lastIdx = -1
+                                var dragAdding = true
+                                var baseSel = emptySet<Long>()
+
+                                fun hitIndex(yPx: Float): Int {
+                                    val info = listState.layoutInfo
+                                    val visible = info.visibleItemsInfo
+                                    if (visible.isEmpty()) return -1
+                                    val y = yPx.toInt() - info.beforeContentPadding
+                                    val hit = visible.firstOrNull { y in it.offset..(it.offset + it.size) }
+                                        ?: visible.minByOrNull { abs((it.offset + it.size / 2) - y) }
+                                    val id = hit?.key as? Long ?: return -1
+                                    return currentOrderedIds.indexOf(id)
                                 }
+
+                                detectDragGesturesAfterLongPress(
+                                    onDragStart = { offset ->
+                                        val idx = hitIndex(offset.y)
+                                        if (idx < 0) return@detectDragGesturesAfterLongPress
+                                        val id = currentOrderedIds[idx]
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        anchorIdx = idx
+                                        lastIdx = idx
+                                        baseSel = currentSelection
+                                        dragAdding = id !in baseSel
+                                        selection = if (dragAdding) baseSel + id else baseSel - id
+                                    },
+                                    onDragCancel = {
+                                        anchorIdx = -1
+                                        lastIdx = -1
+                                        autoScrollSpeed = 0f
+                                    },
+                                    onDragEnd = {
+                                        anchorIdx = -1
+                                        lastIdx = -1
+                                        autoScrollSpeed = 0f
+                                    },
+                                    onDrag = { change, _ ->
+                                        if (anchorIdx < 0) return@detectDragGesturesAfterLongPress
+                                        change.consume()
+                                        val y = change.position.y
+                                        val h = size.height.toFloat()
+                                        autoScrollSpeed = when {
+                                            y < 90f -> -14f
+                                            y > h - 90f -> 14f
+                                            else -> 0f
+                                        }
+                                        val idx = hitIndex(y)
+                                        if (idx >= 0 && idx != lastIdx) {
+                                            lastIdx = idx
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            val lo = minOf(anchorIdx, idx)
+                                            val hi = maxOf(anchorIdx, idx)
+                                            val rangeIds = currentOrderedIds.subList(lo, hi + 1)
+                                            selection = if (dragAdding) baseSel + rangeIds else baseSel - rangeIds
+                                        }
+                                    },
+                                )
                             },
-                            onMenu = { actionEntry = entry },
-                        )
+                    ) {
+                        itemsIndexed(list, key = { _, e -> e.id }) { idx, entry ->
+                            val isSel = entry.id in selection
+                            val prevSel = idx > 0 && list[idx - 1].id in selection
+                            val nextSel = idx < list.lastIndex && list[idx + 1].id in selection
+                            HistoryRow(
+                                entry = entry,
+                                shape = cookie,
+                                isFirst = idx == 0,
+                                isLast = idx == list.lastIndex,
+                                selected = isSel,
+                                prevSelected = prevSel,
+                                nextSelected = nextSel,
+                                selecting = selection.isNotEmpty(),
+                                onClick = {
+                                    if (selection.isNotEmpty()) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        selection = if (isSel) selection - entry.id else selection + entry.id
+                                    } else if (!entry.sending && entry.uri != null) {
+                                        openEntry(entry)
+                                    } else {
+                                        actionEntry = entry
+                                    }
+                                },
+                                onMenu = { actionEntry = entry },
+                            )
+                        }
                     }
                 }
             }
