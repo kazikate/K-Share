@@ -94,6 +94,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -131,11 +132,15 @@ import androidx.graphics.shapes.Morph
 import androidx.graphics.shapes.RoundedPolygon
 import androidx.graphics.shapes.star
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import com.kshare.core.FileStore
 import com.kshare.core.WifiHelper
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
+import java.io.File
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import rikka.shizuku.Shizuku
 
 private const val REPO_URL = "https://github.com/kazikate/K-Share"
@@ -148,6 +153,54 @@ private enum class SegmentPos { Single, Top, Middle, Bottom }
 
 private fun setTr(trText: String, enText: String): String =
     if (Locale.getDefault().language == "tr") trText else enText
+
+internal object KShareCacheManager {
+    private val tempFolderNames = setOf("shared_apps", "shared_zips", "shared_text", "updates")
+
+    suspend fun totalSizeBytes(ctx: Context): Long = withContext(Dispatchers.IO) {
+        dirSize(ctx.cacheDir)
+    }
+
+    suspend fun clearAll(ctx: Context): Long = withContext(Dispatchers.IO) {
+        val before = dirSize(ctx.cacheDir)
+        ctx.cacheDir.listFiles()?.forEach { f ->
+            runCatching { f.deleteRecursively() }
+        }
+        val after = dirSize(ctx.cacheDir)
+        (before - after).coerceAtLeast(0L)
+    }
+
+    suspend fun pruneOldTempFiles(ctx: Context, maxAgeMs: Long = 24L * 60L * 60L * 1000L) =
+        withContext(Dispatchers.IO) {
+            val cutoff = System.currentTimeMillis() - maxAgeMs
+            ctx.cacheDir.listFiles()?.forEach { child ->
+                if (child.isDirectory &&
+                    (child.name in tempFolderNames || child.name.startsWith("kshare_inst_"))
+                ) {
+                    pruneDir(child, cutoff)
+                }
+            }
+        }
+
+    private fun pruneDir(dir: File, cutoffMs: Long) {
+        dir.listFiles()?.forEach { f ->
+            if (f.isDirectory) {
+                pruneDir(f, cutoffMs)
+                if (f.listFiles().isNullOrEmpty() && f.lastModified() < cutoffMs) {
+                    runCatching { f.delete() }
+                }
+            } else if (f.lastModified() < cutoffMs) {
+                runCatching { f.delete() }
+            }
+        }
+    }
+
+    private fun dirSize(file: File): Long {
+        if (!file.exists()) return 0L
+        if (file.isFile) return file.length()
+        return file.listFiles()?.sumOf { dirSize(it) } ?: 0L
+    }
+}
 
 private val settingsBadgePolygon: RoundedPolygon by lazy {
     RoundedPolygon.star(numVerticesPerRadius = 9, innerRadius = 0.86f, rounding = CornerRounding(0.5f))
@@ -178,9 +231,11 @@ fun SettingsScreen(
     deviceName: String,
     permissionsGranted: Boolean,
     onEditName: () -> Unit,
+    onSendWearApk: (Uri) -> Unit = {},
     onBack: () -> Unit,
 ) {
     val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
     val scheme = MaterialTheme.colorScheme
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val hazeState = remember { HazeState() }
@@ -189,6 +244,11 @@ fun SettingsScreen(
     var showInstallerSheet by remember { mutableStateOf(false) }
     var showPrivilegeSheet by remember { mutableStateOf(false) }
     var showUpdateSheet by remember { mutableStateOf(false) }
+
+    var cacheBytes by remember { mutableLongStateOf(-1L) }
+    LaunchedEffect(Unit) {
+        cacheBytes = KShareCacheManager.totalSizeBytes(ctx)
+    }
 
     var liveUpdatesAllowed by remember { mutableStateOf(checkLiveUpdatesAllowed(ctx)) }
     LifecycleResumeEffect(Unit) {
@@ -414,6 +474,36 @@ fun SettingsScreen(
                     )
                 }
                 item {
+                    val cacheSummary = when {
+                        cacheBytes < 0L -> setTr("Hesaplanıyor…", "Calculating…")
+                        cacheBytes == 0L -> setTr("Önbellek temiz · 24 saatte bir otomatik temizlenir", "Cache is clean · Auto-cleaned every 24h")
+                        else -> setTr(
+                            "${FileStore.sizeText(cacheBytes)} · Temizlemek için dokun",
+                            "${FileStore.sizeText(cacheBytes)} · Tap to clear",
+                        )
+                    }
+                    SettingRow(
+                        pos = SegmentPos.Middle,
+                        icon = Icons.Filled.Delete,
+                        iconContainer = scheme.tertiaryContainer,
+                        iconContent = scheme.onTertiaryContainer,
+                        title = setTr("Önbelleği Temizle", "Clear Cache"),
+                        summary = cacheSummary,
+                        onClick = {
+                            scope.launch {
+                                val freed = KShareCacheManager.clearAll(ctx)
+                                cacheBytes = KShareCacheManager.totalSizeBytes(ctx)
+                                Toast.makeText(
+                                    ctx,
+                                    if (freed > 0L) setTr("${FileStore.sizeText(freed)} temizlendi", "Freed ${FileStore.sizeText(freed)}")
+                                    else setTr("Önbellek zaten temiz", "Cache is already clean"),
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            }
+                        },
+                    )
+                }
+                item {
                     SettingRow(
                         pos = SegmentPos.Bottom,
                         icon = Icons.Filled.Menu,
@@ -437,7 +527,7 @@ fun SettingsScreen(
                         iconContainer = scheme.primaryContainer,
                         iconContent = scheme.onPrimaryContainer,
                         title = setTr("Güncellemeleri Denetle", "Check for Updates"),
-                        summary = setTr("GitHub Releases üzerinden yeni sürüm ara", "Check GitHub Releases for new version"),
+                        summary = setTr("Telefon ve Wear OS sürümünü kontrol et", "Check Phone & Wear OS updates"),
                         onClick = { showUpdateSheet = true },
                     )
                 }
@@ -547,6 +637,10 @@ fun SettingsScreen(
     if (showUpdateSheet) {
         UpdateSheet(
             currentVersion = versionName,
+            onSendWearApk = { uri ->
+                showUpdateSheet = false
+                onSendWearApk(uri)
+            },
             onDismiss = { showUpdateSheet = false },
         )
     }
@@ -726,7 +820,6 @@ private fun PrivilegeAccessSheet(
                 color = scheme.onSurfaceVariant,
             )
 
-            // Aktif yöntem seçimi
             val modes = listOf(
                 AppSettings.BYPASS_NONE to setTr("Kapalı", "Off"),
                 AppSettings.BYPASS_ROOT to "Root",
@@ -738,7 +831,6 @@ private fun PrivilegeAccessSheet(
                 onSelect = { idx -> settings.updateBypassBackend(modes[idx].first) },
             )
 
-            // Root kartı
             Surface(
                 shape = RoundedCornerShape(22.dp),
                 color = scheme.surfaceContainerHigh,
@@ -781,7 +873,6 @@ private fun PrivilegeAccessSheet(
                 }
             }
 
-            // Shizuku kartı
             Surface(
                 shape = RoundedCornerShape(22.dp),
                 color = scheme.surfaceContainerHigh,
