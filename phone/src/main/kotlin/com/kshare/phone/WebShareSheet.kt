@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -255,12 +256,16 @@ fun WebShareSheet(
             Spacer(Modifier.height(14.dp))
 
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                val topShape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 6.dp, bottomEnd = 6.dp)
+                val midShape = RoundedCornerShape(6.dp)
+                val botShape = RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomStart = 22.dp, bottomEnd = 22.dp)
+
                 Surface(
-                    shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 6.dp, bottomEnd = 6.dp),
+                    shape = topShape,
                     color = scheme.surfaceContainerHigh,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 6.dp, bottomEnd = 6.dp))
+                        .clip(topShape)
                         .clickable {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             server.setAllowUpload(!state.allowUpload)
@@ -297,11 +302,11 @@ fun WebShareSheet(
                 }
 
                 Surface(
-                    shape = RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomStart = 22.dp, bottomEnd = 22.dp),
+                    shape = midShape,
                     color = scheme.surfaceContainerHigh,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomStart = 22.dp, bottomEnd = 22.dp))
+                        .clip(midShape)
                         .clickable {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             server.setPinEnabled(!state.pinEnabled)
@@ -342,95 +347,144 @@ fun WebShareSheet(
                         )
                     }
                 }
+
+                Surface(
+                    shape = botShape,
+                    color = scheme.surfaceContainerHigh,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(botShape)
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            server.setOneTime(!state.oneTime)
+                        },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = wsTr("Tek seferlik paylaşım", "One-time share"),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = scheme.onSurface,
+                            )
+                            Text(
+                                text = wsTr("İlk indirmeden sonra sunucu otomatik kapanır", "Auto-stop server after first download"),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = scheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = state.oneTime,
+                            onCheckedChange = null,
+                            thumbContent = {
+                                Icon(
+                                    imageVector = if (state.oneTime) Icons.Filled.Check else Icons.Filled.Close,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(SwitchDefaults.IconSize),
+                                )
+                            },
+                        )
+                    }
+                }
             }
 
             if (state.received.isNotEmpty()) {
                 Spacer(Modifier.height(10.dp))
-                LazyColumn(
+                val receivedListState = rememberLazyListState()
+                SheetScrollFadeBox(
+                    listState = receivedListState,
+                    fadeColor = scheme.surfaceContainerLow,
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(max = 180.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    items(state.received, key = { it.id }) { item ->
-                        val textVal = item.text
-                        val urlInText = remember(textVal) { textVal?.let { WebUrlPattern.find(it)?.value } }
-                        Surface(
-                            shape = RoundedCornerShape(18.dp),
-                            color = scheme.surfaceContainerHigh,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(18.dp))
-                                .clickable {
-                                    if (textVal != null) {
-                                        copyText(ctx, textVal)
-                                        Toast.makeText(ctx, wsTr("Panoya kopyalandı", "Copied to clipboard"), Toast.LENGTH_SHORT).show()
-                                    } else if (item.uri != null) {
-                                        FileActions.openUri(ctx, item.uri, item.name)?.let {
-                                            Toast.makeText(ctx, it, Toast.LENGTH_LONG).show()
+                    LazyColumn(
+                        state = receivedListState,
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        items(state.received, key = { it.id }) { item ->
+                            val textVal = item.text
+                            val urlInText = remember(textVal) { textVal?.let { WebUrlPattern.find(it)?.value } }
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = scheme.surfaceContainerHigh,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .clickable {
+                                        if (textVal != null) {
+                                            copyText(ctx, textVal)
+                                            Toast.makeText(ctx, wsTr("Panoya kopyalandı", "Copied to clipboard"), Toast.LENGTH_SHORT).show()
+                                        } else if (item.uri != null) {
+                                            FileActions.openUri(ctx, item.uri, item.name)?.let {
+                                                Toast.makeText(ctx, it, Toast.LENGTH_LONG).show()
+                                            }
                                         }
-                                    }
-                                },
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    },
                             ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(34.dp)
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(scheme.primaryContainer),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Check,
-                                            contentDescription = null,
-                                            tint = scheme.onPrimaryContainer,
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                    }
-                                    Spacer(Modifier.width(12.dp))
-                                    Column(Modifier.weight(1f)) {
-                                        Text(
-                                            text = textVal ?: item.name,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.Medium,
-                                            maxLines = if (textVal != null) 3 else 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        if (textVal == null) {
-                                            Text(
-                                                text = FileStore.sizeText(item.size),
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = scheme.onSurfaceVariant,
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(34.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(scheme.primaryContainer),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Check,
+                                                contentDescription = null,
+                                                tint = scheme.onPrimaryContainer,
+                                                modifier = Modifier.size(18.dp),
                                             )
                                         }
+                                        Spacer(Modifier.width(12.dp))
+                                        Column(Modifier.weight(1f)) {
+                                            Text(
+                                                text = textVal ?: item.name,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.Medium,
+                                                maxLines = if (textVal != null) 3 else 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            if (textVal == null) {
+                                                Text(
+                                                    text = FileStore.sizeText(item.size),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = scheme.onSurfaceVariant,
+                                                )
+                                            }
+                                        }
                                     }
-                                }
-                                if (textVal != null) {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        AssistChip(
-                                            onClick = {
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                copyText(ctx, textVal)
-                                                Toast.makeText(ctx, wsTr("Panoya kopyalandı", "Copied to clipboard"), Toast.LENGTH_SHORT).show()
-                                            },
-                                            label = { Text(wsTr("Kopyala", "Copy")) },
-                                        )
-                                        if (urlInText != null) {
+                                    if (textVal != null) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                             AssistChip(
                                                 onClick = {
-                                                    runCatching {
-                                                        ctx.startActivity(
-                                                            Intent(Intent.ACTION_VIEW, Uri.parse(urlInText))
-                                                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                                                        )
-                                                    }
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    copyText(ctx, textVal)
+                                                    Toast.makeText(ctx, wsTr("Panoya kopyalandı", "Copied to clipboard"), Toast.LENGTH_SHORT).show()
                                                 },
-                                                label = { Text(wsTr("Linki Aç", "Open Link")) },
+                                                label = { Text(wsTr("Kopyala", "Copy")) },
                                             )
+                                            if (urlInText != null) {
+                                                AssistChip(
+                                                    onClick = {
+                                                        runCatching {
+                                                            ctx.startActivity(
+                                                                Intent(Intent.ACTION_VIEW, Uri.parse(urlInText))
+                                                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                                            )
+                                                        }
+                                                    },
+                                                    label = { Text(wsTr("Linki Aç", "Open Link")) },
+                                                )
+                                            }
                                         }
                                     }
                                 }
