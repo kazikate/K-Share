@@ -17,6 +17,10 @@
     <string name="error_open_link">Bağlantı açılamadı</string>
     <string name="error_open_settings">Ayarlar açılamadı</string>
 
+    <!-- Sistem Geneli Etiketler -->
+    <string name="label_package_installer">K-Share Paket Yükleyici</string>
+    <string name="label_text_viewer">K-Share Metin Görüntüleyici</string>
+
     <!-- Ana Ekran / Sekmeler -->
     <string name="tab_send">Gönder</string>
     <string name="tab_receive">Al</string>
@@ -107,7 +111,7 @@
     <string name="settings_save_location_summary">Alınan dosyalar İndirilenler/K-Share klasörüne kaydedilir</string>
     <string name="settings_section_about">Hakkında</string>
     <string name="about_version">Sürüm %1$s (%2$d)</string>
-    <string name="about_tagline">Telefon ve saat arasında hızlı, internetsiz dosya aktarımı.</string>
+    <string name="about_tagline">Telefon, saat ve tarayıcı arasında hızlı, internetsiz dosya aktarımı.</string>
     <string name="about_developer">Geliştirici</string>
     <string name="about_source_code">Kaynak kodu</string>
     <string name="about_view_github">GitHub\'da görüntüle</string>
@@ -117,6 +121,6 @@
     <string name="about_open_source_licenses">Açık kaynak lisansları</string>
     <string name="about_license">Lisans</string>
     <string name="about_license_value">GNU GPLv3</string>
-    <string name="privacy_dialog_text">K-Share hesap, reklam, analiz ya da izleme içermez ve internet üzerinden hiçbir veri göndermez.\n\nDosyalar iki cihaz arasında doğrudan aktarılır (Google Nearby Connections ve yerel Wi-Fi). Hiçbir sunucuya uğramaz, bulutta saklanmaz.\n\nKonum izni yalnızca Android\'in yakındaki cihazları taramasına izin vermek için istenir; konumun kaydedilmez ya da paylaşılmaz.\n\nAlınan dosyalar İndirilenler/K-Share klasörüne kaydedilir.</string>
-    <string name="licenses_dialog_text">K-Share, GNU GPLv3 lisanslıdır.\n\nKullanılan bileşenler:\n\n• Jetpack Compose ve Material 3 (Apache 2.0)\n• Wear Compose (Apache 2.0)\n• AndroidX Core, Lifecycle, Activity, Graphics Shapes (Apache 2.0)\n• Kotlin ve Kotlin Coroutines (Apache 2.0)\n• Google Play Hizmetleri, Nearby Connections (Google Play Hizmetleri Şartları)</string>
+    <string name="privacy_dialog_text">K-Share hesap, reklam, analiz ya da izleme içermez.\n\nDosyalar cihazlar arasında doğrudan Google Nearby Connections ve yerel Wi-Fi (veya Web/QR Paylaşım\'da yerel HTTP) üzerinden aktarılır. Hiçbir harici sunucuya uğramaz, bulutta saklanmaz.\n\nİnternet yalnızca Ayarlar\'dan manuel güncelleme kontrolü yaptığında GitHub Releases sürümünü sorgulamak için kullanılır.\n\nKonum izni yalnızca Android\'in yakındaki cihazları taramasına izin vermek için istenir; konumun kaydedilmez ya da paylaşılmaz.\n\nAlınan dosyalar İndirilenler/K-Share klasörüne kaydedilir.</string>
+    <string name="licenses_dialog_text">K-Share, GNU GPLv3 lisanslıdır.\n\nKullanılan bileşenler:\n\n• Jetpack Compose ve Material 3 (Apache 2.0)\n• Wear Compose (Apache 2.0)\n• AndroidX Core, Lifecycle, Activity, Graphics Shapes (Apache 2.0)\n• Kotlin ve Kotlin Coroutines (Apache 2.0)\n• Haze — Chris Banes (Apache 2.0)\n• ZXing Core (Apache 2.0)\n• Shizuku API (Apache 2.0)\n• Google Play Hizmetleri — Nearby Connections &amp; Wearable (Google Play Hizmetleri Şartları)</string>
 </resources>
