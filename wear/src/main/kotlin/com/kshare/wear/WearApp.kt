@@ -40,6 +40,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -60,6 +63,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Check
@@ -105,6 +109,7 @@ import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.rotary.onRotaryScrollEvent
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
@@ -152,6 +157,7 @@ import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -399,9 +405,7 @@ private fun WearTextViewerScreen(
 
     var loaded by remember(source) { mutableStateOf(false) }
     var text by remember(source) { mutableStateOf<String?>(null) }
-    var sizeIdx by remember { mutableIntStateOf(1) }
-    val fontSizes = listOf(13, 15, 18)
-    val fontSp = fontSizes[sizeIdx]
+    var fontSp by remember { mutableFloatStateOf(15f) }
 
     LaunchedEffect(source) {
         loaded = false
@@ -413,7 +417,26 @@ private fun WearTextViewerScreen(
     val amoledCard = Color(0xFF101014)
     val amoledText = Color(0xFFECECF1)
 
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    do {
+                        val event = awaitPointerEvent()
+                        if (event.changes.count { it.pressed } >= 2) {
+                            val zoom = event.calculateZoom()
+                            if (zoom != 1f) {
+                                fontSp = (fontSp * zoom).coerceIn(10f, 32f)
+                                event.changes.forEach { if (it.pressed) it.consume() }
+                            }
+                        }
+                    } while (event.changes.any { it.pressed })
+                }
+            },
+    ) {
         ListScreen { spec ->
             item {
                 KHeader(spec, source.name)
@@ -432,15 +455,17 @@ private fun WearTextViewerScreen(
                         text!!.isEmpty() -> wearTr("Dosya boş.", "File is empty.")
                         else -> text!!
                     }
-                    Text(
-                        text = body,
-                        style = MaterialTheme.typography.bodyMedium.copy(
-                            fontSize = fontSp.sp,
-                            lineHeight = (fontSp + 5).sp,
-                        ),
-                        color = if (!loaded || text.isNullOrEmpty()) scheme.onSurfaceVariant else amoledText,
-                        textAlign = TextAlign.Start,
-                    )
+                    SelectionContainer {
+                        Text(
+                            text = body,
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontSize = fontSp.sp,
+                                lineHeight = (fontSp + 5f).sp,
+                            ),
+                            color = if (!loaded || text.isNullOrEmpty()) scheme.onSurfaceVariant else amoledText,
+                            textAlign = TextAlign.Start,
+                        )
+                    }
                 }
             }
             if (!text.isNullOrEmpty()) {
@@ -481,16 +506,15 @@ private fun WearTextViewerScreen(
                     }
                 }
                 item {
-                    val sizeLabel = when (sizeIdx) {
-                        0 -> wearTr("Küçük", "Small")
-                        1 -> wearTr("Orta", "Medium")
-                        else -> wearTr("Büyük", "Large")
-                    }
                     KButton(
                         spec,
                         onClick = {
                             view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                            sizeIdx = (sizeIdx + 1) % fontSizes.size
+                            fontSp = when {
+                                fontSp < 14f -> 15f
+                                fontSp < 18f -> 19f
+                                else -> 12f
+                            }
                         },
                         tonal = true,
                         icon = {
@@ -500,7 +524,7 @@ private fun WearTextViewerScreen(
                                 fontWeight = FontWeight.Bold,
                             )
                         },
-                        secondary = { Text(sizeLabel) },
+                        secondary = { Text("${fontSp.roundToInt()} sp") },
                         label = { Text(wearTr("Yazı Boyutu", "Text Size")) },
                     )
                 }
