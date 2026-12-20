@@ -37,6 +37,8 @@ data class WebSharedFile(
     val uri: Uri,
     val name: String,
     val size: Long,
+    val mimeType: String = "application/octet-stream",
+    val mediaType: String = "other",
     val textPreview: String? = null,
 )
 
@@ -63,7 +65,8 @@ data class WebServerState(
 )
 
 /**
- * Sıfır bağımlılıklı, HEAD / Range (206), canlı indirme takibi, metin önizleme ve PIN korumalı yerel HTTP sunucusu.
+ * Sıfır bağımlılıklı, HEAD / Range (206), medya önizleme (foto/video/ses/metin),
+ * canlı indirme takibi ve PIN korumalı yerel HTTP sunucusu.
  */
 class LocalWebServer(private val ctx: Context) {
     private val _state = MutableStateFlow(WebServerState())
@@ -299,7 +302,16 @@ class LocalWebServer(private val ctx: Context) {
                         if (item == null) {
                             sendText(output, "404 Not Found", "text/plain; charset=utf-8", "Not found", headOnly = isHead)
                         } else {
-                            streamFile(output, item, headers["range"], headOnly = isHead)
+                            streamFile(output, item, headers["range"], headOnly = isHead, inline = false)
+                        }
+                    }
+                    (method == "GET" || isHead) && subPath.startsWith("/raw/") -> {
+                        val idx = subPath.removePrefix("/raw/").substringBefore('/').toIntOrNull()
+                        val item = idx?.let { sharedFiles.getOrNull(it) }
+                        if (item == null) {
+                            sendText(output, "404 Not Found", "text/plain; charset=utf-8", "Not found", headOnly = isHead)
+                        } else {
+                            streamFile(output, item, headers["range"], headOnly = isHead, inline = true)
                         }
                     }
                     (method == "GET" || isHead) && subPath == "/all.zip" -> {
@@ -365,6 +377,7 @@ class LocalWebServer(private val ctx: Context) {
         item: WebSharedFile,
         rangeHeader: String?,
         headOnly: Boolean,
+        inline: Boolean,
     ) {
         val total = item.size
         val encoded = URLEncoder.encode(item.name, "UTF-8").replace("+", "%20")
@@ -395,14 +408,16 @@ class LocalWebServer(private val ctx: Context) {
         }
 
         val contentLen = if (total > 0L) (end - start + 1L) else -1L
+        val contentType = if (inline) item.mimeType else "application/octet-stream"
+        val dispType = if (inline) "inline" else "attachment"
 
         val sb = StringBuilder()
             .append(if (isPartial) "HTTP/1.1 206 Partial Content\r\n" else "HTTP/1.1 200 OK\r\n")
-            .append("Content-Type: application/octet-stream\r\n")
-            .append("Content-Disposition: attachment; filename=\"").append(safeAscii)
+            .append("Content-Type: ").append(contentType).append("\r\n")
+            .append("Content-Disposition: ").append(dispType).append("; filename=\"").append(safeAscii)
             .append("\"; filename*=UTF-8''").append(encoded).append("\r\n")
             .append("Accept-Ranges: bytes\r\n")
-            .append("Cache-Control: no-store\r\n")
+            .append(if (inline) "Cache-Control: private, max-age=60\r\n" else "Cache-Control: no-store\r\n")
         if (isPartial && total > 0L) {
             sb.append("Content-Range: bytes ").append(start).append('-').append(end).append('/').append(total).append("\r\n")
         }
@@ -422,8 +437,10 @@ class LocalWebServer(private val ctx: Context) {
             return
         }
 
-        activeDownloads.incrementAndGet()
-        _state.update { it.copy(activeDownload = item.name) }
+        if (!inline) {
+            activeDownloads.incrementAndGet()
+            _state.update { it.copy(activeDownload = item.name) }
+        }
         var completed = false
         try {
             stream.use { ins ->
@@ -444,12 +461,14 @@ class LocalWebServer(private val ctx: Context) {
                 completed = !isPartial || (total > 0L && end >= total - 1L)
             }
         } finally {
-            val left = activeDownloads.decrementAndGet().coerceAtLeast(0)
-            _state.update { st ->
-                st.copy(
-                    activeDownload = if (left == 0) null else st.activeDownload,
-                    downloadCount = if (completed) st.downloadCount + 1 else st.downloadCount,
-                )
+            if (!inline) {
+                val left = activeDownloads.decrementAndGet().coerceAtLeast(0)
+                _state.update { st ->
+                    st.copy(
+                        activeDownload = if (left == 0) null else st.activeDownload,
+                        downloadCount = if (completed) st.downloadCount + 1 else st.downloadCount,
+                    )
+                }
             }
         }
     }
@@ -550,7 +569,7 @@ class LocalWebServer(private val ctx: Context) {
     private fun buildFilesJson(): String {
         val items = sharedFiles.mapIndexed { idx, f ->
             val previewPart = f.textPreview?.let { ",\"preview\":\"${jsonEscape(it)}\"" } ?: ""
-            "{\"index\":$idx,\"name\":\"${jsonEscape(f.name)}\",\"size\":\"${jsonEscape(FileStore.sizeText(f.size))}\"$previewPart}"
+            "{\"index\":$idx,\"name\":\"${jsonEscape(f.name)}\",\"size\":\"${jsonEscape(FileStore.sizeText(f.size))}\",\"media\":\"${f.mediaType}\"$previewPart}"
         }.joinToString(",")
         return "{\"allowUpload\":$allowUpload,\"files\":[$items]}"
     }
@@ -598,6 +617,12 @@ class LocalWebServer(private val ctx: Context) {
   .file-meta { flex:1; min-width:0; }
   .file-name { font-size:14px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .file-size { font-size:12px; color:var(--muted); margin-top:2px; }
+  .media-img { width:100%; max-height:320px; object-fit:contain; border-radius:14px; background:#0b0b0f; cursor:zoom-in; display:block; }
+  .media-vid { width:100%; max-height:320px; border-radius:14px; background:#000; display:block; }
+  .media-aud { width:100%; height:40px; }
+  .lightbox { position:fixed; inset:0; background:rgba(0,0,0,.92); display:none; align-items:center; justify-content:center; padding:20px; z-index:999; cursor:zoom-out; }
+  .lightbox.open { display:flex; }
+  .lightbox img { max-width:100%; max-height:100%; border-radius:12px; object-fit:contain; }
   .preview-box { background:var(--card); border:1px solid var(--border); border-radius:14px; padding:10px 12px; display:flex; flex-direction:column; gap:8px; }
   .preview-text { font-size:13px; line-height:1.45; white-space:pre-wrap; word-break:break-word; max-height:160px; overflow-y:auto; color:var(--txt); }
   .preview-actions { display:flex; flex-wrap:wrap; gap:8px; }
@@ -657,9 +682,15 @@ class LocalWebServer(private val ctx: Context) {
   </div>
 </div>
 
+<div class="lightbox" id="lightbox"><img id="lightboxImg" alt=""></div>
+
 <script>
 const BASE = location.pathname.endsWith('/') ? location.pathname : (location.pathname + '/');
 document.getElementById('zipBtn').href = BASE + 'all.zip';
+
+const lightbox = document.getElementById('lightbox');
+const lightboxImg = document.getElementById('lightboxImg');
+lightbox.onclick = function() { lightbox.classList.remove('open'); lightboxImg.src = ''; };
 
 function copyToClipboard(text, btn) {
   function markDone() {
@@ -713,10 +744,40 @@ async function loadState() {
       row.innerHTML = '<div class="file-meta"><div class="file-name"></div><div class="file-size"></div></div><a class="btn">$btnDownload</a>';
       row.querySelector('.file-name').textContent = f.name;
       row.querySelector('.file-size').textContent = f.size;
+      const dlUrl = BASE + 'file/' + f.index + '/' + encodeURIComponent(f.name);
+      const rawUrl = BASE + 'raw/' + f.index + '/' + encodeURIComponent(f.name);
       const a = row.querySelector('a');
-      a.href = BASE + 'file/' + f.index + '/' + encodeURIComponent(f.name);
+      a.href = dlUrl;
       a.setAttribute('download', f.name);
       card.appendChild(row);
+
+      if (f.media === 'image') {
+        const img = document.createElement('img');
+        img.className = 'media-img';
+        img.loading = 'lazy';
+        img.src = rawUrl;
+        img.alt = f.name;
+        img.onclick = function() {
+          lightboxImg.src = rawUrl;
+          lightbox.classList.add('open');
+        };
+        card.appendChild(img);
+      } else if (f.media === 'video') {
+        const vid = document.createElement('video');
+        vid.className = 'media-vid';
+        vid.controls = true;
+        vid.playsInline = true;
+        vid.preload = 'metadata';
+        vid.src = rawUrl;
+        card.appendChild(vid);
+      } else if (f.media === 'audio') {
+        const aud = document.createElement('audio');
+        aud.className = 'media-aud';
+        aud.controls = true;
+        aud.preload = 'metadata';
+        aud.src = rawUrl;
+        card.appendChild(aud);
+      }
 
       if (f.preview) {
         const box = document.createElement('div');
@@ -830,6 +891,28 @@ loadState();
     }
 }
 
+private fun detectMimeAndMedia(name: String): Pair<String, String> =
+    when (name.substringAfterLast('.', "").lowercase(Locale.ROOT)) {
+        "jpg", "jpeg" -> "image/jpeg" to "image"
+        "png" -> "image/png" to "image"
+        "webp" -> "image/webp" to "image"
+        "gif" -> "image/gif" to "image"
+        "bmp" -> "image/bmp" to "image"
+        "svg" -> "image/svg+xml" to "image"
+        "mp4", "m4v" -> "video/mp4" to "video"
+        "webm" -> "video/webm" to "video"
+        "mov" -> "video/quicktime" to "video"
+        "mkv" -> "video/x-matroska" to "video"
+        "3gp" -> "video/3gpp" to "video"
+        "mp3" -> "audio/mpeg" to "audio"
+        "m4a" -> "audio/mp4" to "audio"
+        "wav" -> "audio/wav" to "audio"
+        "ogg", "opus" -> "audio/ogg" to "audio"
+        "flac" -> "audio/flac" to "audio"
+        "txt", "md", "log", "json", "csv" -> "text/plain; charset=utf-8" to "text"
+        else -> "application/octet-stream" to "other"
+    }
+
 private fun skipFully(ins: InputStream, bytesToSkip: Long) {
     var remaining = bytesToSkip
     val buf = ByteArray(16_384)
@@ -898,8 +981,16 @@ private fun resolveSharedFile(ctx: Context, uri: Uri, index: Int): WebSharedFile
         }
         (n?.ifBlank { null } ?: uri.lastPathSegment?.substringAfterLast('/') ?: "file_$index") to s
     }
+    val (mime, media) = detectMimeAndMedia(name)
     val preview = readTextPreview(ctx, uri, name, size)
-    return WebSharedFile(uri = uri, name = name, size = size, textPreview = preview)
+    return WebSharedFile(
+        uri = uri,
+        name = name,
+        size = size,
+        mimeType = mime,
+        mediaType = media,
+        textPreview = preview,
+    )
 }
 
 private fun readTextPreview(ctx: Context, uri: Uri, name: String, size: Long): String? {
