@@ -179,6 +179,11 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
         onDispose { webServer.stop() }
     }
 
+    // 24 saatten eski geçici önbellek dosyalarını başlangıçta temizle
+    LaunchedEffect(Unit) {
+        KShareCacheManager.pruneOldTempFiles(ctx.applicationContext)
+    }
+
     LaunchedEffect(state.transfers, state.stage) {
         state.transfers.forEach { t ->
             if (t.finished) historyStore.record(t)
@@ -230,9 +235,9 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
         fabMenuOpen = false
         pendingPeer = null
         pendingWebShare = false
+        PhoneTextViewerBus.close()
     }
 
-    // Launcher kısayolları ve Android Share Sheet yönlendirmelerini yakala
     val launchEvent by KShareLaunchBus.pending.collectAsStateWithLifecycle()
     LaunchedEffect(launchEvent) {
         val ev = launchEvent ?: return@LaunchedEffect
@@ -491,6 +496,7 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
     val motion = MaterialTheme.motionScheme
     val scheme = MaterialTheme.colorScheme
     val pendingInstall by PackageInstallBus.pending.collectAsStateWithLifecycle()
+    val viewingText by PhoneTextViewerBus.pending.collectAsStateWithLifecycle()
 
     Box(Modifier.fillMaxSize()) {
         Scaffold(
@@ -939,6 +945,14 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                     deviceName = deviceName,
                     permissionsGranted = granted,
                     onEditName = { showName = true },
+                    onSendWearApk = { uri ->
+                        showSettings = false
+                        vm.setSelected(listOf(uri))
+                        vm.setTab(Tab.Send)
+                        if (vm.state.value.stage != Stage.Connecting && vm.state.value.stage != Stage.Transferring) {
+                            restartSearch()
+                        }
+                    },
                     onBack = { showSettings = false },
                 )
             }
@@ -951,6 +965,20 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                 onReset = { vm.resetDeviceName(); showName = false },
                 onDismiss = { showName = false },
             )
+        }
+
+        // Dahili AMOLED Metin Görüntüleyici
+        AnimatedVisibility(
+            visible = viewingText != null,
+            enter = slideInVertically(spring(dampingRatio = 0.76f, stiffness = 380f)) { it / 6 } + fadeIn(motion.fastEffectsSpec()),
+            exit = slideOutVertically(motion.fastSpatialSpec()) { it / 6 } + fadeOut(motion.fastEffectsSpec()),
+        ) {
+            viewingText?.let { src ->
+                PhoneTextViewerScreen(
+                    source = src,
+                    onDismiss = { PhoneTextViewerBus.close() },
+                )
+            }
         }
 
         // K-Share Paket Yükleyici BottomSheet (tüm ekranların üstünde açılır)
@@ -1516,8 +1544,7 @@ private fun TransferRow(t: TransferItem, pos: TransferSegPos) {
     val p by animateFloatAsState(targetValue = t.fraction, animationSpec = tween(300), label = "progress")
     val canOpen = t.finished && !t.sending && t.uri != null
 
-    // Alınan küçük metin/not (.txt) dosyalarını kart üzerinde otomatik önizle
-    val isTextNote = canOpen && t.name.endsWith(".txt", ignoreCase = true) && t.total in 1L..65_536L
+    val isTextNote = canOpen && isPhoneTextFile(t.name) && t.total in 1L..65_536L
     val noteText by produceState<String?>(initialValue = null, t.uri, isTextNote) {
         if (!isTextNote) {
             value = null
@@ -1618,15 +1645,21 @@ private fun TransferRow(t: TransferItem, pos: TransferSegPos) {
                 val u = t.uri
                 if (canOpen && u != null) {
                     val parsed = Uri.parse(u)
-                    if (ApkBundleInstaller.isPackage(t.name)) {
-                        scope.launch {
-                            ApkBundleInstaller.installUri(ctx, parsed, t.name)?.let { err ->
-                                Toast.makeText(ctx, err, Toast.LENGTH_LONG).show()
+                    when {
+                        ApkBundleInstaller.isPackage(t.name) -> {
+                            scope.launch {
+                                ApkBundleInstaller.installUri(ctx, parsed, t.name)?.let { err ->
+                                    Toast.makeText(ctx, err, Toast.LENGTH_LONG).show()
+                                }
                             }
                         }
-                    } else {
-                        FileActions.openUri(ctx, parsed, t.name)?.let {
-                            Toast.makeText(ctx, it, Toast.LENGTH_LONG).show()
+                        isPhoneTextFile(t.name) -> {
+                            PhoneTextViewerBus.open(PhoneTextSource(name = t.name, uri = parsed))
+                        }
+                        else -> {
+                            FileActions.openUri(ctx, parsed, t.name)?.let {
+                                Toast.makeText(ctx, it, Toast.LENGTH_LONG).show()
+                            }
                         }
                     }
                 }
@@ -1708,6 +1741,14 @@ private fun TransferRow(t: TransferItem, pos: TransferSegPos) {
                             overflow = TextOverflow.Ellipsis,
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            AssistChip(
+                                onClick = {
+                                    t.uri?.let {
+                                        PhoneTextViewerBus.open(PhoneTextSource(name = t.name, uri = Uri.parse(it)))
+                                    }
+                                },
+                                label = { Text(homeTr("Oku", "Read")) },
+                            )
                             AssistChip(
                                 onClick = {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
