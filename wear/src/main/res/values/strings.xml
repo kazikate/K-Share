@@ -16,6 +16,9 @@
     <string name="cd_select_all">Select all</string>
     <string name="percent_format">%1$d%%</string>
 
+    <!-- System-Wide Activity Labels -->
+    <string name="label_package_installer">K-Share Package Installer</string>
+
     <!-- Errors -->
     <string name="error_open_wifi">Could not open Wi-Fi settings</string>
     <string name="error_delete_failed">Could not delete</string>
