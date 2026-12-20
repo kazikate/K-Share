@@ -204,6 +204,9 @@ fun FileManager(
     val cookie = MaterialShapes.Cookie9Sided.toShape()
     val hazeState = remember { HazeState() }
     val barColor = if (scheme.background.luminance() < 0.5f) Color.Black else scheme.background
+    val prefs = remember {
+        ctx.applicationContext.getSharedPreferences("kshare_file_manager", Context.MODE_PRIVATE)
+    }
 
     var access by remember { mutableStateOf(FileBrowser.hasAllFilesAccess()) }
     var stack by remember { mutableStateOf(listOf(root)) }
@@ -217,8 +220,12 @@ fun FileManager(
     var searchOpen by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf(FileFilter.All) }
-    var sortField by remember { mutableStateOf(SortField.Name) }
-    var sortAsc by remember { mutableStateOf(true) }
+    var sortField by remember {
+        mutableStateOf(
+            SortField.entries.getOrElse(prefs.getInt("sort_field", SortField.Name.ordinal)) { SortField.Name },
+        )
+    }
+    var sortAsc by remember { mutableStateOf(prefs.getBoolean("sort_asc", true)) }
 
     var showFilterSheet by remember { mutableStateOf(false) }
     var showSortSheet by remember { mutableStateOf(false) }
@@ -924,6 +931,10 @@ fun FileManager(
             onApply = { f, asc ->
                 sortField = f
                 sortAsc = asc
+                prefs.edit()
+                    .putInt("sort_field", f.ordinal)
+                    .putBoolean("sort_asc", asc)
+                    .apply()
                 showSortSheet = false
             },
             onDismiss = { showSortSheet = false },
@@ -945,14 +956,20 @@ fun FileManager(
             e = e,
             onOpen = {
                 actionEntry = null
-                if (ApkBundleInstaller.isBundle(e.name)) {
-                    scope.launch {
-                        ApkBundleInstaller.installFile(ctx, e.file)?.let { err ->
-                            Toast.makeText(ctx, err, Toast.LENGTH_LONG).show()
+                when {
+                    ApkBundleInstaller.isPackage(e.name) -> {
+                        scope.launch {
+                            ApkBundleInstaller.installFile(ctx, e.file)?.let { err ->
+                                Toast.makeText(ctx, err, Toast.LENGTH_LONG).show()
+                            }
                         }
                     }
-                } else {
-                    FileActions.open(ctx, e.file)?.let { Toast.makeText(ctx, it, Toast.LENGTH_LONG).show() }
+                    isPhoneTextFile(e.name) -> {
+                        PhoneTextViewerBus.open(PhoneTextSource(name = e.name, file = e.file))
+                    }
+                    else -> {
+                        FileActions.open(ctx, e.file)?.let { Toast.makeText(ctx, it, Toast.LENGTH_LONG).show() }
+                    }
                 }
             },
             onShare = {
