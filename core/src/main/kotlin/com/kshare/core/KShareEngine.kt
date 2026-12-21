@@ -291,7 +291,7 @@ class KShareEngine(context: Context, var deviceName: String) {
         val targetKey = peerKeys[peerId]
         pendingUris = uris
         fastAddr = CompletableDeferred()
-        _state.update { it.copy(stage = Stage.Connecting, transfers = emptyList(), error = null) }
+        _state.update { it.copy(stage = Stage.Connecting, outgoingCode = null, transfers = emptyList(), error = null) }
         requestPeerConnection(peerId, targetKey, allowRetry = true)
     }
 
@@ -308,7 +308,7 @@ class KShareEngine(context: Context, var deviceName: String) {
                 } else {
                     val now = System.currentTimeMillis()
                     peerKeys.values.forEach { peerLastSeen[it] = now }
-                    _state.update { s -> s.copy(stage = Stage.Discovering) }
+                    _state.update { s -> s.copy(stage = Stage.Discovering, outgoingCode = null) }
                     setError(
                         if (isUnknown) app.getString(R.string.core_err_connection_failed) else e.message,
                     )
@@ -353,7 +353,7 @@ class KShareEngine(context: Context, var deviceName: String) {
             } else {
                 val now = System.currentTimeMillis()
                 peerKeys.values.forEach { peerLastSeen[it] = now }
-                _state.update { s -> s.copy(stage = Stage.Discovering) }
+                _state.update { s -> s.copy(stage = Stage.Discovering, outgoingCode = null) }
                 setError(app.getString(R.string.core_err_connection_failed))
                 startDiscoveryRefresh()
             }
@@ -490,7 +490,7 @@ class KShareEngine(context: Context, var deviceName: String) {
         outgoingTotal = 0
         activeEndpoint = null
         clearTransfers()
-        _state.update { it.copy(stage = Stage.Idle, incoming = null, linkQuality = 0, error = null) }
+        _state.update { it.copy(stage = Stage.Idle, incoming = null, outgoingCode = null, linkQuality = 0, error = null) }
         scope.launch {
             if (!remote) delay(350)
             if (endpoint != null) runCatching { client.disconnectFromEndpoint(endpoint) }
@@ -587,6 +587,7 @@ class KShareEngine(context: Context, var deviceName: String) {
         override fun onConnectionInitiated(id: String, info: ConnectionInfo) {
             pendingAuthDigits[id] = info.authenticationDigits
             if (sending) {
+                _state.update { it.copy(outgoingCode = info.authenticationDigits) }
                 client.acceptConnection(id, payloadCallback)
             } else {
                 val (n, _, key) = parseName(info.endpointName)
@@ -625,6 +626,7 @@ class KShareEngine(context: Context, var deviceName: String) {
                     it.copy(
                         stage = Stage.Transferring,
                         incoming = null,
+                        outgoingCode = null,
                         peers = emptyList(),
                         error = null,
                         transfers = if (sending) it.transfers else emptyList(),
@@ -653,11 +655,11 @@ class KShareEngine(context: Context, var deviceName: String) {
                 pendingAuthDigits.remove(id)
                 pendingPeerKeys.remove(id)
                 pendingPeerNames.remove(id)
-                _state.update { it.copy(incoming = null) }
+                _state.update { it.copy(incoming = null, outgoingCode = null) }
                 if (sending) {
                     val now = System.currentTimeMillis()
                     peerKeys.values.forEach { peerLastSeen[it] = now }
-                    _state.update { s -> s.copy(stage = Stage.Discovering) }
+                    _state.update { s -> s.copy(stage = Stage.Discovering, outgoingCode = null) }
                     setError(app.getString(R.string.core_err_connection_failed))
                     startDiscoveryRefresh()
                 }
@@ -1117,7 +1119,7 @@ class KShareEngine(context: Context, var deviceName: String) {
             } else if (sending) {
                 val now = System.currentTimeMillis()
                 peerKeys.values.forEach { peerLastSeen[it] = now }
-                _state.update { it.copy(stage = Stage.Discovering, transfers = emptyList()) }
+                _state.update { it.copy(stage = Stage.Discovering, outgoingCode = null, transfers = emptyList()) }
                 if (now - lastItemCancelAt >= 2000L) {
                     fail(app.getString(R.string.core_err_wifi_interrupted, e.message.orEmpty()))
                 }
