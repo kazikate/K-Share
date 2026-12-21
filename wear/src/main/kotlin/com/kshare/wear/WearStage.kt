@@ -17,6 +17,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -535,18 +537,19 @@ private fun PeerText(
     verificationCode: String? = null,
 ) {
     val name = peerName ?: ""
-    val showCode = phase == WPhase.Connecting && !verificationCode.isNullOrBlank()
+    val activeCode = if (phase == WPhase.Connecting) verificationCode?.takeIf { it.isNotBlank() } else null
     Column(
         Modifier.padding(horizontal = 26.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         AnimatedContent(
-            targetState = phase,
+            targetState = phase to activeCode,
             transitionSpec = {
-                fadeIn(tween(240, delayMillis = 100)) togetherWith fadeOut(tween(100))
+                (fadeIn(tween(260, delayMillis = 120)) + slideInVertically(tween(300)) { it / 4 }) togetherWith
+                    (fadeOut(tween(140)) + slideOutVertically(tween(200)) { -it / 4 })
             },
             label = "peerLabel",
-        ) { ph ->
+        ) { (ph, code) ->
             val label = when (ph) {
                 WPhase.Searching -> stringResource(R.string.stage_searching)
                 WPhase.NotFound -> stringResource(R.string.stage_not_found)
@@ -555,21 +558,30 @@ private fun PeerText(
                 WPhase.Sending -> stringResource(R.string.stage_sending, name, (progress * 100).toInt())
                 WPhase.Done -> stringResource(R.string.stage_done, name)
             }
-            Text(
-                text = label,
-                textAlign = TextAlign.Center,
-                maxLines = if (showCode) 2 else 3,
-                overflow = TextOverflow.Ellipsis,
-                style = if (showCode) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge,
-            )
-        }
-        if (showCode) {
-            Text(
-                text = stringResource(R.string.incoming_code, verificationCode.orEmpty()),
-                style = MaterialTheme.typography.labelMedium,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-            )
+            if (code != null) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = label,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Text(
+                        text = stringResource(R.string.incoming_code, code),
+                        style = MaterialTheme.typography.labelMedium,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                    )
+                }
+            } else {
+                Text(
+                    text = label,
+                    textAlign = TextAlign.Center,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
         if (slow) {
             Text(
