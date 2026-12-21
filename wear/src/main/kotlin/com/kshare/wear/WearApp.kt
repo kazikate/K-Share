@@ -863,9 +863,15 @@ private fun TransformingLazyColumnItemScope.FilePill(
 
     Button(
         onClick = {
-            if (t.finished && !t.sending) {
-                val savedFile = File(FileBrowser.root, "Download/K-Share/${t.name}").takeIf { it.exists() }
-                val parsedUri = t.uri?.let { Uri.parse(it) }
+            if (t.finished) {
+                val rawUri = t.uri?.let { Uri.parse(it) }
+                // Gönderilen dosyada kaynak dosyayı aç; alınanda Download/K-Share kopyasını
+                val savedFile = if (t.sending) {
+                    rawUri?.takeIf { it.scheme == "file" }?.path?.let { File(it) }?.takeIf { it.exists() }
+                } else {
+                    File(FileBrowser.root, "Download/K-Share/${t.name}").takeIf { it.exists() }
+                }
+                val parsedUri = if (t.sending) rawUri?.takeIf { it.scheme != "file" } else rawUri
                 when {
                     FileActions.isInstallable(t.name) -> {
                         if (savedFile != null) {
@@ -991,7 +997,7 @@ private fun TransferView(
     val receiving = state.transfers.firstOrNull()?.sending == false
     val headerText = when {
         active -> stringResource(R.string.receiving_progress, pct)
-        allDone && receiving -> stringResource(R.string.done_tap_open)
+        allDone -> stringResource(R.string.done_tap_open)
         else -> stringResource(R.string.done)
     }
 
