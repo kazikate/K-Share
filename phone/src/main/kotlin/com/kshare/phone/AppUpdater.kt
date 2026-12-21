@@ -62,6 +62,8 @@ import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
@@ -78,6 +80,8 @@ private const val LATEST_RELEASE_API = "https://api.github.com/repos/kazikate/K-
 private const val WEAR_DATA_PATH = "/kshare/wear_version"
 private const val WEAR_MSG_GET_VERSION = "/kshare/get_version"
 private const val WEAR_MSG_VERSION_REPLY = "/kshare/version_reply"
+private const val MAX_APK_DOWNLOAD_BYTES = 256L * 1024L * 1024L
+private const val MAX_CHECKSUM_BYTES = 64 * 1024
 
 private fun updTr(trText: String, enText: String): String =
     if (Locale.getDefault().language == "tr") trText else enText
@@ -88,10 +92,21 @@ data class ReleaseInfo(
     val notes: String,
     val htmlUrl: String,
     val phoneApkUrl: String?,
+    val phoneApkName: String?,
     val phoneApkSize: Long,
+    val phoneApkSha256: String?,
     val wearApkUrl: String?,
+    val wearApkName: String?,
     val wearApkSize: Long,
+    val wearApkSha256: String?,
+    val checksumsUrl: String?,
 )
+
+private sealed interface DownloadOutcome {
+    data class Success(val file: File) : DownloadOutcome
+    data object IntegrityFailed : DownloadOutcome
+    data object NetworkFailed : DownloadOutcome
+}
 
 private sealed interface WatchQueryResult {
     data object Disconnected : WatchQueryResult
@@ -234,19 +249,40 @@ fun UpdateSheet(
                                     downloadingTarget = "phone"
                                     dlProgress = 0f
                                     scope.launch {
-                                        val file = downloadApk(ctx, url, "Phone_${rel.tag}") { dlProgress = it }
+                                        val outcome = downloadVerifiedApk(
+                                            ctx = ctx,
+                                            url = url,
+                                            tag = "Phone_${rel.tag}",
+                                            assetName = rel.phoneApkName,
+                                            directSha256 = rel.phoneApkSha256,
+                                            checksumsUrl = rel.checksumsUrl,
+                                            onProgress = { dlProgress = it },
+                                        )
                                         downloadingTarget = null
-                                        if (file != null) {
-                                            onDismiss()
-                                            ApkBundleInstaller.installFile(ctx, file)?.let { err ->
-                                                Toast.makeText(ctx, err, Toast.LENGTH_LONG).show()
+                                        when (outcome) {
+                                            is DownloadOutcome.Success -> {
+                                                onDismiss()
+                                                ApkBundleInstaller.installFile(ctx, outcome.file)?.let { err ->
+                                                    Toast.makeText(ctx, err, Toast.LENGTH_LONG).show()
+                                                }
                                             }
-                                        } else {
-                                            Toast.makeText(
-                                                ctx,
-                                                updTr("Güncelleme indirilemedi.", "Failed to download update."),
-                                                Toast.LENGTH_LONG,
-                                            ).show()
+                                            DownloadOutcome.IntegrityFailed -> {
+                                                Toast.makeText(
+                                                    ctx,
+                                                    updTr(
+                                                        "SHA-256 bütünlük doğrulaması başarısız. Kurulum iptal edildi.",
+                                                        "SHA-256 integrity verification failed. Installation aborted.",
+                                                    ),
+                                                    Toast.LENGTH_LONG,
+                                                ).show()
+                                            }
+                                            DownloadOutcome.NetworkFailed -> {
+                                                Toast.makeText(
+                                                    ctx,
+                                                    updTr("Güncelleme indirilemedi.", "Failed to download update."),
+                                                    Toast.LENGTH_LONG,
+                                                ).show()
+                                            }
                                         }
                                     }
                                 }
@@ -289,29 +325,49 @@ fun UpdateSheet(
                                 downloadingTarget = "wear"
                                 dlProgress = 0f
                                 scope.launch {
-                                    val file = downloadApk(ctx, url, "Wear_${rel.tag}") { dlProgress = it }
+                                    val outcome = downloadVerifiedApk(
+                                        ctx = ctx,
+                                        url = url,
+                                        tag = "Wear_${rel.tag}",
+                                        assetName = rel.wearApkName,
+                                        directSha256 = rel.wearApkSha256,
+                                        checksumsUrl = rel.checksumsUrl,
+                                        onProgress = { dlProgress = it },
+                                    )
                                     downloadingTarget = null
-                                    if (file != null) {
-                                        onDismiss()
-                                        onSendWearApk(Uri.fromFile(file))
-                                        Toast.makeText(
-                                            ctx,
-                                            updTr("Wear APK hazır · Saatini seçip gönder", "Wear APK ready · Tap your watch to send"),
-                                            Toast.LENGTH_LONG,
-                                        ).show()
-                                    } else {
-                                        Toast.makeText(
-                                            ctx,
-                                            updTr("Saat güncellemesi indirilemedi.", "Failed to download watch update."),
-                                            Toast.LENGTH_LONG,
-                                        ).show()
+                                    when (outcome) {
+                                        is DownloadOutcome.Success -> {
+                                            onDismiss()
+                                            onSendWearApk(Uri.fromFile(outcome.file))
+                                            Toast.makeText(
+                                                ctx,
+                                                updTr("Wear APK doğrulandı · Saatini seçip gönder", "Wear APK verified · Tap your watch to send"),
+                                                Toast.LENGTH_LONG,
+                                            ).show()
+                                        }
+                                        DownloadOutcome.IntegrityFailed -> {
+                                            Toast.makeText(
+                                                ctx,
+                                                updTr(
+                                                    "Saat APK SHA-256 doğrulaması başarısız. Dosya silindi.",
+                                                    "Watch APK SHA-256 verification failed. File discarded.",
+                                                ),
+                                                Toast.LENGTH_LONG,
+                                            ).show()
+                                        }
+                                        DownloadOutcome.NetworkFailed -> {
+                                            Toast.makeText(
+                                                ctx,
+                                                updTr("Saat güncellemesi indirilemedi.", "Failed to download watch update."),
+                                                Toast.LENGTH_LONG,
+                                            ).show()
+                                        }
                                     }
                                 }
                             },
                         )
                     }
 
-                    // Sürüm notları (herhangi birinde güncelleme varsa göster)
                     if ((phoneHasUpdate || watchHasUpdate) && rel.notes.isNotBlank()) {
                         Spacer(Modifier.height(12.dp))
                         Surface(
@@ -464,7 +520,6 @@ private suspend fun queryWatchVersion(ctx: Context): WatchQueryResult = withCont
         val node = nodes.firstOrNull() ?: return@runCatching WatchQueryResult.Disconnected
         val watchName = node.displayName.ifBlank { "Wear OS" }
 
-        // 1) Canlı sorgu: saate ping atıp anlık sürümü iste
         val msgClient = Wearable.getMessageClient(ctx)
         val liveReply = withTimeoutOrNull(2500L) {
             suspendCancellableCoroutine<String?> { cont ->
@@ -491,7 +546,6 @@ private suspend fun queryWatchVersion(ctx: Context): WatchQueryResult = withCont
             return@runCatching WatchQueryResult.Installed(watchName, liveVer)
         }
 
-        // 2) Yedek: saatin DataClient'a önceden yazdığı son sürümü oku
         val buf = Tasks.await(
             Wearable.getDataClient(ctx).getDataItems(Uri.parse("wear://*$WEAR_DATA_PATH")),
             3,
@@ -534,44 +588,71 @@ private suspend fun fetchLatestRelease(): Result<ReleaseInfo> = withContext(Disp
         val htmlUrl = json.optString("html_url").ifBlank { "https://github.com/kazikate/K-Share/releases" }
 
         var phoneApkUrl: String? = null
+        var phoneApkName: String? = null
         var phoneApkSize = 0L
+        var phoneApkSha256: String? = null
+
         var wearApkUrl: String? = null
+        var wearApkName: String? = null
         var wearApkSize = 0L
+        var wearApkSha256: String? = null
+
         var fallbackPhoneUrl: String? = null
+        var fallbackPhoneName: String? = null
         var fallbackPhoneSize = 0L
+        var fallbackPhoneSha256: String? = null
+
+        var checksumsUrl: String? = null
 
         val assets = json.optJSONArray("assets")
         if (assets != null) {
             for (i in 0 until assets.length()) {
                 val a = assets.getJSONObject(i)
-                val name = a.optString("name").lowercase(Locale.ROOT)
-                if (!name.endsWith(".apk")) continue
+                val rawName = a.optString("name")
+                val name = rawName.lowercase(Locale.ROOT)
                 val dl = a.optString("browser_download_url")
+                if (!dl.startsWith("https://", ignoreCase = true)) continue
+
+                if (name == "sha256sums.txt" || name == "checksums.txt" || name.endsWith(".sha256")) {
+                    if (checksumsUrl == null) checksumsUrl = dl
+                    continue
+                }
+
+                if (!name.endsWith(".apk")) continue
                 val sz = a.optLong("size", 0L)
+                val digest = parseSha256Digest(a.optString("digest"))
                 when {
                     name.contains("wear") || name.contains("watch") -> {
                         if (wearApkUrl == null) {
                             wearApkUrl = dl
+                            wearApkName = rawName
                             wearApkSize = sz
+                            wearApkSha256 = digest
                         }
                     }
                     name.contains("phone") -> {
                         if (phoneApkUrl == null) {
                             phoneApkUrl = dl
+                            phoneApkName = rawName
                             phoneApkSize = sz
+                            phoneApkSha256 = digest
                         }
                     }
                     else -> {
                         if (fallbackPhoneUrl == null) {
                             fallbackPhoneUrl = dl
+                            fallbackPhoneName = rawName
                             fallbackPhoneSize = sz
+                            fallbackPhoneSha256 = digest
                         }
                     }
                 }
             }
             if (phoneApkUrl == null) {
                 phoneApkUrl = fallbackPhoneUrl
+                phoneApkName = fallbackPhoneName
                 phoneApkSize = fallbackPhoneSize
+                phoneApkSha256 = fallbackPhoneSha256
             }
         }
 
@@ -581,11 +662,60 @@ private suspend fun fetchLatestRelease(): Result<ReleaseInfo> = withContext(Disp
             notes = notes,
             htmlUrl = htmlUrl,
             phoneApkUrl = phoneApkUrl,
+            phoneApkName = phoneApkName,
             phoneApkSize = phoneApkSize,
+            phoneApkSha256 = phoneApkSha256,
             wearApkUrl = wearApkUrl,
+            wearApkName = wearApkName,
             wearApkSize = wearApkSize,
+            wearApkSha256 = wearApkSha256,
+            checksumsUrl = checksumsUrl,
         )
     }
+}
+
+private fun parseSha256Digest(raw: String?): String? {
+    if (raw.isNullOrBlank()) return null
+    val hex = raw.trim().removePrefix("sha256:").removePrefix("SHA256:").lowercase(Locale.ROOT)
+    return if (hex.length == 64 && hex.all { it in '0'..'9' || it in 'a'..'f' }) hex else null
+}
+
+private fun fetchExpectedSha256(checksumsUrl: String, assetName: String?): String? {
+    if (assetName.isNullOrBlank() || !checksumsUrl.startsWith("https://", ignoreCase = true)) return null
+    return runCatching {
+        val conn = (URL(checksumsUrl).openConnection() as HttpURLConnection).apply {
+            instanceFollowRedirects = true
+            connectTimeout = 10_000
+            readTimeout = 10_000
+            setRequestProperty("User-Agent", "K-Share-Android")
+        }
+        if (conn.responseCode != 200) return@runCatching null
+        val bytes = conn.inputStream.use { ins ->
+            val buf = ByteArray(4096)
+            val out = java.io.ByteArrayOutputStream()
+            var total = 0
+            while (total < MAX_CHECKSUM_BYTES) {
+                val n = ins.read(buf, 0, minOf(buf.size, MAX_CHECKSUM_BYTES - total))
+                if (n <= 0) break
+                out.write(buf, 0, n)
+                total += n
+            }
+            out.toByteArray()
+        }
+        val text = String(bytes, StandardCharsets.UTF_8)
+        for (line in text.lineSequence()) {
+            val trimmed = line.trim()
+            if (trimmed.isEmpty() || trimmed.startsWith("#")) continue
+            val parts = trimmed.split(Regex("\\s+"), limit = 2)
+            if (parts.size < 2) continue
+            val hash = parseSha256Digest(parts[0]) ?: continue
+            val file = parts[1].trim().removePrefix("*").substringAfterLast('/')
+            if (file.equals(assetName, ignoreCase = true)) {
+                return@runCatching hash
+            }
+        }
+        null
+    }.getOrNull()
 }
 
 private fun isNewerVersion(remoteTag: String, currentVer: String): Boolean {
@@ -606,36 +736,89 @@ private fun isNewerVersion(remoteTag: String, currentVer: String): Boolean {
     return false
 }
 
-private suspend fun downloadApk(
+private suspend fun downloadVerifiedApk(
     ctx: Context,
     url: String,
     tag: String,
+    assetName: String?,
+    directSha256: String?,
+    checksumsUrl: String?,
     onProgress: (Float) -> Unit,
-): File? = withContext(Dispatchers.IO) {
-    runCatching {
+): DownloadOutcome = withContext(Dispatchers.IO) {
+    if (!url.startsWith("https://", ignoreCase = true)) {
+        return@withContext DownloadOutcome.IntegrityFailed
+    }
+
+    val expectedSha256 = directSha256
+        ?: checksumsUrl?.let { fetchExpectedSha256(it, assetName) }
+
+    // Release'te SHA256SUMS.txt varsa ancak beklenen özet okunamadıysa kurulumu durdur
+    if (checksumsUrl != null && expectedSha256 == null) {
+        return@withContext DownloadOutcome.IntegrityFailed
+    }
+
+    val dir = File(ctx.cacheDir, "updates").apply { mkdirs() }
+    val safeTag = tag.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+    val outFile = File(dir, "K-Share_$safeTag.apk")
+
+    try {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             instanceFollowRedirects = true
             connectTimeout = 15_000
             readTimeout = 30_000
             setRequestProperty("User-Agent", "K-Share-Android")
         }
-        val total = conn.contentLengthLong.coerceAtLeast(1L)
-        val dir = File(ctx.cacheDir, "updates").apply { mkdirs() }
-        val safeTag = tag.replace(Regex("[^a-zA-Z0-9._-]"), "_")
-        val outFile = File(dir, "K-Share_$safeTag.apk")
+        if (conn.responseCode != 200) {
+            return@withContext DownloadOutcome.NetworkFailed
+        }
+        val expectedLength = conn.contentLengthLong
+        if (expectedLength > MAX_APK_DOWNLOAD_BYTES) {
+            return@withContext DownloadOutcome.IntegrityFailed
+        }
+        val progressTotal = expectedLength.coerceAtLeast(1L)
+        val digest = MessageDigest.getInstance("SHA-256")
+        var done = 0L
+
         conn.inputStream.use { ins ->
             FileOutputStream(outFile).use { out ->
                 val buf = ByteArray(65_536)
-                var done = 0L
                 while (true) {
                     val n = ins.read(buf)
                     if (n <= 0) break
-                    out.write(buf, 0, n)
                     done += n
-                    onProgress((done.toFloat() / total.toFloat()).coerceIn(0f, 1f))
+                    if (done > MAX_APK_DOWNLOAD_BYTES) {
+                        throw SecurityException("APK size limit exceeded")
+                    }
+                    digest.update(buf, 0, n)
+                    out.write(buf, 0, n)
+                    onProgress((done.toFloat() / progressTotal.toFloat()).coerceIn(0f, 1f))
                 }
             }
         }
-        outFile
-    }.getOrNull()
+
+        if (expectedLength > 0L && done != expectedLength) {
+            runCatching { outFile.delete() }
+            return@withContext DownloadOutcome.NetworkFailed
+        }
+
+        if (expectedSha256 != null) {
+            val actualHex = digest.digest().joinToString("") { b -> String.format(Locale.US, "%02x", b) }
+            val matched = MessageDigest.isEqual(
+                actualHex.toByteArray(StandardCharsets.US_ASCII),
+                expectedSha256.toByteArray(StandardCharsets.US_ASCII),
+            )
+            if (!matched) {
+                runCatching { outFile.delete() }
+                return@withContext DownloadOutcome.IntegrityFailed
+            }
+        }
+
+        DownloadOutcome.Success(outFile)
+    } catch (_: SecurityException) {
+        runCatching { outFile.delete() }
+        DownloadOutcome.IntegrityFailed
+    } catch (_: Exception) {
+        runCatching { outFile.delete() }
+        DownloadOutcome.NetworkFailed
+    }
 }
