@@ -308,6 +308,52 @@ internal fun CancelFab(onClick: () -> Unit, modifier: Modifier = Modifier) {
     }
 }
 
+@Composable
+internal fun QrFab(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val scheme = MaterialTheme.colorScheme
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val press by animateFloatAsState(
+        targetValue = if (pressed) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.5f, stiffness = 500f),
+        label = "qrPress",
+    )
+    Box(
+        modifier
+            .size(52.dp)
+            .graphicsLayer {
+                val sc = 1f - 0.12f * press
+                scaleX = sc
+                scaleY = sc
+            }
+            .clip(CircleShape)
+            .background(scheme.primary)
+            .clickable(interactionSource = interaction, indication = null) { onClick() },
+        contentAlignment = Alignment.Center,
+    ) {
+        WearQrGlyph(24.dp, scheme.onPrimary)
+    }
+}
+
+@Composable
+internal fun WearQrGlyph(size: Dp, color: Color) {
+    Canvas(Modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val sw = w * 0.10f
+        val r = CornerRadius(w * 0.08f, w * 0.08f)
+        val box = w * 0.30f
+        drawRoundRect(color, Offset(w * 0.12f, h * 0.12f), Size(box, box), r, style = Stroke(sw))
+        drawRoundRect(color, Offset(w * 0.58f, h * 0.12f), Size(box, box), r, style = Stroke(sw))
+        drawRoundRect(color, Offset(w * 0.12f, h * 0.58f), Size(box, box), r, style = Stroke(sw))
+        val dot = w * 0.13f
+        drawRoundRect(color, Offset(w * 0.56f, h * 0.56f), Size(dot, dot), CornerRadius(dot * 0.3f))
+        drawRoundRect(color, Offset(w * 0.76f, h * 0.56f), Size(dot, dot), CornerRadius(dot * 0.3f))
+        drawRoundRect(color, Offset(w * 0.56f, h * 0.76f), Size(dot, dot), CornerRadius(dot * 0.3f))
+        drawRoundRect(color, Offset(w * 0.76f, h * 0.76f), Size(dot, dot), CornerRadius(dot * 0.3f))
+    }
+}
+
 private const val ICON_Y_REST = 0.360f
 private const val ICON_Y_END = 0.271f
 private const val ICON_SCALE_END = 0.85f
@@ -330,6 +376,7 @@ internal fun HeroListScreen(
     compact: Boolean = false,
     autoReveal: Boolean = false,
     onCancel: (() -> Unit)? = null,
+    onQr: (() -> Unit)? = null,
     onIconTap: (() -> Unit)? = null,
     endScale: Float = ICON_SCALE_END,
     endCenterY: Float = ICON_Y_END,
@@ -475,6 +522,13 @@ internal fun HeroListScreen(
                     exit = fadeOut() + scaleOut(targetScale = 0.3f),
                 ) { CancelFab(onClick = { onCancel?.invoke() }) }
 
+                Pop(
+                    visible = onQr != null && onCancel == null && !autoReveal && !atEnd && !dock,
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp),
+                    enter = fadeIn() + scaleIn(animationSpec = spring(dampingRatio = 0.5f, stiffness = 400f), initialScale = 0.3f),
+                    exit = fadeOut() + scaleOut(targetScale = 0.3f),
+                ) { QrFab(onClick = { onQr?.invoke() }) }
+
                 overlay()
             }
         }
@@ -489,6 +543,7 @@ fun WearPeerStage(
     slow: Boolean,
     error: String?,
     verificationCode: String? = null,
+    onQr: () -> Unit = {},
     onTap: () -> Unit,
     onRetry: () -> Unit,
     onDone: () -> Unit,
@@ -496,20 +551,24 @@ fun WearPeerStage(
 ) {
     val transferring = phase == WPhase.Connecting || phase == WPhase.Sending
     val finished = phase == WPhase.NotFound || phase == WPhase.Done
+    val searching = phase == WPhase.Searching
     HeroListScreen(
         icon = { PeerIcon(phase, progress, 1f) },
         text = { PeerText(phase, peerName, progress, slow, error, verificationCode) },
         wifiEnabled = !transferring || slow,
-        compact = transferring || finished,
+        compact = searching || transferring || finished,
         autoReveal = slow || finished,
         onCancel = if (transferring) onCancel else null,
+        onQr = if (searching) onQr else null,
         onIconTap = if (phase == WPhase.Found) onTap else null,
         endScale = when {
+            searching -> 0.78f
             transferring -> 0.70f
             finished -> 0.92f
             else -> ICON_SCALE_END
         },
         endCenterY = when {
+            searching -> 0.255f
             transferring -> 0.24f
             finished -> 0.255f
             else -> ICON_Y_END
