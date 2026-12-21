@@ -13,4 +13,5 @@
     <string name="core_err_apk_install_open_failed">Could not open APK install permission on this device</string>
     <string name="core_err_no_app_to_open">No app found to open this file</string>
     <string name="core_err_share_failed">Could not share</string>
+    <string name="core_err_radio">Bluetooth/Wi-Fi radio error. Make sure Bluetooth, Wi-Fi and Location are on, then try again.</string>
 </resources>
