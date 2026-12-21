@@ -34,6 +34,7 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketTimeoutException
 import java.security.SecureRandom
+import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicInteger
@@ -75,8 +76,8 @@ private class ItemCancelledException : Exception()
 
 /**
  * Quick Share tarzı aktarım.
- * Eşleşme ve adres alışverişi Nearby ile, dosya akışı mümkünse aynı Wi-Fi ağı üzerinden
- * AES-256-GCM şifreli uyarlanabilir paralel TCP (V2E) ile yapılır. Wi-Fi yolu kurulamazsa Nearby'a düşer.
+ * Eşleşme ve adres alışverişi Nearby ile, güvenilir cihaz doğrulaması ECDSA challenge-response ile,
+ * dosya akışı mümkünse aynı Wi-Fi ağı üzerinden AES-256-GCM şifreli paralel TCP (V2E) ile yapılır.
  */
 class KShareEngine(context: Context, var deviceName: String) {
 
@@ -94,11 +95,13 @@ class KShareEngine(context: Context, var deviceName: String) {
     /** Paralel aktarım tercihi (saatte daima 1 akış kullanılır). */
     @Volatile var parallelEnabled: Boolean = true
 
-    /** Kurulum başına sabit kriptografik cihaz kimliği: hem çift görünmeyi engeller hem güvenilir cihaz eşleşmesinde kullanılır. */
+    /** Kurulum başına sabit kriptografik cihaz kimliği. */
     private val myUid: String = prefs.getString("uid", null)?.takeIf { it.isNotBlank() }
         ?: secureToken(12).also {
             prefs.edit().putString("uid", it).apply()
         }
+
+    private val myDeviceId: String get() = "$myType:$myUid"
 
     private val _state = MutableStateFlow(ShareState())
     val state: StateFlow<ShareState> = _state.asStateFlow()
@@ -120,6 +123,18 @@ class KShareEngine(context: Context, var deviceName: String) {
     private var retryTargetKey: String? = null
     private var retryOldPeerId: String? = null
 
+    // Kriptografik güvenilir cihaz doğrulama durumu
+    private val pendingAuthDigits = HashMap<String, String>()
+    private val pendingPeerKeys = HashMap<String, String>()
+    private val pendingPeerNames = HashMap<String, String>()
+    private var activeAuthDigits: String = ""
+    private var activePeerKey: String? = null
+    private var activePeerName: String? = null
+    @Volatile private var awaitingAuth = false
+    private var activeAuthNonce: String? = null
+    private var activePinnedPubKey: String? = null
+    private var authTimeoutJob: Job? = null
+
     // Wi-Fi (doğrudan şifreli paralel TCP) yolu
     private var fastAddr: CompletableDeferred<FastAddr>? = null
     private var fastJob: Job? = null
@@ -138,6 +153,12 @@ class KShareEngine(context: Context, var deviceName: String) {
         repeat(length) {
             append(TOKEN_CHARS[secureRandom.nextInt(TOKEN_CHARS.length)])
         }
+    }
+
+    private fun randomNonceBase64(): String {
+        val bytes = ByteArray(32)
+        secureRandom.nextBytes(bytes)
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
     }
 
     /** Eşleşme adına cihaz tipi ve sabit kimlik eklenir ("~k:W:abc123..." saat, "~k:P:xyz789..." telefon). */
@@ -179,6 +200,17 @@ class KShareEngine(context: Context, var deviceName: String) {
         retryPeerDeferred = null
         retryTargetKey = null
         retryOldPeerId = null
+    }
+
+    private fun clearAuthState() {
+        authTimeoutJob?.cancel()
+        authTimeoutJob = null
+        awaitingAuth = false
+        activeAuthNonce = null
+        activePinnedPubKey = null
+        activeAuthDigits = ""
+        activePeerKey = null
+        activePeerName = null
     }
 
     // ---------- genel API ----------
@@ -337,6 +369,9 @@ class KShareEngine(context: Context, var deviceName: String) {
     fun decline() {
         val req = _state.value.incoming ?: return
         _state.update { it.copy(incoming = null) }
+        pendingAuthDigits.remove(req.endpointId)
+        pendingPeerKeys.remove(req.endpointId)
+        pendingPeerNames.remove(req.endpointId)
         client.rejectConnection(req.endpointId)
     }
 
@@ -443,6 +478,7 @@ class KShareEngine(context: Context, var deviceName: String) {
         runCatching { outgoing.toList().forEach { client.cancelPayload(it) } }
         runCatching { incomingFiles.keys.toList().forEach { client.cancelPayload(it) } }
         closeFast()
+        clearAuthState()
         discoveryRefreshJob?.cancel()
         discoveryRefreshJob = null
         clearRetry()
@@ -474,6 +510,7 @@ class KShareEngine(context: Context, var deviceName: String) {
         errorClearJob?.cancel()
         errorClearJob = null
         clearRetry()
+        clearAuthState()
         closeFast()
         fastAddr = null
         client.stopAdvertising()
@@ -487,6 +524,9 @@ class KShareEngine(context: Context, var deviceName: String) {
         cancelledItems.clear()
         peerKeys.clear()
         peerLastSeen.clear()
+        pendingAuthDigits.clear()
+        pendingPeerKeys.clear()
+        pendingPeerNames.clear()
         outgoingTotal = 0
         activeEndpoint = null
         _state.update { ShareState(received = it.received, transfers = it.transfers) }
@@ -545,10 +585,13 @@ class KShareEngine(context: Context, var deviceName: String) {
 
     private val connectionCallback = object : ConnectionLifecycleCallback() {
         override fun onConnectionInitiated(id: String, info: ConnectionInfo) {
+            pendingAuthDigits[id] = info.authenticationDigits
             if (sending) {
                 client.acceptConnection(id, payloadCallback)
             } else {
                 val (n, _, key) = parseName(info.endpointName)
+                pendingPeerKeys[id] = key
+                pendingPeerNames[id] = n
                 _state.update {
                     it.copy(
                         incoming = IncomingRequest(
@@ -569,11 +612,15 @@ class KShareEngine(context: Context, var deviceName: String) {
                 errorClearJob?.cancel()
                 errorClearJob = null
                 clearRetry()
+                clearAuthState()
                 cancelledItems.clear()
                 lastItemCancelAt = 0L
                 client.stopDiscovery()
                 client.stopAdvertising()
                 activeEndpoint = id
+                activeAuthDigits = pendingAuthDigits.remove(id).orEmpty()
+                activePeerKey = pendingPeerKeys.remove(id)
+                activePeerName = pendingPeerNames.remove(id)
                 _state.update {
                     it.copy(
                         stage = Stage.Transferring,
@@ -584,8 +631,9 @@ class KShareEngine(context: Context, var deviceName: String) {
                     )
                 }
                 if (sending) {
+                    sendIdentityAnnouncement(id)
                     fastJob = scope.launch {
-                        val addr = withTimeoutOrNull(7000) { fastAddr?.await() }
+                        val addr = withTimeoutOrNull(9_000) { fastAddr?.await() }
                         val viaWifi = addr != null && sendViaWifi(addr)
                         if (!viaWifi && sending) {
                             awaitFastLink()
@@ -593,9 +641,18 @@ class KShareEngine(context: Context, var deviceName: String) {
                         }
                     }
                 } else {
-                    startFastServer(id)
+                    val peerKey = activePeerKey
+                    val pinnedPubKey = peerKey?.let { TrustedKeyStore.getPublicKey(app, it) }
+                    if (pinnedPubKey != null) {
+                        startChallengeResponse(id, pinnedPubKey)
+                    } else {
+                        startFastServer(id)
+                    }
                 }
             } else {
+                pendingAuthDigits.remove(id)
+                pendingPeerKeys.remove(id)
+                pendingPeerNames.remove(id)
                 _state.update { it.copy(incoming = null) }
                 if (sending) {
                     val now = System.currentTimeMillis()
@@ -627,6 +684,44 @@ class KShareEngine(context: Context, var deviceName: String) {
         }
     }
 
+    private fun sendIdentityAnnouncement(endpointId: String) {
+        val authDigits = activeAuthDigits
+        scope.launch(Dispatchers.IO) {
+            val pub = DeviceIdentity.publicKeyBase64() ?: return@launch
+            val sig = DeviceIdentity.sign("KSHARE_ID|$authDigits|$myDeviceId") ?: return@launch
+            runCatching {
+                client.sendPayload(
+                    endpointId,
+                    Payload.fromBytes("$IDENTITY_PREFIX$pub|$sig".toByteArray()),
+                )
+            }
+        }
+    }
+
+    private fun startChallengeResponse(endpointId: String, pinnedPubKey: String) {
+        val nonce = randomNonceBase64()
+        awaitingAuth = true
+        activeAuthNonce = nonce
+        activePinnedPubKey = pinnedPubKey
+        runCatching {
+            client.sendPayload(endpointId, Payload.fromBytes("$AUTH_CHALLENGE_PREFIX$nonce".toByteArray()))
+        }
+        authTimeoutJob?.cancel()
+        authTimeoutJob = scope.launch {
+            delay(AUTH_TIMEOUT_MS)
+            if (awaitingAuth && activeEndpoint == endpointId) {
+                rejectFailedAuth(endpointId)
+            }
+        }
+    }
+
+    private fun rejectFailedAuth(endpointId: String) {
+        clearAuthState()
+        runCatching { client.disconnectFromEndpoint(endpointId) }
+        fail(app.getString(R.string.core_err_connection_failed))
+        if (receiving) startReceiving()
+    }
+
     private val payloadCallback = object : PayloadCallback() {
         override fun onPayloadReceived(id: String, payload: Payload) {
             when (payload.type) {
@@ -642,6 +737,64 @@ class KShareEngine(context: Context, var deviceName: String) {
                             val pid = s.removePrefix(CANCEL_ITEM_PREFIX).toLongOrNull()
                             if (pid != null) onRemoteCancelItem(pid)
                         }
+                        s.startsWith(IDENTITY_PREFIX) -> {
+                            if (receiving) {
+                                val parts = s.removePrefix(IDENTITY_PREFIX).split("|")
+                                val pub = parts.getOrNull(0).orEmpty()
+                                val sig = parts.getOrNull(1).orEmpty()
+                                val peerKey = activePeerKey
+                                val digits = activeAuthDigits
+                                val peerName = activePeerName
+                                if (peerKey != null && pub.isNotEmpty() && sig.isNotEmpty()) {
+                                    scope.launch(Dispatchers.IO) {
+                                        val ok = DeviceIdentity.verify(pub, "KSHARE_ID|$digits|$peerKey", sig)
+                                        if (ok) {
+                                            val pendingName = TrustedKeyStore.consumePendingTrust(peerKey)
+                                            if (pendingName != null) {
+                                                TrustedKeyStore.pin(app, peerKey, pendingName.ifBlank { peerName ?: peerKey }, pub)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        s.startsWith(AUTH_CHALLENGE_PREFIX) -> {
+                            if (sending) {
+                                val nonce = s.removePrefix(AUTH_CHALLENGE_PREFIX)
+                                val digits = activeAuthDigits
+                                scope.launch(Dispatchers.IO) {
+                                    val sig = DeviceIdentity.sign("KSHARE_AUTH|$nonce|$digits|$myDeviceId") ?: return@launch
+                                    runCatching {
+                                        client.sendPayload(id, Payload.fromBytes("$AUTH_RESPONSE_PREFIX$sig".toByteArray()))
+                                    }
+                                }
+                            }
+                        }
+                        s.startsWith(AUTH_RESPONSE_PREFIX) -> {
+                            if (receiving && awaitingAuth && id == activeEndpoint) {
+                                val sig = s.removePrefix(AUTH_RESPONSE_PREFIX)
+                                val nonce = activeAuthNonce
+                                val pub = activePinnedPubKey
+                                val peerKey = activePeerKey
+                                val digits = activeAuthDigits
+                                scope.launch(Dispatchers.IO) {
+                                    val verified = nonce != null && pub != null && peerKey != null &&
+                                        DeviceIdentity.verify(pub, "KSHARE_AUTH|$nonce|$digits|$peerKey", sig)
+                                    withContext(Dispatchers.Main.immediate) {
+                                        if (id != activeEndpoint || !awaitingAuth) return@withContext
+                                        if (verified) {
+                                            authTimeoutJob?.cancel()
+                                            authTimeoutJob = null
+                                            awaitingAuth = false
+                                            activeAuthNonce = null
+                                            startFastServer(id)
+                                        } else {
+                                            rejectFailedAuth(id)
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         s.startsWith("FASTADDR|") -> {
                             val p = s.split("|")
                             val port = p.getOrNull(2)?.toIntOrNull()
@@ -653,6 +806,7 @@ class KShareEngine(context: Context, var deviceName: String) {
                             }
                         }
                         else -> {
+                            if (receiving && awaitingAuth) return
                             val i = s.indexOf('|')
                             val pid = if (i > 0) s.substring(0, i).toLongOrNull() else null
                             if (pid != null) {
@@ -664,6 +818,10 @@ class KShareEngine(context: Context, var deviceName: String) {
                     }
                 }
                 Payload.Type.FILE -> {
+                    if (receiving && awaitingAuth) {
+                        runCatching { client.cancelPayload(payload.id) }
+                        return
+                    }
                     incomingFiles[payload.id] = payload
                     _state.update {
                         it.copy(
@@ -1286,6 +1444,10 @@ class KShareEngine(context: Context, var deviceName: String) {
         const val CANCEL_MSG = "KSHARE_CANCEL"
         const val CANCEL_ITEM_PREFIX = "KSHARE_CANCEL_ITEM|"
         const val FAST_DONE_MSG = "KSHARE_FAST_DONE"
+        const val IDENTITY_PREFIX = "KSHARE_ID|"
+        const val AUTH_CHALLENGE_PREFIX = "KSHARE_AUTH_CHALLENGE|"
+        const val AUTH_RESPONSE_PREFIX = "KSHARE_AUTH_RESPONSE|"
+        const val AUTH_TIMEOUT_MS = 6_000L
         const val V2_STREAM_MAGIC = -2
         const val V2E_STREAM_MAGIC = -3
         const val V2_CANCEL_BYTE = 0x58
