@@ -9,9 +9,6 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.ConnectivityManager
-import android.net.Network
-import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Environment
 import android.provider.MediaStore
@@ -109,10 +106,14 @@ import com.google.zxing.MultiFormatReader
 import com.google.zxing.PlanarYUVLuminanceSource
 import com.google.zxing.common.HybridBinarizer
 import com.kshare.core.FileActions
+import java.io.BufferedInputStream
+import java.io.ByteArrayOutputStream
 import java.io.IOException
-import java.net.HttpURLConnection
+import java.io.InputStream
 import java.net.Inet4Address
 import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
 import java.net.SocketTimeoutException
 import java.net.URL
 import java.net.URLEncoder
@@ -124,14 +125,14 @@ import java.security.cert.X509Certificate
 import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
-import javax.net.ssl.HostnameVerifier
-import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLSocket
 import javax.net.ssl.X509TrustManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 
 private fun qrTr(trText: String, enText: String): String =
@@ -329,14 +330,20 @@ fun QrScannerOverlay(
     }
 }
 
-// ---------- Yerel Oturum İstemcisi ----------
+// ---------- Yerel Oturum İstemcisi (Doğrudan TCP / TLS Soket) ----------
 
 private data class ParsedSessionUrl(
-    val baseUrl: String,
     val host: String,
     val port: Int,
+    val tokenPrefix: String,
     val isHttps: Boolean,
     val certFingerprintHex: String?,
+)
+
+private data class RawHttpResponse(
+    val statusCode: Int,
+    val contentLength: Long,
+    val body: String,
 )
 
 private data class RemoteFileItem(
@@ -375,8 +382,8 @@ private fun parseSessionUrl(raw: String): ParsedSessionUrl? {
     val host = url.host ?: return null
     val addr = runCatching { InetAddress.getByName(host) }.getOrNull() ?: return null
     if (addr !is Inet4Address || !addr.isSiteLocalAddress) return null
-    val path = url.path?.trim('/').orEmpty()
-    if (path.isEmpty() || '/' in path) return null
+    val token = url.path?.trim('/').orEmpty()
+    if (token.isEmpty() || '/' in token) return null
     val port = if (url.port > 0) url.port else if (proto == "https") 443 else 80
 
     var fpHex: String? = null
@@ -391,9 +398,9 @@ private fun parseSessionUrl(raw: String): ParsedSessionUrl? {
         }
     }
     return ParsedSessionUrl(
-        baseUrl = withoutFrag,
         host = host,
         port = port,
+        tokenPrefix = "/$token",
         isHttps = proto == "https",
         certFingerprintHex = fpHex,
     )
@@ -414,7 +421,7 @@ private class QrSessionClient(
         .ifEmpty { "K-Share App" }
         .take(40)
 
-    private val pinnedSsl: Pair<SSLContext, HostnameVerifier>? by lazy {
+    private val pinnedSslContext: SSLContext? by lazy {
         val fp = session.certFingerprintHex ?: return@lazy null
         val expectedBytes = hexToBytes(fp) ?: return@lazy null
         val tm = object : X509TrustManager {
@@ -428,128 +435,172 @@ private class QrSessionClient(
             }
             override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
         }
-        val sslCtx = SSLContext.getInstance("TLS").apply {
+        SSLContext.getInstance("TLS").apply {
             init(null, arrayOf(tm), SecureRandom())
         }
-        val hv = HostnameVerifier { _, sslSession ->
-            val leaf = runCatching { sslSession.peerCertificates.firstOrNull() as? X509Certificate }.getOrNull()
-                ?: return@HostnameVerifier false
-            val actual = MessageDigest.getInstance("SHA-256").digest(leaf.encoded)
-            MessageDigest.isEqual(actual, expectedBytes)
-        }
-        sslCtx to hv
     }
 
-    @Suppress("DEPRECATION")
-    private fun findWifiNetwork(): Network? {
-        val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return null
-        val active = cm.activeNetwork
-        if (active != null && cm.getNetworkCapabilities(active)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true) {
-            return active
-        }
-        return runCatching {
-            cm.allNetworks.firstOrNull { net ->
-                cm.getNetworkCapabilities(net)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
-            }
-        }.getOrNull()
-    }
+    private fun openSocket(readTimeoutMs: Int = 8_000): Socket {
+        val raw = Socket()
+        raw.tcpNoDelay = true
+        raw.connect(InetSocketAddress(session.host, session.port), 4_000)
+        raw.soTimeout = readTimeoutMs
+        if (!session.isHttps) return raw
 
-    private fun openConn(subPath: String, method: String = "GET", readTimeoutMs: Int = 8_000): HttpURLConnection {
-        val target = URL("${session.baseUrl}$subPath")
-        val wifiNet = findWifiNetwork()
-        val conn = (runCatching { wifiNet?.openConnection(target) as? HttpURLConnection }.getOrNull()
-            ?: (target.openConnection() as HttpURLConnection))
-        if (conn is HttpsURLConnection) {
-            val tls = pinnedSsl ?: throw IOException(
+        val sslCtx = pinnedSslContext ?: run {
+            runCatching { raw.close() }
+            throw IOException(
                 qrTr(
                     "HTTPS oturumu için sertifika parmak izi eksik. QR kodu yeniden okut.",
                     "Missing certificate fingerprint for HTTPS session. Rescan the QR code.",
                 ),
             )
-            conn.sslSocketFactory = tls.first.socketFactory
-            conn.hostnameVerifier = tls.second
         }
-        conn.requestMethod = method
-        conn.connectTimeout = 4_000
-        conn.readTimeout = readTimeoutMs
-        conn.instanceFollowRedirects = false
-        conn.useCaches = false
-        conn.setRequestProperty("Connection", "close")
-        conn.setRequestProperty("X-KShare-Client", asciiClientHeader)
-        synchronized(cookies) {
-            if (cookies.isNotEmpty()) {
-                conn.setRequestProperty(
-                    "Cookie",
-                    cookies.entries.joinToString("; ") { "${it.key}=${it.value}" },
-                )
-            }
-        }
-        return conn
+        val ssl = sslCtx.socketFactory.createSocket(raw, session.host, session.port, true) as SSLSocket
+        ssl.soTimeout = readTimeoutMs
+        ssl.startHandshake()
+        return ssl
     }
 
-    private fun captureCookies(conn: HttpURLConnection) {
-        val setCookies = conn.headerFields["Set-Cookie"]
-            ?: conn.headerFields["set-cookie"]
-            ?: return
-        synchronized(cookies) {
-            for (header in setCookies) {
-                val kv = header.substringBefore(';').trim()
-                val eq = kv.indexOf('=')
-                if (eq > 0) {
-                    cookies[kv.substring(0, eq).trim()] = kv.substring(eq + 1).trim()
-                }
+    private fun buildCookieHeader(): String? = synchronized(cookies) {
+        if (cookies.isEmpty()) null
+        else cookies.entries.joinToString("; ") { "${it.key}=${it.value}" }
+    }
+
+    private fun recordSetCookie(headerValue: String) {
+        val kv = headerValue.substringBefore(';').trim()
+        val eq = kv.indexOf('=')
+        if (eq > 0) {
+            synchronized(cookies) {
+                cookies[kv.substring(0, eq).trim()] = kv.substring(eq + 1).trim()
             }
         }
     }
 
-    private fun readBody(conn: HttpURLConnection): String {
-        val stream = runCatching {
-            if (conn.responseCode in 200..399) conn.inputStream else conn.errorStream
-        }.getOrNull() ?: return ""
-        return stream.bufferedReader(StandardCharsets.UTF_8).use { it.readText() }
+    private fun readAsciiLine(input: InputStream): String? {
+        val out = ByteArrayOutputStream()
+        var prev = -1
+        while (true) {
+            val b = input.read()
+            if (b == -1) return if (out.size() == 0) null else out.toString("UTF-8")
+            if (b == '\n'.code) {
+                val bytes = out.toByteArray()
+                val len = if (prev == '\r'.code && bytes.isNotEmpty()) bytes.size - 1 else bytes.size
+                return String(bytes, 0, len, StandardCharsets.UTF_8)
+            }
+            out.write(b)
+            prev = b
+        }
+    }
+
+    private fun readResponseHead(input: InputStream): Pair<Int, Long> {
+        val statusLine = readAsciiLine(input) ?: throw IOException("Empty HTTP response")
+        val statusCode = statusLine.split(' ').getOrNull(1)?.toIntOrNull() ?: throw IOException("Invalid HTTP status")
+        var contentLength = -1L
+        while (true) {
+            val line = readAsciiLine(input) ?: break
+            if (line.isEmpty()) break
+            val colon = line.indexOf(':')
+            if (colon > 0) {
+                val k = line.substring(0, colon).trim().lowercase(Locale.US)
+                val v = line.substring(colon + 1).trim()
+                if (k == "set-cookie") recordSetCookie(v)
+                else if (k == "content-length") contentLength = v.toLongOrNull() ?: -1L
+            }
+        }
+        return statusCode to contentLength
+    }
+
+    private fun readBodyBytes(input: InputStream, contentLength: Long): ByteArray {
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(8_192)
+        if (contentLength >= 0L) {
+            var remaining = contentLength
+            while (remaining > 0L) {
+                val n = input.read(buf, 0, minOf(buf.size.toLong(), remaining).toInt())
+                if (n <= 0) break
+                out.write(buf, 0, n)
+                remaining -= n
+            }
+        } else {
+            while (true) {
+                val n = input.read(buf)
+                if (n <= 0) break
+                out.write(buf, 0, n)
+            }
+        }
+        return out.toByteArray()
+    }
+
+    private fun executeRequest(
+        method: String,
+        subPath: String,
+        bodyBytes: ByteArray? = null,
+        extraHeaders: Map<String, String> = emptyMap(),
+        readTimeoutMs: Int = 8_000,
+    ): RawHttpResponse {
+        return openSocket(readTimeoutMs).use { sock ->
+            val out = sock.getOutputStream()
+            val sb = StringBuilder()
+                .append(method).append(' ').append(session.tokenPrefix).append(subPath).append(" HTTP/1.1\r\n")
+                .append("Host: ").append(session.host).append(':').append(session.port).append("\r\n")
+                .append("X-KShare-Client: ").append(asciiClientHeader).append("\r\n")
+                .append("Connection: close\r\n")
+            buildCookieHeader()?.let { sb.append("Cookie: ").append(it).append("\r\n") }
+            for ((k, v) in extraHeaders) {
+                sb.append(k).append(": ").append(v).append("\r\n")
+            }
+            if (bodyBytes != null || method == "POST") {
+                sb.append("Content-Length: ").append(bodyBytes?.size ?: 0).append("\r\n")
+            }
+            sb.append("\r\n")
+            out.write(sb.toString().toByteArray(StandardCharsets.UTF_8))
+            if (bodyBytes != null && bodyBytes.isNotEmpty()) {
+                out.write(bodyBytes)
+            }
+            out.flush()
+
+            val ins = BufferedInputStream(sock.getInputStream(), 16_384)
+            val (code, len) = readResponseHead(ins)
+            val body = String(readBodyBytes(ins, len), StandardCharsets.UTF_8)
+            RawHttpResponse(code, len, body)
+        }
     }
 
     fun fetchFiles(): SessionFetchResult {
         return try {
-            val conn = openConn("/api/files")
-            try {
-                val code = conn.responseCode
-                captureCookies(conn)
-                val body = readBody(conn)
-                when (code) {
-                    200 -> {
-                        val root = JSONObject(body)
-                        val allowUp = root.optBoolean("allowUpload", false)
-                        val arr = root.optJSONArray("files")
-                        val items = ArrayList<RemoteFileItem>()
-                        if (arr != null) {
-                            for (i in 0 until arr.length()) {
-                                val o = arr.getJSONObject(i)
-                                items += RemoteFileItem(
-                                    index = o.optInt("index", i),
-                                    name = o.optString("name", "file_$i"),
-                                    sizeText = o.optString("size", ""),
-                                    rawSize = o.optLong("rawSize", -1L),
-                                    media = o.optString("media", "other"),
-                                    preview = o.optString("preview", "").ifEmpty { null },
-                                )
-                            }
-                        }
-                        SessionFetchResult.Ready(allowUp, items)
-                    }
-                    401 -> SessionFetchResult.PinRequired
-                    403 -> {
-                        val json = runCatching { JSONObject(body) }.getOrNull()
-                        if (json?.optBoolean("approvalRequired", false) == true) {
-                            SessionFetchResult.ApprovalRequired(json.optString("status", "none"))
-                        } else {
-                            SessionFetchResult.Error(qrTr("Erişim reddedildi veya oturum süresi doldu.", "Access denied or session expired."))
+            val resp = executeRequest("GET", "/api/files")
+            when (resp.statusCode) {
+                200 -> {
+                    val root = JSONObject(resp.body)
+                    val allowUp = root.optBoolean("allowUpload", false)
+                    val arr = root.optJSONArray("files")
+                    val items = ArrayList<RemoteFileItem>()
+                    if (arr != null) {
+                        for (i in 0 until arr.length()) {
+                            val o = arr.getJSONObject(i)
+                            items += RemoteFileItem(
+                                index = o.optInt("index", i),
+                                name = o.optString("name", "file_$i"),
+                                sizeText = o.optString("size", ""),
+                                rawSize = o.optLong("rawSize", -1L),
+                                media = o.optString("media", "other"),
+                                preview = o.optString("preview", "").ifEmpty { null },
+                            )
                         }
                     }
-                    else -> SessionFetchResult.Error("HTTP $code")
+                    SessionFetchResult.Ready(allowUp, items)
                 }
-            } finally {
-                conn.disconnect()
+                401 -> SessionFetchResult.PinRequired
+                403 -> {
+                    val json = runCatching { JSONObject(resp.body) }.getOrNull()
+                    if (json?.optBoolean("approvalRequired", false) == true) {
+                        SessionFetchResult.ApprovalRequired(json.optString("status", "none"))
+                    } else {
+                        SessionFetchResult.Error(qrTr("Erişim reddedildi veya oturum süresi doldu.", "Access denied or session expired."))
+                    }
+                }
+                else -> SessionFetchResult.Error("HTTP ${resp.statusCode}")
             }
         } catch (_: SocketTimeoutException) {
             SessionFetchResult.Error(
@@ -565,19 +616,8 @@ private class QrSessionClient(
 
     fun submitPin(pin: String): Pair<Boolean, Boolean> {
         return try {
-            val conn = openConn("/api/auth", method = "POST")
-            conn.doOutput = true
-            val bytes = pin.toByteArray(StandardCharsets.UTF_8)
-            conn.setFixedLengthStreamingMode(bytes.size)
-            try {
-                conn.outputStream.use { it.write(bytes) }
-                val code = conn.responseCode
-                captureCookies(conn)
-                readBody(conn)
-                (code == 200) to (code == 429)
-            } finally {
-                conn.disconnect()
-            }
+            val resp = executeRequest("POST", "/api/auth", pin.toByteArray(StandardCharsets.UTF_8))
+            (resp.statusCode == 200) to (resp.statusCode == 429)
         } catch (_: Exception) {
             false to false
         }
@@ -585,20 +625,10 @@ private class QrSessionClient(
 
     fun requestAccess(): String {
         return try {
-            val conn = openConn("/api/request-access", method = "POST")
-            conn.doOutput = true
-            conn.setFixedLengthStreamingMode(0)
-            try {
-                conn.outputStream.use { }
-                val code = conn.responseCode
-                captureCookies(conn)
-                val body = readBody(conn)
-                if (code == 429) return "rate_limited"
-                if (code == 401) return "pin_required"
-                runCatching { JSONObject(body).optString("status", "pending") }.getOrDefault("pending")
-            } finally {
-                conn.disconnect()
-            }
+            val resp = executeRequest("POST", "/api/request-access", ByteArray(0))
+            if (resp.statusCode == 429) return "rate_limited"
+            if (resp.statusCode == 401) return "pin_required"
+            runCatching { JSONObject(resp.body).optString("status", "pending") }.getOrDefault("pending")
         } catch (_: Exception) {
             "error"
         }
@@ -606,16 +636,9 @@ private class QrSessionClient(
 
     fun pollApprovalStatus(): String {
         return try {
-            val conn = openConn("/api/approval-status")
-            try {
-                val code = conn.responseCode
-                captureCookies(conn)
-                val body = readBody(conn)
-                if (code == 401) return "pin_required"
-                runCatching { JSONObject(body).optString("status", "pending") }.getOrDefault("pending")
-            } finally {
-                conn.disconnect()
-            }
+            val resp = executeRequest("GET", "/api/approval-status")
+            if (resp.statusCode == 401) return "pin_required"
+            runCatching { JSONObject(resp.body).optString("status", "pending") }.getOrDefault("pending")
         } catch (_: Exception) {
             "error"
         }
@@ -623,45 +646,57 @@ private class QrSessionClient(
 
     fun downloadFile(item: RemoteFileItem, onProgress: (Float) -> Unit): Uri? {
         val encodedName = URLEncoder.encode(item.name, "UTF-8").replace("+", "%20")
-        val conn = openConn("/file/${item.index}/$encodedName", method = "GET", readTimeoutMs = 60_000)
         val resolver = ctx.contentResolver
         var savedUri: Uri? = null
         return try {
-            val code = conn.responseCode
-            captureCookies(conn)
-            if (code != 200) return null
-            val total = conn.contentLengthLong.takeIf { it > 0L } ?: item.rawSize
-            val values = ContentValues().apply {
-                put(MediaStore.MediaColumns.DISPLAY_NAME, item.name)
-                put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/K-Share")
-                put(MediaStore.MediaColumns.IS_PENDING, 1)
-            }
-            savedUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return null
-            var downloaded = 0L
-            conn.inputStream.use { ins ->
-                resolver.openOutputStream(savedUri)?.use { out ->
+            openSocket(readTimeoutMs = 60_000).use { sock ->
+                val out = sock.getOutputStream()
+                val sb = StringBuilder()
+                    .append("GET ").append(session.tokenPrefix).append("/file/").append(item.index).append('/').append(encodedName).append(" HTTP/1.1\r\n")
+                    .append("Host: ").append(session.host).append(':').append(session.port).append("\r\n")
+                    .append("X-KShare-Client: ").append(asciiClientHeader).append("\r\n")
+                    .append("Connection: close\r\n")
+                buildCookieHeader()?.let { sb.append("Cookie: ").append(it).append("\r\n") }
+                sb.append("\r\n")
+                out.write(sb.toString().toByteArray(StandardCharsets.UTF_8))
+                out.flush()
+
+                val ins = BufferedInputStream(sock.getInputStream(), 65_536)
+                val (code, len) = readResponseHead(ins)
+                if (code != 200) return null
+                val total = len.takeIf { it > 0L } ?: item.rawSize
+                val values = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, item.name)
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/K-Share")
+                    put(MediaStore.MediaColumns.IS_PENDING, 1)
+                }
+                savedUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return null
+                var downloaded = 0L
+                resolver.openOutputStream(savedUri)?.use { fileOut ->
                     val buf = ByteArray(65_536)
-                    while (true) {
-                        val n = ins.read(buf)
+                    var remaining = len
+                    while (remaining < 0L || remaining > 0L) {
+                        val toRead = if (remaining < 0L) buf.size else minOf(buf.size.toLong(), remaining).toInt()
+                        val n = ins.read(buf, 0, toRead)
                         if (n <= 0) break
-                        out.write(buf, 0, n)
+                        fileOut.write(buf, 0, n)
                         downloaded += n
+                        if (remaining > 0L) remaining -= n
                         if (total > 0L) {
                             onProgress((downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f))
                         }
                     }
-                    out.flush()
+                    fileOut.flush()
                 } ?: throw IOException("Output stream unavailable")
+
+                val done = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
+                resolver.update(savedUri, done, null, null)
+                onProgress(1f)
+                savedUri
             }
-            val done = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
-            resolver.update(savedUri, done, null, null)
-            onProgress(1f)
-            savedUri
         } catch (_: Exception) {
             savedUri?.let { runCatching { resolver.delete(it, null, null) } }
             null
-        } finally {
-            conn.disconnect()
         }
     }
 
@@ -669,14 +704,22 @@ private class QrSessionClient(
         val (name, size) = queryNameAndSize(ctx, uri)
         if (size < 0L) return false
         val encoded = URLEncoder.encode(name, "UTF-8").replace("+", "%20")
-        val conn = openConn("/upload?name=$encoded", method = "POST", readTimeoutMs = 60_000)
-        conn.doOutput = true
-        conn.setRequestProperty("X-File-Name", encoded)
-        conn.setFixedLengthStreamingMode(size)
         return try {
-            val ins = ctx.contentResolver.openInputStream(uri) ?: return false
-            ins.use { input ->
-                conn.outputStream.use { out ->
+            openSocket(readTimeoutMs = 60_000).use { sock ->
+                val out = sock.getOutputStream()
+                val sb = StringBuilder()
+                    .append("POST ").append(session.tokenPrefix).append("/upload?name=").append(encoded).append(" HTTP/1.1\r\n")
+                    .append("Host: ").append(session.host).append(':').append(session.port).append("\r\n")
+                    .append("X-KShare-Client: ").append(asciiClientHeader).append("\r\n")
+                    .append("X-File-Name: ").append(encoded).append("\r\n")
+                    .append("Content-Length: ").append(size).append("\r\n")
+                    .append("Connection: close\r\n")
+                buildCookieHeader()?.let { sb.append("Cookie: ").append(it).append("\r\n") }
+                sb.append("\r\n")
+                out.write(sb.toString().toByteArray(StandardCharsets.UTF_8))
+
+                val fileIn = ctx.contentResolver.openInputStream(uri) ?: return false
+                fileIn.use { input ->
                     val buf = ByteArray(65_536)
                     var sent = 0L
                     while (true) {
@@ -688,33 +731,24 @@ private class QrSessionClient(
                             onProgress((sent.toFloat() / size.toFloat()).coerceIn(0f, 1f))
                         }
                     }
-                    out.flush()
                 }
+                out.flush()
+
+                val ins = BufferedInputStream(sock.getInputStream(), 8_192)
+                val (code, _) = readResponseHead(ins)
+                code in 200..299
             }
-            val code = conn.responseCode
-            readBody(conn)
-            code in 200..299
         } catch (_: Exception) {
             false
-        } finally {
-            conn.disconnect()
         }
     }
 
     fun sendText(text: String): Boolean {
-        val bytes = text.toByteArray(StandardCharsets.UTF_8)
-        val conn = openConn("/text", method = "POST")
-        conn.doOutput = true
-        conn.setFixedLengthStreamingMode(bytes.size)
         return try {
-            conn.outputStream.use { it.write(bytes) }
-            val code = conn.responseCode
-            readBody(conn)
-            code in 200..299
+            val resp = executeRequest("POST", "/text", text.toByteArray(StandardCharsets.UTF_8))
+            resp.statusCode in 200..299
         } catch (_: Exception) {
             false
-        } finally {
-            conn.disconnect()
         }
     }
 }
@@ -796,7 +830,15 @@ fun QrJoinSheet(
     suspend fun refreshSession() {
         val c = client ?: return
         phase = JoinPhase.Loading
-        when (val res = withContext(Dispatchers.IO) { c.fetchFiles() }) {
+        val res = withTimeoutOrNull(7_000L) {
+            withContext(Dispatchers.IO) { c.fetchFiles() }
+        } ?: SessionFetchResult.Error(
+            qrTr(
+                "Bağlantı zaman aşımına uğradı (${parsed?.host}:${parsed?.port}).",
+                "Connection timed out (${parsed?.host}:${parsed?.port}).",
+            ),
+        )
+        when (res) {
             is SessionFetchResult.Ready -> {
                 allowUpload = res.allowUpload
                 files = res.files
@@ -810,7 +852,9 @@ fun QrJoinSheet(
                     phase = JoinPhase.Denied
                 } else {
                     phase = JoinPhase.Waiting
-                    val reqStatus = withContext(Dispatchers.IO) { c.requestAccess() }
+                    val reqStatus = withTimeoutOrNull(7_000L) {
+                        withContext(Dispatchers.IO) { c.requestAccess() }
+                    } ?: "error"
                     when (reqStatus) {
                         "approved" -> refreshSession()
                         "denied" -> phase = JoinPhase.Denied
