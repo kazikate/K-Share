@@ -116,6 +116,7 @@ class KShareEngine(context: Context, var deviceName: String) {
     private val outgoing = HashSet<Long>()
     private val peerKeys = HashMap<String, String>()
     private val peerLastSeen = HashMap<String, Long>()
+    private var startJob: Job? = null
     private var discoveryRefreshJob: Job? = null
     private var errorClearJob: Job? = null
     private var pendingRetryJob: Job? = null
@@ -217,6 +218,15 @@ class KShareEngine(context: Context, var deviceName: String) {
         activePeerName = null
     }
 
+    private fun isRetryableRadioError(e: Exception): Boolean {
+        val m = e.message.orEmpty()
+        return "8007" in m ||
+            "STATUS_RADIO_ERROR" in m ||
+            "8001" in m ||
+            "8002" in m ||
+            "STATUS_ALREADY_" in m
+    }
+
     // ---------- genel API ----------
 
     fun clearTransfers() {
@@ -229,28 +239,78 @@ class KShareEngine(context: Context, var deviceName: String) {
         reset()
         receiving = true
         wifi.start()
-        val options = AdvertisingOptions.Builder()
-            .setStrategy(STRATEGY)
-            .setConnectionType(ConnectionType.NON_DISRUPTIVE)
-            .build()
-        client.startAdvertising(advName(), SERVICE_ID, connectionCallback, options)
-            .addOnSuccessListener {
-                _state.update { s -> if (s.stage == Stage.Idle) s.copy(stage = Stage.Advertising) else s }
+        startAdvertisingWithRetry(attempt = 0)
+    }
+
+    private fun startAdvertisingWithRetry(attempt: Int) {
+        startJob?.cancel()
+        startJob = scope.launch {
+            val waitMs = when (attempt) {
+                0 -> RADIO_SETTLE_MS
+                1 -> 600L
+                2 -> 1_200L
+                else -> 2_000L
             }
-            .addOnFailureListener { fail(it.message) }
+            delay(waitMs)
+            if (!receiving) return@launch
+            val options = AdvertisingOptions.Builder()
+                .setStrategy(STRATEGY)
+                .setConnectionType(ConnectionType.NON_DISRUPTIVE)
+                .build()
+            client.startAdvertising(advName(), SERVICE_ID, connectionCallback, options)
+                .addOnSuccessListener {
+                    if (!receiving) return@addOnSuccessListener
+                    _state.update { s -> if (s.stage == Stage.Idle) s.copy(stage = Stage.Advertising) else s }
+                }
+                .addOnFailureListener { e ->
+                    if (!receiving) return@addOnFailureListener
+                    if (isRetryableRadioError(e) && attempt < MAX_RADIO_RETRIES) {
+                        client.stopAdvertising()
+                        client.stopDiscovery()
+                        startAdvertisingWithRetry(attempt + 1)
+                    } else {
+                        fail(e.message)
+                    }
+                }
+        }
     }
 
     fun startDiscovery() {
         reset()
         sending = true
         wifi.start()
-        val options = DiscoveryOptions.Builder().setStrategy(STRATEGY).build()
-        client.startDiscovery(SERVICE_ID, discoveryCallback, options)
-            .addOnSuccessListener {
-                _state.update { s -> if (s.stage == Stage.Idle) s.copy(stage = Stage.Discovering) else s }
-                startDiscoveryRefresh()
+        startDiscoveryWithRetry(attempt = 0)
+    }
+
+    private fun startDiscoveryWithRetry(attempt: Int) {
+        startJob?.cancel()
+        startJob = scope.launch {
+            val waitMs = when (attempt) {
+                0 -> RADIO_SETTLE_MS
+                1 -> 600L
+                2 -> 1_200L
+                else -> 2_000L
             }
-            .addOnFailureListener { fail(it.message) }
+            delay(waitMs)
+            if (!sending) return@launch
+            val options = DiscoveryOptions.Builder().setStrategy(STRATEGY).build()
+            client.startDiscovery(SERVICE_ID, discoveryCallback, options)
+                .addOnSuccessListener {
+                    if (!sending) return@addOnSuccessListener
+                    _state.update { s -> if (s.stage == Stage.Idle) s.copy(stage = Stage.Discovering) else s }
+                    startDiscoveryRefresh()
+                }
+                .addOnFailureListener { e ->
+                    if (!sending) return@addOnFailureListener
+                    if (isRetryableRadioError(e) && attempt < MAX_RADIO_RETRIES) {
+                        client.stopDiscovery()
+                        client.stopAdvertising()
+                        startDiscoveryWithRetry(attempt + 1)
+                    } else {
+                        fail(e.message)
+                    }
+                }
+        }
     }
 
     private fun startDiscoveryRefresh() {
@@ -278,7 +338,7 @@ class KShareEngine(context: Context, var deviceName: String) {
                 }
 
                 client.stopDiscovery()
-                delay(50)
+                delay(RADIO_REFRESH_GAP_MS)
                 if (!sending || _state.value.stage != Stage.Discovering) break
                 client.startDiscovery(SERVICE_ID, discoveryCallback, options)
             }
@@ -339,7 +399,7 @@ class KShareEngine(context: Context, var deviceName: String) {
 
             val options = DiscoveryOptions.Builder().setStrategy(STRATEGY).build()
             client.stopDiscovery()
-            delay(50)
+            delay(RADIO_REFRESH_GAP_MS)
             if (!sending || _state.value.stage != Stage.Connecting) {
                 clearRetry()
                 return@launch
@@ -491,6 +551,8 @@ class KShareEngine(context: Context, var deviceName: String) {
         runCatching { incomingFiles.keys.toList().forEach { client.cancelPayload(it) } }
         closeFast()
         clearAuthState()
+        startJob?.cancel()
+        startJob = null
         discoveryRefreshJob?.cancel()
         discoveryRefreshJob = null
         clearRetry()
@@ -517,6 +579,8 @@ class KShareEngine(context: Context, var deviceName: String) {
     }
 
     private fun reset() {
+        startJob?.cancel()
+        startJob = null
         discoveryRefreshJob?.cancel()
         discoveryRefreshJob = null
         errorClearJob?.cancel()
@@ -645,8 +709,6 @@ class KShareEngine(context: Context, var deviceName: String) {
                     )
                 }
                 if (sending) {
-                    // Daha önce güvenilen alıcı varsa, dosya aktarımına başlamadan önce
-                    // alıcının sabitlenmiş özel anahtara sahip olduğunu kanıtlamasını iste.
                     val pinnedReceiverKey = activePeerKey?.let { TrustedKeyStore.getPublicKey(app, it) }
                     val authGate = if (pinnedReceiverKey != null) {
                         CompletableDeferred<Boolean>().also { outgoingAuthGate = it }
@@ -1490,6 +1552,9 @@ class KShareEngine(context: Context, var deviceName: String) {
         const val MAX_PARALLEL_STREAMS = 3
         const val LARGE_FILE_BYTES = 100L * 1024L * 1024L
         const val DISCOVERY_REFRESH_MS = 4_000L
+        const val RADIO_SETTLE_MS = 300L
+        const val RADIO_REFRESH_GAP_MS = 400L
+        const val MAX_RADIO_RETRIES = 3
         const val PEER_STALE_MS = 6_500L
         const val ERROR_DISPLAY_MS = 5_000L
         val STRATEGY: Strategy = Strategy.P2P_POINT_TO_POINT
