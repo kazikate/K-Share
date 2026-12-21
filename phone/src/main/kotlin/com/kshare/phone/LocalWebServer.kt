@@ -35,6 +35,7 @@ import java.security.cert.X509Certificate
 import java.security.spec.ECGenParameterSpec
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.Semaphore
@@ -87,9 +88,14 @@ data class WebServerState(
 
 private class HeaderLimitExceededException : IOException("HTTP headers exceed safety limit")
 
+private class PinRateState(
+    var attempts: Int = 0,
+    var lockedUntilMs: Long = 0L,
+)
+
 /**
  * Sıfır bağımlılıklı, HEAD / Range (206), medya önizleme (foto/video/ses/metin),
- * canlı indirme takibi, tek seferlik paylaşım, PIN koruması ve yerel HTTPS (TLS) destekli sunucu.
+ * canlı indirme takibi, tek seferlik paylaşım, IP bazlı PIN koruması ve yerel HTTPS (TLS) destekli sunucu.
  */
 class LocalWebServer(private val ctx: Context) {
     private val _state = MutableStateFlow(WebServerState())
@@ -108,8 +114,7 @@ class LocalWebServer(private val ctx: Context) {
     @Volatile private var expiresAtMs: Long = 0L
 
     private val activeDownloads = AtomicInteger(0)
-    private val failedPinAttempts = AtomicInteger(0)
-    @Volatile private var pinLockUntilMs: Long = 0L
+    private val pinRates = ConcurrentHashMap<String, PinRateState>()
 
     private val clientSlots = Semaphore(MAX_CONCURRENT_CLIENTS)
     private val acceptExecutor = Executors.newSingleThreadExecutor()
@@ -124,8 +129,7 @@ class LocalWebServer(private val ctx: Context) {
         sharedFiles = uris.mapIndexed { idx, uri -> resolveSharedFile(ctx, uri, idx) }
         token = generateToken()
         pinCode = generatePin()
-        failedPinAttempts.set(0)
-        pinLockUntilMs = 0L
+        pinRates.clear()
         startInternal(durationSeconds, preserveSession = false)
     }
 
@@ -330,8 +334,7 @@ class LocalWebServer(private val ctx: Context) {
         if (enabled && pinCode.isEmpty()) {
             pinCode = generatePin()
         }
-        failedPinAttempts.set(0)
-        pinLockUntilMs = 0L
+        pinRates.clear()
         _state.update { it.copy(pinEnabled = enabled, pinCode = if (enabled) pinCode else null) }
     }
 
@@ -365,6 +368,7 @@ class LocalWebServer(private val ctx: Context) {
         serverSocket = null
         certFingerprint = null
         activeDownloads.set(0)
+        pinRates.clear()
         runCatching { ss?.close() }
         _state.update {
             it.copy(
@@ -375,6 +379,16 @@ class LocalWebServer(private val ctx: Context) {
                 activeDownload = null,
             )
         }
+    }
+
+    private fun getPinRate(clientIp: String, now: Long): PinRateState {
+        if (pinRates.size >= MAX_TRACKED_PIN_IPS && !pinRates.containsKey(clientIp)) {
+            pinRates.entries.removeIf { (_, st) -> st.lockedUntilMs <= now && st.attempts == 0 }
+            if (pinRates.size >= MAX_TRACKED_PIN_IPS) {
+                pinRates.clear()
+            }
+        }
+        return pinRates.computeIfAbsent(clientIp) { PinRateState() }
     }
 
     private fun acceptLoop(ss: ServerSocket) {
@@ -428,6 +442,7 @@ class LocalWebServer(private val ctx: Context) {
         socket.use { s ->
             runCatching {
                 s.soTimeout = HEADER_TIMEOUT_MS
+                val clientIp = s.inetAddress?.hostAddress ?: "unknown"
                 val input = BufferedInputStream(s.getInputStream(), 65_536)
                 val output = s.getOutputStream()
 
@@ -489,7 +504,9 @@ class LocalWebServer(private val ctx: Context) {
 
                 if (method == "POST" && subPath == "/api/auth") {
                     val now = System.currentTimeMillis()
-                    if (now < pinLockUntilMs) {
+                    val rate = getPinRate(clientIp, now)
+                    val locked = synchronized(rate) { now < rate.lockedUntilMs }
+                    if (locked) {
                         sendText(output, "429 Too Many Requests", "application/json; charset=utf-8", "{\"ok\":false,\"locked\":true}")
                         output.flush()
                         runCatching { s.shutdownOutput() }
@@ -505,15 +522,20 @@ class LocalWebServer(private val ctx: Context) {
                     }
                     val entered = String(buf, 0, readTotal, StandardCharsets.UTF_8).trim()
                     if (!pinEnabled || constantTimeEquals(entered, pinCode)) {
-                        failedPinAttempts.set(0)
-                        pinLockUntilMs = 0L
+                        synchronized(rate) {
+                            rate.attempts = 0
+                            rate.lockedUntilMs = 0L
+                        }
                         val secureAttr = if (httpsEnabled) "; Secure" else ""
                         val extra = "Set-Cookie: kshare_pin=$pinCode; Path=$prefix; HttpOnly; SameSite=Lax$secureAttr\r\n"
                         sendText(output, "200 OK", "application/json; charset=utf-8", "{\"ok\":true}", extraHeaders = extra)
                     } else {
-                        if (failedPinAttempts.incrementAndGet() >= MAX_PIN_ATTEMPTS) {
-                            pinLockUntilMs = now + PIN_LOCKOUT_MS
-                            failedPinAttempts.set(0)
+                        synchronized(rate) {
+                            rate.attempts += 1
+                            if (rate.attempts >= MAX_PIN_ATTEMPTS) {
+                                rate.lockedUntilMs = now + PIN_LOCKOUT_MS
+                                rate.attempts = 0
+                            }
                         }
                         sendText(output, "401 Unauthorized", "application/json; charset=utf-8", "{\"ok\":false}")
                     }
@@ -1182,6 +1204,7 @@ loadState();
         const val MAX_TEXT_BYTES = 64 * 1024
         const val MAX_PIN_ATTEMPTS = 5
         const val PIN_LOCKOUT_MS = 30_000L
+        const val MAX_TRACKED_PIN_IPS = 256
     }
 }
 
