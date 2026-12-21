@@ -130,6 +130,7 @@ import com.kshare.core.FileStore
 import com.kshare.core.IncomingRequest
 import com.kshare.core.KSharePermissions
 import com.kshare.core.KShareViewModel
+import com.kshare.core.LocalWebServer
 import com.kshare.core.Peer
 import com.kshare.core.ShareState
 import com.kshare.core.Stage
@@ -214,6 +215,8 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
     var showFilePicker by remember { mutableStateOf(false) }
     var showAppPicker by remember { mutableStateOf(false) }
     var showWebShare by remember { mutableStateOf(false) }
+    var showQrScanner by remember { mutableStateOf(false) }
+    var joinQrUrl by remember { mutableStateOf<String?>(null) }
     var showTextShare by remember { mutableStateOf(false) }
     var showHistory by remember { mutableStateOf(false) }
     var fabMenuOpen by remember { mutableStateOf(false) }
@@ -237,6 +240,8 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
         showFilePicker = false
         showAppPicker = false
         showWebShare = false
+        showQrScanner = false
+        joinQrUrl = null
         showTextShare = false
         showHistory = false
         showName = false
@@ -283,17 +288,27 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                     showFilePicker = true
                 }
             }
+            KShareLaunchAction.JoinQrSession -> {
+                closeAllOverlays()
+                val target = ev.payload?.trim()
+                if (!target.isNullOrEmpty()) {
+                    joinQrUrl = target
+                }
+            }
         }
         KShareLaunchBus.consume(ev.id)
     }
 
     val view = LocalView.current
-    DisposableEffect(showFilePicker, showAppPicker, showSettings, showWebShare, settings.keepScreenOn) {
+    DisposableEffect(showFilePicker, showAppPicker, showSettings, showWebShare, showQrScanner, settings.keepScreenOn) {
         view.keepScreenOn = settings.keepScreenOn && !showFilePicker && !showAppPicker && !showSettings
         onDispose { view.keepScreenOn = false }
     }
 
-    BackHandler(enabled = fabMenuOpen && !showFilePicker && !showAppPicker && !showSettings && !showWebShare && !showTextShare && !showHistory) {
+    BackHandler(
+        enabled = fabMenuOpen && !showFilePicker && !showAppPicker && !showSettings &&
+            !showWebShare && !showTextShare && !showHistory && !showQrScanner,
+    ) {
         fabMenuOpen = false
     }
 
@@ -561,7 +576,7 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                     },
                     actions = {
                         AnimatedVisibility(
-                            visible = selected.isNotEmpty() || webState.running,
+                            visible = selected.isNotEmpty() || webState.running || tab == Tab.Receive,
                             enter = scaleIn(spring(dampingRatio = 0.65f, stiffness = 420f), initialScale = 0.7f) +
                                 fadeIn(motion.fastEffectsSpec()),
                             exit = scaleOut(motion.fastSpatialSpec(), targetScale = 0.7f) +
@@ -585,6 +600,16 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                             ) {
                                 QrCodeGlyph(20.dp, LocalContentColor.current)
                             }
+                        }
+                        FilledTonalIconButton(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                fabMenuOpen = false
+                                showQrScanner = true
+                            },
+                            modifier = Modifier.padding(end = 4.dp),
+                        ) {
+                            QrScanGlyph(20.dp, LocalContentColor.current)
                         }
                         FilledTonalIconButton(
                             onClick = {
@@ -920,6 +945,14 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
             )
         }
 
+        joinQrUrl?.let { url ->
+            QrJoinSheet(
+                sessionUrl = url,
+                deviceName = deviceName,
+                onDismiss = { joinQrUrl = null },
+            )
+        }
+
         if (showTextShare) {
             TextShareSheet(
                 onSendText = { text ->
@@ -984,6 +1017,20 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                     pendingWebShare = false
                     showAppPicker = false
                 },
+            )
+        }
+
+        AnimatedVisibility(
+            visible = showQrScanner,
+            enter = fadeIn(tween(200)),
+            exit = fadeOut(tween(160)),
+        ) {
+            QrScannerOverlay(
+                onScanned = { scannedUrl ->
+                    showQrScanner = false
+                    joinQrUrl = scannedUrl
+                },
+                onDismiss = { showQrScanner = false },
             )
         }
 
