@@ -1256,13 +1256,18 @@ class LocalWebServer(private val ctx: Context) {
 const BASE = location.pathname.endsWith('/') ? location.pathname : (location.pathname + '/');
 document.getElementById('zipBtn').href = BASE + 'all.zip';
 
-// Android cihazlarda K-Share uygulamasına akıllı köprü
+// Android cihazlarda K-Share yüklüyse uygulamaya otomatik geçiş + değilse web fallback
 if (/Android/i.test(navigator.userAgent)) {
-  const fullUrl = location.href;
-  const intentUrl = 'intent://join?url=' + encodeURIComponent(fullUrl) +
-    '#Intent;scheme=kshare;package=com.kshare.app;S.browser_fallback_url=' + encodeURIComponent(fullUrl) + ';end';
+  const params = new URLSearchParams(location.search);
+  const cleanUrl = location.origin + location.pathname + location.hash;
+  const fallbackUrl = location.origin + location.pathname + '?web=1' + location.hash;
+  const intentUrl = 'intent://join?url=' + encodeURIComponent(cleanUrl) +
+    '#Intent;scheme=kshare;package=com.kshare.app;S.browser_fallback_url=' + encodeURIComponent(fallbackUrl) + ';end';
   document.getElementById('openAppBtn').href = intentUrl;
   document.getElementById('appBanner').style.display = 'flex';
+  if (!params.has('web')) {
+    location.replace(intentUrl);
+  }
 }
 
 const lightbox = document.getElementById('lightbox');
