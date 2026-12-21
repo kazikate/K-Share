@@ -37,6 +37,7 @@ import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicInteger
+import javax.crypto.spec.SecretKeySpec
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -60,6 +61,7 @@ private data class FastAddr(
     val token: String,
     val isV2: Boolean = false,
     val maxStreams: Int = 1,
+    val aesKey: SecretKeySpec? = null,
 )
 
 private data class QueuedFile(
@@ -74,7 +76,7 @@ private class ItemCancelledException : Exception()
 /**
  * Quick Share tarzı aktarım.
  * Eşleşme ve adres alışverişi Nearby ile, dosya akışı mümkünse aynı Wi-Fi ağı üzerinden
- * uyarlanabilir paralel TCP (V2) ile yapılır. Wi-Fi yolu kurulamazsa Nearby'a düşer.
+ * AES-256-GCM şifreli uyarlanabilir paralel TCP (V2E) ile yapılır. Wi-Fi yolu kurulamazsa Nearby'a düşer.
  */
 class KShareEngine(context: Context, var deviceName: String) {
 
@@ -118,7 +120,7 @@ class KShareEngine(context: Context, var deviceName: String) {
     private var retryTargetKey: String? = null
     private var retryOldPeerId: String? = null
 
-    // Wi-Fi (doğrudan paralel TCP) yolu
+    // Wi-Fi (doğrudan şifreli paralel TCP) yolu
     private var fastAddr: CompletableDeferred<FastAddr>? = null
     private var fastJob: Job? = null
     @Volatile private var fastServer: ServerSocket? = null
@@ -646,14 +648,15 @@ class KShareEngine(context: Context, var deviceName: String) {
                             if (p.size >= 4 && port != null) {
                                 val isV2 = p.getOrNull(4) == "V2"
                                 val maxStreams = p.getOrNull(5)?.toIntOrNull()?.coerceIn(1, MAX_PARALLEL_STREAMS) ?: 1
-                                fastAddr?.complete(FastAddr(p[1], port, p[3], isV2, maxStreams))
+                                val aesKey = TransferCrypto.decodeKey(p.getOrNull(6))
+                                fastAddr?.complete(FastAddr(p[1], port, p[3], isV2, maxStreams, aesKey))
                             }
                         }
                         else -> {
                             val i = s.indexOf('|')
                             val pid = if (i > 0) s.substring(0, i).toLongOrNull() else null
                             if (pid != null) {
-                                val fileName = s.substring(i + 1)
+                                val fileName = FileSaver.sanitizeFileName(s.substring(i + 1))
                                 names[pid] = fileName
                                 updateItem(pid) { it.copy(name = fileName) }
                             }
@@ -697,7 +700,7 @@ class KShareEngine(context: Context, var deviceName: String) {
         }
     }
 
-    // ---------- Wi-Fi (doğrudan paralel TCP V2 + V1 uyumlu) yolu ----------
+    // ---------- Wi-Fi (doğrudan şifreli paralel TCP V2E + V2/V1 uyumlu) yolu ----------
 
     private fun startFastServer(endpointId: String) {
         fastDone = false
@@ -717,16 +720,22 @@ class KShareEngine(context: Context, var deviceName: String) {
             } ?: return@launch
             fastServer = server
             val token = secureToken(16)
+            val sessionKey = TransferCrypto.generateKey()
+            val encodedKey = TransferCrypto.encodeKey(sessionKey)
             val advertisedStreams = if (myType == "W" || !parallelEnabled) 1 else MAX_PARALLEL_STREAMS
             client.sendPayload(
                 endpointId,
-                Payload.fromBytes("FASTADDR|$addr|${server.localPort}|$token|V2|$advertisedStreams".toByteArray()),
+                Payload.fromBytes("FASTADDR|$addr|${server.localPort}|$token|V2|$advertisedStreams|$encodedKey".toByteArray()),
             )
-            withContext(Dispatchers.IO) { receiveViaWifi(server, token) }
+            withContext(Dispatchers.IO) { receiveViaWifi(server, token, sessionKey) }
         }
     }
 
-    private suspend fun receiveViaWifi(server: ServerSocket, token: String) = coroutineScope {
+    private suspend fun receiveViaWifi(
+        server: ServerSocket,
+        token: String,
+        sessionKey: SecretKeySpec,
+    ) = coroutineScope {
         val activeWorkers = AtomicInteger(0)
         val workerJobs = ArrayList<Job>()
         try {
@@ -748,17 +757,17 @@ class KShareEngine(context: Context, var deviceName: String) {
                         socket.tcpNoDelay = true
                         socket.receiveBufferSize = 1 shl 20
                         socket.soTimeout = 30_000
-                        val inp = DataInputStream(BufferedInputStream(socket.getInputStream(), 1 shl 16))
-                        val out = DataOutputStream(socket.getOutputStream())
-                        if (inp.readUTF() != token) return@launch
+                        val rawIn = DataInputStream(BufferedInputStream(socket.getInputStream(), 1 shl 16))
+                        val rawOut = DataOutputStream(socket.getOutputStream())
+                        if (rawIn.readUTF() != token) return@launch
 
-                        val header = inp.readInt()
+                        val header = rawIn.readInt()
                         _state.update { it.copy(linkQuality = 3) }
 
-                        if (header != V2_STREAM_MAGIC) {
+                        if (header != V2_STREAM_MAGIC && header != V2E_STREAM_MAGIC) {
                             repeat(header) {
-                                val name = inp.readUTF()
-                                val size = inp.readLong()
+                                val name = FileSaver.sanitizeFileName(rawIn.readUTF())
+                                val size = rawIn.readLong()
                                 val id = -(++fastIdSeq)
                                 currentFileId = id
                                 activeItemSockets[id] = socket
@@ -766,7 +775,7 @@ class KShareEngine(context: Context, var deviceName: String) {
                                     it.copy(transfers = it.transfers + TransferItem(id, name, sending = false, total = size))
                                 }
                                 var lastUi = 0L
-                                val uri = saver.saveFrom(name, size, inp) { done ->
+                                val uri = saver.saveFrom(name, size, rawIn) { done ->
                                     val now = System.nanoTime()
                                     if (now - lastUi > 120_000_000L) {
                                         lastUi = now
@@ -784,22 +793,30 @@ class KShareEngine(context: Context, var deviceName: String) {
                                     )
                                 }
                             }
-                            out.writeInt(1)
-                            out.flush()
+                            rawOut.writeInt(1)
+                            rawOut.flush()
                             fastDone = true
                             runCatching { server.close() }
                             return@launch
                         }
 
+                        val streamIn = if (header == V2E_STREAM_MAGIC) {
+                            val salt = ByteArray(TransferCrypto.SALT_BYTES)
+                            rawIn.readFully(salt)
+                            DataInputStream(TransferCrypto.ChunkedGcmInputStream(rawIn, sessionKey, salt))
+                        } else {
+                            rawIn
+                        }
+
                         while (!fastDone && receiving) {
-                            val id = inp.readLong()
+                            val id = streamIn.readLong()
                             if (id == 0L) break
-                            val name = inp.readUTF()
-                            val size = inp.readLong()
+                            val name = FileSaver.sanitizeFileName(streamIn.readUTF())
+                            val size = streamIn.readLong()
                             if (id in cancelledItems) {
                                 runCatching {
-                                    out.write(V2_CANCEL_BYTE)
-                                    out.flush()
+                                    rawOut.write(V2_CANCEL_BYTE)
+                                    rawOut.flush()
                                 }
                                 delay(120)
                                 return@launch
@@ -812,7 +829,7 @@ class KShareEngine(context: Context, var deviceName: String) {
                                 else s.copy(transfers = s.transfers + TransferItem(id, name, sending = false, total = size))
                             }
                             var lastUi = 0L
-                            val uri = saver.saveFrom(name, size, inp) { done ->
+                            val uri = saver.saveFrom(name, size, streamIn) { done ->
                                 val now = System.nanoTime()
                                 if (now - lastUi > 120_000_000L) {
                                     lastUi = now
@@ -833,8 +850,8 @@ class KShareEngine(context: Context, var deviceName: String) {
                                 }
                             }
                         }
-                        out.writeInt(1)
-                        out.flush()
+                        rawOut.writeInt(1)
+                        rawOut.flush()
                     } catch (e: Exception) {
                         val cid = currentFileId
                         val isItemCancel = waitIfItemCancelled(cid)
@@ -983,12 +1000,22 @@ class KShareEngine(context: Context, var deviceName: String) {
                 socket.tcpNoDelay = true
                 socket.sendBufferSize = 1 shl 20
                 socket.soTimeout = 30_000
-                val out = DataOutputStream(BufferedOutputStream(socket.getOutputStream(), 1 shl 16))
+                val rawOut = DataOutputStream(BufferedOutputStream(socket.getOutputStream(), 1 shl 16))
                 val inp = DataInputStream(socket.getInputStream())
                 rawIn = inp
 
-                out.writeUTF(addr.token)
-                out.writeInt(V2_STREAM_MAGIC)
+                rawOut.writeUTF(addr.token)
+                val aesKey = addr.aesKey
+                val out = if (aesKey != null) {
+                    val salt = TransferCrypto.randomSalt()
+                    rawOut.writeInt(V2E_STREAM_MAGIC)
+                    rawOut.write(salt)
+                    rawOut.flush()
+                    DataOutputStream(TransferCrypto.ChunkedGcmOutputStream(rawOut, aesKey, salt))
+                } else {
+                    rawOut.writeInt(V2_STREAM_MAGIC)
+                    rawOut
+                }
 
                 while (sending) {
                     val f = queue.poll() ?: break
@@ -1210,7 +1237,7 @@ class KShareEngine(context: Context, var deviceName: String) {
 
     private fun saveReceived(pid: Long, totalBytes: Long) {
         val payload = incomingFiles.remove(pid) ?: return
-        val name = names.remove(pid) ?: "kshare_$pid"
+        val name = FileSaver.sanitizeFileName(names.remove(pid) ?: "kshare_$pid")
         val pfd = payload.asFile()?.asParcelFileDescriptor() ?: return
         scope.launch {
             val result = withContext(Dispatchers.IO) {
@@ -1260,6 +1287,7 @@ class KShareEngine(context: Context, var deviceName: String) {
         const val CANCEL_ITEM_PREFIX = "KSHARE_CANCEL_ITEM|"
         const val FAST_DONE_MSG = "KSHARE_FAST_DONE"
         const val V2_STREAM_MAGIC = -2
+        const val V2E_STREAM_MAGIC = -3
         const val V2_CANCEL_BYTE = 0x58
         const val MAX_PARALLEL_STREAMS = 3
         const val LARGE_FILE_BYTES = 100L * 1024L * 1024L
