@@ -117,6 +117,8 @@ class KShareEngine(context: Context, var deviceName: String) {
     private val peerKeys = HashMap<String, String>()
     private val peerLastSeen = HashMap<String, Long>()
     private var startJob: Job? = null
+    /** Her reset()te artar; eski başlatma denemelerinin geç gelen callback'leri yok sayılır. */
+    @Volatile private var startGen = 0
     private var discoveryRefreshJob: Job? = null
     private var errorClearJob: Job? = null
     private var pendingRetryJob: Job? = null
@@ -218,6 +220,16 @@ class KShareEngine(context: Context, var deviceName: String) {
         activePeerName = null
     }
 
+    /** Ham "8007: STATUS_RADIO_ERROR" yerine ne yapılacağını söyleyen metin. */
+    private fun describeNearbyError(e: Exception): String {
+        val m = e.message.orEmpty()
+        return if ("8007" in m || "STATUS_RADIO_ERROR" in m) {
+            app.getString(R.string.core_err_radio)
+        } else {
+            m.ifBlank { app.getString(R.string.core_err_unknown) }
+        }
+    }
+
     private fun isRetryableRadioError(e: Exception): Boolean {
         val m = e.message.orEmpty()
         return "8007" in m ||
@@ -239,10 +251,10 @@ class KShareEngine(context: Context, var deviceName: String) {
         reset()
         receiving = true
         wifi.start()
-        startAdvertisingWithRetry(attempt = 0)
+        startAdvertisingWithRetry(attempt = 0, gen = startGen)
     }
 
-    private fun startAdvertisingWithRetry(attempt: Int) {
+    private fun startAdvertisingWithRetry(attempt: Int, gen: Int) {
         startJob?.cancel()
         startJob = scope.launch {
             val waitMs = when (attempt) {
@@ -252,25 +264,24 @@ class KShareEngine(context: Context, var deviceName: String) {
                 else -> 2_500L
             }
             delay(waitMs)
-            if (!receiving) return@launch
+            if (!receiving || gen != startGen) return@launch
             val options = AdvertisingOptions.Builder()
                 .setStrategy(STRATEGY)
                 .setConnectionType(ConnectionType.NON_DISRUPTIVE)
                 .build()
             client.startAdvertising(advName(), SERVICE_ID, connectionCallback, options)
                 .addOnSuccessListener {
-                    if (!receiving) return@addOnSuccessListener
+                    if (!receiving || gen != startGen) return@addOnSuccessListener
                     _state.update { s -> if (s.stage == Stage.Idle) s.copy(stage = Stage.Advertising) else s }
                 }
                 .addOnFailureListener { e ->
-                    if (!receiving) return@addOnFailureListener
+                    if (!receiving || gen != startGen) return@addOnFailureListener
                     if (isRetryableRadioError(e) && attempt < MAX_RADIO_RETRIES) {
+                        // stopAllEndpoints() burada yok: açık bir bağlantıyı koparıp 8007'yi büyütüyordu
                         client.stopAdvertising()
-                        client.stopDiscovery()
-                        client.stopAllEndpoints()
-                        startAdvertisingWithRetry(attempt + 1)
+                        startAdvertisingWithRetry(attempt + 1, gen)
                     } else {
-                        fail(e.message)
+                        fail(describeNearbyError(e))
                     }
                 }
         }
@@ -280,10 +291,10 @@ class KShareEngine(context: Context, var deviceName: String) {
         reset()
         sending = true
         wifi.start()
-        startDiscoveryWithRetry(attempt = 0)
+        startDiscoveryWithRetry(attempt = 0, gen = startGen)
     }
 
-    private fun startDiscoveryWithRetry(attempt: Int) {
+    private fun startDiscoveryWithRetry(attempt: Int, gen: Int) {
         startJob?.cancel()
         startJob = scope.launch {
             val waitMs = when (attempt) {
@@ -293,23 +304,21 @@ class KShareEngine(context: Context, var deviceName: String) {
                 else -> 2_500L
             }
             delay(waitMs)
-            if (!sending) return@launch
+            if (!sending || gen != startGen) return@launch
             val options = DiscoveryOptions.Builder().setStrategy(STRATEGY).build()
             client.startDiscovery(SERVICE_ID, discoveryCallback, options)
                 .addOnSuccessListener {
-                    if (!sending) return@addOnSuccessListener
+                    if (!sending || gen != startGen) return@addOnSuccessListener
                     _state.update { s -> if (s.stage == Stage.Idle) s.copy(stage = Stage.Discovering) else s }
                     startDiscoveryRefresh()
                 }
                 .addOnFailureListener { e ->
-                    if (!sending) return@addOnFailureListener
+                    if (!sending || gen != startGen) return@addOnFailureListener
                     if (isRetryableRadioError(e) && attempt < MAX_RADIO_RETRIES) {
                         client.stopDiscovery()
-                        client.stopAdvertising()
-                        client.stopAllEndpoints()
-                        startDiscoveryWithRetry(attempt + 1)
+                        startDiscoveryWithRetry(attempt + 1, gen)
                     } else {
-                        fail(e.message)
+                        fail(describeNearbyError(e))
                     }
                 }
         }
@@ -355,7 +364,12 @@ class KShareEngine(context: Context, var deviceName: String) {
         requestPeerConnection(peerId, targetKey, allowRetry = true)
     }
 
-    private fun requestPeerConnection(peerId: String, targetKey: String?, allowRetry: Boolean) {
+    private fun requestPeerConnection(
+        peerId: String,
+        targetKey: String?,
+        allowRetry: Boolean,
+        radioAttempt: Int = 0,
+    ) {
         val options = ConnectionOptions.Builder()
             .setConnectionType(ConnectionType.NON_DISRUPTIVE)
             .build()
@@ -363,14 +377,25 @@ class KShareEngine(context: Context, var deviceName: String) {
             .addOnFailureListener { e ->
                 val isUnknown = e.message?.contains("8011") == true ||
                     e.message?.contains("STATUS_ENDPOINT_UNKNOWN") == true
-                if (allowRetry && isUnknown && sending && _state.value.stage == Stage.Connecting) {
+                if (!isUnknown && isRetryableRadioError(e) && radioAttempt < MAX_RADIO_RETRIES &&
+                    sending && _state.value.stage == Stage.Connecting
+                ) {
+                    // Geçici radyo hatası (8007): kısa bekleyip aynı uç noktaya tekrar dene
+                    pendingRetryJob?.cancel()
+                    pendingRetryJob = scope.launch {
+                        delay(RADIO_RETRY_BACKOFF_MS * (radioAttempt + 1))
+                        if (sending && _state.value.stage == Stage.Connecting) {
+                            requestPeerConnection(peerId, targetKey, allowRetry, radioAttempt + 1)
+                        }
+                    }
+                } else if (allowRetry && isUnknown && sending && _state.value.stage == Stage.Connecting) {
                     retryUnknownEndpoint(peerId, targetKey)
                 } else {
                     val now = System.currentTimeMillis()
                     peerKeys.values.forEach { peerLastSeen[it] = now }
                     _state.update { s -> s.copy(stage = Stage.Discovering, outgoingCode = null) }
                     setError(
-                        if (isUnknown) app.getString(R.string.core_err_connection_failed) else e.message,
+                        if (isUnknown) app.getString(R.string.core_err_connection_failed) else describeNearbyError(e),
                     )
                     startDiscoveryRefresh()
                 }
@@ -575,6 +600,7 @@ class KShareEngine(context: Context, var deviceName: String) {
     }
 
     private fun reset() {
+        startGen++
         startJob?.cancel()
         startJob = null
         discoveryRefreshJob?.cancel()
@@ -762,11 +788,24 @@ class KShareEngine(context: Context, var deviceName: String) {
         override fun onDisconnected(id: String) {
             val interrupted = _state.value.stage == Stage.Transferring &&
                 (outgoing.isNotEmpty() || incomingFiles.isNotEmpty())
+            // Bağlantı biter bitmez radyoyu yeniden başlatmak 8007 (radyo hatası) üretiyordu:
+            // Bluetooth/Wi-Fi'nin oturması için kısa bir süre tanı.
             when {
-                receiving -> startReceiving()
-                sending && _state.value.stage != Stage.Done -> startDiscovery()
+                receiving -> restartAfterDisconnect(id, receiver = true)
+                sending && _state.value.stage != Stage.Done -> restartAfterDisconnect(id, receiver = false)
             }
             if (interrupted) fail(app.getString(R.string.core_err_disconnected))
+        }
+    }
+
+    private fun restartAfterDisconnect(endpointId: String, receiver: Boolean) {
+        scope.launch {
+            delay(DISCONNECT_SETTLE_MS)
+            // Bu arada başka bir uç noktayla yeni bağlantı kurulduysa radyoya dokunma
+            val other = activeEndpoint
+            if (other != null && other != endpointId) return@launch
+            if (receiver && receiving) startReceiving()
+            if (!receiver && sending && _state.value.stage != Stage.Done) startDiscovery()
         }
     }
 
@@ -818,6 +857,10 @@ class KShareEngine(context: Context, var deviceName: String) {
                         s == FAST_DONE_MSG -> {
                             fastDone = true
                             runCatching { fastServer?.close() }
+                        }
+                        s.startsWith(RECEIVED_ACK_PREFIX) -> {
+                            val pid = s.removePrefix(RECEIVED_ACK_PREFIX).toLongOrNull()
+                            if (sending && pid != null && id == activeEndpoint) onOutgoingSuccess(pid)
                         }
                         s.startsWith(CANCEL_ITEM_PREFIX) -> {
                             val pid = s.removePrefix(CANCEL_ITEM_PREFIX).toLongOrNull()
@@ -1189,7 +1232,17 @@ class KShareEngine(context: Context, var deviceName: String) {
             }
 
             if (completedCount > 0) {
-                _state.update { it.copy(stage = Stage.Done, sentCount = completedCount) }
+                // Tüm işçiler hatasız döndü: iptal edilmeyen her dosya karşıya ulaştı.
+                // Arayüzde %98-99'da asılı kalan satır bırakma.
+                _state.update { s ->
+                    s.copy(
+                        stage = Stage.Done,
+                        sentCount = completedCount,
+                        transfers = s.transfers.map {
+                            if (it.sending && !it.finished) it.copy(finished = true, done = it.total) else it
+                        },
+                    )
+                }
                 val endpoint = activeEndpoint
                 scope.launch {
                     delay(1500)
@@ -1476,6 +1529,7 @@ class KShareEngine(context: Context, var deviceName: String) {
     }
 
     private fun onOutgoingSuccess(pid: Long) {
+        if (pid !in outgoing) return
         updateItem(pid) { it.copy(finished = true, done = if (it.total > 0) it.total else it.done) }
         outgoing.remove(pid)
         if (outgoing.isEmpty()) {
@@ -1501,6 +1555,12 @@ class KShareEngine(context: Context, var deviceName: String) {
             result
                 .onSuccess { uri ->
                     if (pid in cancelledItems) return@onSuccess
+                    // Gönderen Nearby'nin son SUCCESS bildirimini kaçırsa bile bitişi bilsin
+                    activeEndpoint?.let { ep ->
+                        runCatching {
+                            client.sendPayload(ep, Payload.fromBytes("$RECEIVED_ACK_PREFIX$pid".toByteArray()))
+                        }
+                    }
                     _state.update { s ->
                         s.copy(
                             transfers = s.transfers.map {
@@ -1539,6 +1599,7 @@ class KShareEngine(context: Context, var deviceName: String) {
         const val CANCEL_MSG = "KSHARE_CANCEL"
         const val CANCEL_ITEM_PREFIX = "KSHARE_CANCEL_ITEM|"
         const val FAST_DONE_MSG = "KSHARE_FAST_DONE"
+        const val RECEIVED_ACK_PREFIX = "KSHARE_RECEIVED|"
         const val IDENTITY_PREFIX = "KSHARE_ID|"
         const val AUTH_CHALLENGE_PREFIX = "KSHARE_AUTH_CHALLENGE|"
         const val AUTH_RESPONSE_PREFIX = "KSHARE_AUTH_RESPONSE|"
@@ -1551,6 +1612,8 @@ class KShareEngine(context: Context, var deviceName: String) {
         const val DISCOVERY_REFRESH_MS = 4_000L
         const val RADIO_SETTLE_MS = 450L
         const val RADIO_REFRESH_GAP_MS = 450L
+        const val RADIO_RETRY_BACKOFF_MS = 700L
+        const val DISCONNECT_SETTLE_MS = 1_200L
         const val MAX_RADIO_RETRIES = 3
         const val PEER_STALE_MS = 12_000L
         const val ERROR_DISPLAY_MS = 5_000L
