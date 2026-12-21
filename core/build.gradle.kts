@@ -17,4 +17,5 @@ dependencies {
     api(libs.play.services.nearby)
     api(libs.androidx.lifecycle.viewmodel)
     api(libs.kotlinx.coroutines.android)
+    api(libs.zxing.core)
 }
