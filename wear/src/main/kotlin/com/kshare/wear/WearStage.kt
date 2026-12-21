@@ -32,8 +32,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -75,13 +73,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.graphics.shapes.CornerRounding
 import androidx.graphics.shapes.Morph
 import androidx.graphics.shapes.RoundedPolygon
@@ -89,7 +85,6 @@ import androidx.graphics.shapes.star
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
 import androidx.wear.compose.material3.EdgeButton
-import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.ScreenScaffold
@@ -492,8 +487,6 @@ fun WearPeerStage(
     slow: Boolean,
     error: String?,
     verificationCode: String? = null,
-    onConfirmOutgoing: () -> Unit = {},
-    onDeclineOutgoing: () -> Unit = {},
     onTap: () -> Unit,
     onRetry: () -> Unit,
     onDone: () -> Unit,
@@ -503,30 +496,7 @@ fun WearPeerStage(
     val finished = phase == WPhase.NotFound || phase == WPhase.Done
     HeroListScreen(
         icon = { PeerIcon(phase, progress, 1f) },
-        text = {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                PeerText(phase, peerName, progress, slow, error)
-                if (phase == WPhase.Connecting && !verificationCode.isNullOrBlank()) {
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = verificationCode,
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 2.sp,
-                        textAlign = TextAlign.Center,
-                    )
-                    Text(
-                        text = "Karşı cihazdaki kodla karşılaştır",
-                        style = MaterialTheme.typography.bodySmall,
-                        textAlign = TextAlign.Center,
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = onDeclineOutgoing) { Text("Reddet") }
-                        Button(onClick = onConfirmOutgoing) { Text("Eşleşiyor") }
-                    }
-                }
-            }
-        },
+        text = { PeerText(phase, peerName, progress, slow, error, verificationCode) },
         wifiEnabled = !transferring || slow,
         compact = transferring || finished,
         autoReveal = slow || finished,
@@ -556,10 +526,18 @@ fun WearPeerStage(
 }
 
 @Composable
-private fun PeerText(phase: WPhase, peerName: String?, progress: Float, slow: Boolean, error: String?) {
+private fun PeerText(
+    phase: WPhase,
+    peerName: String?,
+    progress: Float,
+    slow: Boolean,
+    error: String?,
+    verificationCode: String? = null,
+) {
     val name = peerName ?: ""
+    val showCode = phase == WPhase.Connecting && !verificationCode.isNullOrBlank()
     Column(
-        Modifier.padding(horizontal = 24.dp),
+        Modifier.padding(horizontal = 26.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         AnimatedContent(
@@ -577,7 +555,21 @@ private fun PeerText(phase: WPhase, peerName: String?, progress: Float, slow: Bo
                 WPhase.Sending -> stringResource(R.string.stage_sending, name, (progress * 100).toInt())
                 WPhase.Done -> stringResource(R.string.stage_done, name)
             }
-            Text(label, textAlign = TextAlign.Center, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            Text(
+                text = label,
+                textAlign = TextAlign.Center,
+                maxLines = if (showCode) 2 else 3,
+                overflow = TextOverflow.Ellipsis,
+                style = if (showCode) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge,
+            )
+        }
+        if (showCode) {
+            Text(
+                text = stringResource(R.string.incoming_code, verificationCode.orEmpty()),
+                style = MaterialTheme.typography.labelMedium,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+            )
         }
         if (slow) {
             Text(
