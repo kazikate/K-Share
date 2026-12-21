@@ -125,6 +125,8 @@ class KShareEngine(context: Context, var deviceName: String) {
 
     // Kriptografik güvenilir cihaz doğrulama durumu
     private val pendingAuthDigits = HashMap<String, String>()
+    @Volatile private var pendingOutgoingEndpoint: String? = null
+    private var outgoingConfirmTimeoutJob: Job? = null
     private val pendingPeerKeys = HashMap<String, String>()
     private val pendingPeerNames = HashMap<String, String>()
     private var activeAuthDigits: String = ""
@@ -134,6 +136,8 @@ class KShareEngine(context: Context, var deviceName: String) {
     private var activeAuthNonce: String? = null
     private var activePinnedPubKey: String? = null
     private var authTimeoutJob: Job? = null
+    /** Gönderici tarafında, daha önce güvenilen alıcının kimliği doğrulanana kadar aktarımı bekletir. */
+    private var outgoingAuthGate: CompletableDeferred<Boolean>? = null
 
     // Wi-Fi (doğrudan şifreli paralel TCP) yolu
     private var fastAddr: CompletableDeferred<FastAddr>? = null
@@ -208,6 +212,8 @@ class KShareEngine(context: Context, var deviceName: String) {
         awaitingAuth = false
         activeAuthNonce = null
         activePinnedPubKey = null
+        outgoingAuthGate?.complete(false)
+        outgoingAuthGate = null
         activeAuthDigits = ""
         activePeerKey = null
         activePeerName = null
@@ -358,6 +364,26 @@ class KShareEngine(context: Context, var deviceName: String) {
                 startDiscoveryRefresh()
             }
         }
+    }
+
+    fun confirmOutgoing() {
+        val endpointId = pendingOutgoingEndpoint ?: return
+        outgoingConfirmTimeoutJob?.cancel()
+        outgoingConfirmTimeoutJob = null
+        pendingOutgoingEndpoint = null
+        _state.update { it.copy(outgoingCode = null) }
+        client.acceptConnection(endpointId, payloadCallback)
+    }
+
+    fun declineOutgoing() {
+        val endpointId = pendingOutgoingEndpoint ?: return
+        outgoingConfirmTimeoutJob?.cancel()
+        outgoingConfirmTimeoutJob = null
+        pendingOutgoingEndpoint = null
+        pendingAuthDigits.remove(endpointId)
+        runCatching { client.rejectConnection(endpointId) }
+        _state.update { it.copy(outgoingCode = null, stage = Stage.Discovering) }
+        startDiscoveryRefresh()
     }
 
     fun accept() {
@@ -525,6 +551,9 @@ class KShareEngine(context: Context, var deviceName: String) {
         peerKeys.clear()
         peerLastSeen.clear()
         pendingAuthDigits.clear()
+        pendingOutgoingEndpoint = null
+        outgoingConfirmTimeoutJob?.cancel()
+        outgoingConfirmTimeoutJob = null
         pendingPeerKeys.clear()
         pendingPeerNames.clear()
         outgoingTotal = 0
@@ -587,8 +616,13 @@ class KShareEngine(context: Context, var deviceName: String) {
         override fun onConnectionInitiated(id: String, info: ConnectionInfo) {
             pendingAuthDigits[id] = info.authenticationDigits
             if (sending) {
+                pendingOutgoingEndpoint = id
                 _state.update { it.copy(outgoingCode = info.authenticationDigits) }
-                client.acceptConnection(id, payloadCallback)
+                outgoingConfirmTimeoutJob?.cancel()
+                outgoingConfirmTimeoutJob = scope.launch {
+                    delay(30_000)
+                    if (pendingOutgoingEndpoint == id) declineOutgoing()
+                }
             } else {
                 val (n, _, key) = parseName(info.endpointName)
                 pendingPeerKeys[id] = key
@@ -633,9 +667,23 @@ class KShareEngine(context: Context, var deviceName: String) {
                     )
                 }
                 if (sending) {
+                    // Daha önce güvenilen alıcı varsa, dosya aktarımına başlamadan önce
+                    // alıcının sabitlenmiş özel anahtara sahip olduğunu kanıtlamasını iste.
+                    val pinnedReceiverKey = activePeerKey?.let { TrustedKeyStore.getPublicKey(app, it) }
+                    val authGate = if (pinnedReceiverKey != null) {
+                        CompletableDeferred<Boolean>().also { outgoingAuthGate = it }
+                    } else {
+                        outgoingAuthGate = null
+                        null
+                    }
+                    if (pinnedReceiverKey != null) startChallengeResponse(id, pinnedReceiverKey)
                     sendIdentityAnnouncement(id)
                     fastJob = scope.launch {
                         val addr = withTimeoutOrNull(9_000) { fastAddr?.await() }
+                        val peerAuthenticated = authGate?.let {
+                            withTimeoutOrNull(AUTH_TIMEOUT_MS + 2_000L) { it.await() }
+                        } ?: true
+                        if (!peerAuthenticated) return@launch
                         val viaWifi = addr != null && sendViaWifi(addr)
                         if (!viaWifi && sending) {
                             awaitFastLink()
@@ -653,6 +701,11 @@ class KShareEngine(context: Context, var deviceName: String) {
                 }
             } else {
                 pendingAuthDigits.remove(id)
+                if (pendingOutgoingEndpoint == id) {
+                    pendingOutgoingEndpoint = null
+                    outgoingConfirmTimeoutJob?.cancel()
+                    outgoingConfirmTimeoutJob = null
+                }
                 pendingPeerKeys.remove(id)
                 pendingPeerNames.remove(id)
                 _state.update { it.copy(incoming = null, outgoingCode = null) }
@@ -761,19 +814,21 @@ class KShareEngine(context: Context, var deviceName: String) {
                             }
                         }
                         s.startsWith(AUTH_CHALLENGE_PREFIX) -> {
-                            if (sending) {
+                            if ((sending || receiving) && id == activeEndpoint) {
                                 val nonce = s.removePrefix(AUTH_CHALLENGE_PREFIX)
-                                val digits = activeAuthDigits
-                                scope.launch(Dispatchers.IO) {
-                                    val sig = DeviceIdentity.sign("KSHARE_AUTH|$nonce|$digits|$myDeviceId") ?: return@launch
-                                    runCatching {
-                                        client.sendPayload(id, Payload.fromBytes("$AUTH_RESPONSE_PREFIX$sig".toByteArray()))
+                                if (nonce.length in 16..128) {
+                                    val digits = activeAuthDigits
+                                    scope.launch(Dispatchers.IO) {
+                                        val sig = DeviceIdentity.sign("KSHARE_AUTH|$nonce|$digits|$myDeviceId") ?: return@launch
+                                        runCatching {
+                                            client.sendPayload(id, Payload.fromBytes("$AUTH_RESPONSE_PREFIX$sig".toByteArray()))
+                                        }
                                     }
                                 }
                             }
                         }
                         s.startsWith(AUTH_RESPONSE_PREFIX) -> {
-                            if (receiving && awaitingAuth && id == activeEndpoint) {
+                            if (awaitingAuth && id == activeEndpoint) {
                                 val sig = s.removePrefix(AUTH_RESPONSE_PREFIX)
                                 val nonce = activeAuthNonce
                                 val pub = activePinnedPubKey
@@ -789,7 +844,13 @@ class KShareEngine(context: Context, var deviceName: String) {
                                             authTimeoutJob = null
                                             awaitingAuth = false
                                             activeAuthNonce = null
-                                            startFastServer(id)
+                                            activePinnedPubKey = null
+                                            if (receiving) {
+                                                startFastServer(id)
+                                            } else {
+                                                outgoingAuthGate?.complete(true)
+                                                outgoingAuthGate = null
+                                            }
                                         } else {
                                             rejectFailedAuth(id)
                                         }
