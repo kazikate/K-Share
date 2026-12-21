@@ -95,6 +95,8 @@ class KShareViewModel(app: Application) : AndroidViewModel(app) {
     fun sendTo(peer: Peer) = engine.sendTo(peer.id, _selected.value)
     fun accept() = engine.accept()
     fun decline() = engine.decline()
+    fun confirmOutgoing() = engine.confirmOutgoing()
+    fun declineOutgoing() = engine.declineOutgoing()
     fun stop() = engine.stopAll()
 
     /** Süren aktarımı tamamen iptal eder (iki tarafta da durur). */
