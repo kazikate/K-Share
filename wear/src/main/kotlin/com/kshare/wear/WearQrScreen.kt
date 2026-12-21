@@ -1,5 +1,9 @@
 package com.kshare.wear
 
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
@@ -37,6 +41,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -65,6 +70,7 @@ fun WearQrScreen(
     onClose: () -> Unit,
 ) {
     val ctx = LocalContext.current
+    val view = LocalView.current
     val scheme = MaterialTheme.colorScheme
     val server = remember { LocalWebServer(ctx.applicationContext) }
     val state by server.state.collectAsStateWithLifecycle()
@@ -74,7 +80,20 @@ fun WearQrScreen(
     }
 
     DisposableEffect(Unit) {
-        onDispose { server.stop() }
+        view.keepScreenOn = true
+        val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        val wifiCb = object : ConnectivityManager.NetworkCallback() {}
+        if (cm != null) {
+            val req = NetworkRequest.Builder()
+                .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                .build()
+            runCatching { cm.requestNetwork(req, wifiCb) }
+        }
+        onDispose {
+            view.keepScreenOn = false
+            runCatching { cm?.unregisterNetworkCallback(wifiCb) }
+            server.stop()
+        }
     }
 
     BackHandler {
