@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -119,6 +120,8 @@ fun PeerStage(
     error: String? = null,
     holdingError: Boolean = false,
     verificationCode: String? = null,
+    onConfirmOutgoing: () -> Unit = {},
+    onDeclineOutgoing: () -> Unit = {},
     onPeer: (Peer) -> Unit,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
@@ -264,13 +267,22 @@ fun PeerStage(
                 Spacer(Modifier.height(6.dp))
                 Text(
                     text = peerTr(
-                        "Karşı cihazdaki kodla eşleştiğini doğrula",
-                        "Verify this code matches the other device",
+                        "Karşı cihazdaki kodla eşleştiğini doğrula. Onaylamadan bağlantı kurulmaz.",
+                        "Confirm that this code matches the other device. The connection will not start until you confirm.",
                     ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
                 )
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    FilledTonalButton(onClick = onDeclineOutgoing) {
+                        Text(peerTr("Reddet", "Decline"))
+                    }
+                    FilledTonalButton(onClick = onConfirmOutgoing) {
+                        Text(peerTr("Kod eşleşiyor", "Codes match"))
+                    }
+                }
             }
         }
         AnimatedVisibility(
