@@ -276,11 +276,9 @@ class TransferForegroundService : Service() {
                 running.stopSelfClean()
                 return
             }
+            // Servis çalışmıyorsa yalnızca bildirimi temizle; "durdurmak" için servisi
+            // başlatmak açılışta gereksiz bir servis oluşturuyordu.
             runCatching { ctx.getSystemService(NotificationManager::class.java).cancel(NOTIF_ID) }
-            val intent = Intent(ctx, TransferForegroundService::class.java).apply {
-                action = ACTION_STOP
-            }
-            runCatching { ctx.startService(intent) }
         }
     }
 }
