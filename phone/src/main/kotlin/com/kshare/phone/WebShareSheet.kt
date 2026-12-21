@@ -359,8 +359,8 @@ fun WebShareSheet(
                         ) {
                             Text(
                                 text = wsTr(
-                                    "Yerel HTTPS sertifikası bu cihazda üretilir. Tarayıcı \"Bağlantınız gizli değil\" uyarısı verirse Gelişmiş → Devam et adımını kullan.",
-                                    "The local HTTPS certificate is self-signed on this device. If your browser shows a privacy warning, choose Advanced → Proceed.",
+                                    "Yerel HTTPS sertifikası bu cihazda üretilir. Devam etmeden önce tarayıcıdaki sertifika SHA-256 parmak izini aşağıdaki değerle karşılaştır.",
+                                    "The local HTTPS certificate is generated on this device. Before proceeding, compare the browser certificate's SHA-256 fingerprint with the value below.",
                                 ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = scheme.onTertiaryContainer,
@@ -368,9 +368,22 @@ fun WebShareSheet(
                             )
                             state.certFingerprint?.let { fp ->
                                 Text(
-                                    text = "SHA-256: ${fp.take(23)}…",
+                                    text = "SHA-256",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = scheme.onTertiaryContainer,
+                                )
+                                Text(
+                                    text = fp,
                                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                                    color = scheme.onTertiaryContainer.copy(alpha = 0.85f),
+                                    color = scheme.onTertiaryContainer.copy(alpha = 0.9f),
+                                )
+                                AssistChip(
+                                    onClick = {
+                                        copyText(ctx, fp)
+                                        Toast.makeText(ctx, wsTr("Sertifika parmak izi kopyalandı", "Certificate fingerprint copied"), Toast.LENGTH_SHORT).show()
+                                    },
+                                    label = { Text(wsTr("Parmak izini kopyala", "Copy fingerprint")) },
                                 )
                             }
                         }
