@@ -13,4 +13,5 @@
     <string name="core_err_apk_install_open_failed">Bu cihazda APK kurulum izni açılamadı</string>
     <string name="core_err_no_app_to_open">Bu dosyayı açacak uygulama yok</string>
     <string name="core_err_share_failed">Paylaşılamadı</string>
+    <string name="core_err_radio">Bluetooth/Wi-Fi radyo hatası. Bluetooth, Wi-Fi ve Konum açık olsun, sonra tekrar dene.</string>
 </resources>
