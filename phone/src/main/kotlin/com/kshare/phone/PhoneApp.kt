@@ -480,8 +480,14 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
     }
 
     LaunchedEffect(Unit) { permLauncher.launch(allRequiredPermissions()) }
+    val engineWarm = remember { booleanArrayOf(false) }
     LaunchedEffect(granted, tab) {
         if (granted) {
+            if (!engineWarm[0]) {
+                // İlk kareler çizilsin; radyo/Nearby IPC'leri ana iş parçacığını açılışta tıkamasın
+                delay(350)
+                engineWarm[0] = true
+            }
             if (tab == Tab.Send) {
                 val keep = vm.selected.value
                 vm.startSending()
