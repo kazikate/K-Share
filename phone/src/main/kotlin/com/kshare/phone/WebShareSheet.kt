@@ -646,6 +646,7 @@ fun WebShareSheet(
                     ) {
                         items(state.received, key = { it.id }) { item ->
                             val textVal = item.text
+                            val itemUri = item.uri
                             val urlInText = remember(textVal) { textVal?.let { WebUrlPattern.find(it)?.value } }
                             Surface(
                                 shape = RoundedCornerShape(18.dp),
@@ -657,8 +658,8 @@ fun WebShareSheet(
                                         if (textVal != null) {
                                             copyText(ctx, textVal)
                                             Toast.makeText(ctx, wsTr("Panoya kopyalandı", "Copied to clipboard"), Toast.LENGTH_SHORT).show()
-                                        } else if (item.uri != null) {
-                                            FileActions.openUri(ctx, item.uri, item.name)?.let {
+                                        } else if (itemUri != null) {
+                                            FileActions.openUri(ctx, itemUri, item.name)?.let {
                                                 Toast.makeText(ctx, it, Toast.LENGTH_LONG).show()
                                             }
                                         }
