@@ -125,8 +125,6 @@ class KShareEngine(context: Context, var deviceName: String) {
 
     // Kriptografik güvenilir cihaz doğrulama durumu
     private val pendingAuthDigits = HashMap<String, String>()
-    @Volatile private var pendingOutgoingEndpoint: String? = null
-    private var outgoingConfirmTimeoutJob: Job? = null
     private val pendingPeerKeys = HashMap<String, String>()
     private val pendingPeerNames = HashMap<String, String>()
     private var activeAuthDigits: String = ""
@@ -367,23 +365,11 @@ class KShareEngine(context: Context, var deviceName: String) {
     }
 
     fun confirmOutgoing() {
-        val endpointId = pendingOutgoingEndpoint ?: return
-        outgoingConfirmTimeoutJob?.cancel()
-        outgoingConfirmTimeoutJob = null
-        pendingOutgoingEndpoint = null
-        _state.update { it.copy(outgoingCode = null) }
-        client.acceptConnection(endpointId, payloadCallback)
+        // Gönderici tarafında manuel onay kaldırıldı; ViewModel uyumluluğu için korunur.
     }
 
     fun declineOutgoing() {
-        val endpointId = pendingOutgoingEndpoint ?: return
-        outgoingConfirmTimeoutJob?.cancel()
-        outgoingConfirmTimeoutJob = null
-        pendingOutgoingEndpoint = null
-        pendingAuthDigits.remove(endpointId)
-        runCatching { client.rejectConnection(endpointId) }
-        _state.update { it.copy(outgoingCode = null, stage = Stage.Discovering) }
-        startDiscoveryRefresh()
+        cancelTransfer()
     }
 
     fun accept() {
@@ -551,9 +537,6 @@ class KShareEngine(context: Context, var deviceName: String) {
         peerKeys.clear()
         peerLastSeen.clear()
         pendingAuthDigits.clear()
-        pendingOutgoingEndpoint = null
-        outgoingConfirmTimeoutJob?.cancel()
-        outgoingConfirmTimeoutJob = null
         pendingPeerKeys.clear()
         pendingPeerNames.clear()
         outgoingTotal = 0
@@ -616,13 +599,8 @@ class KShareEngine(context: Context, var deviceName: String) {
         override fun onConnectionInitiated(id: String, info: ConnectionInfo) {
             pendingAuthDigits[id] = info.authenticationDigits
             if (sending) {
-                pendingOutgoingEndpoint = id
                 _state.update { it.copy(outgoingCode = info.authenticationDigits) }
-                outgoingConfirmTimeoutJob?.cancel()
-                outgoingConfirmTimeoutJob = scope.launch {
-                    delay(30_000)
-                    if (pendingOutgoingEndpoint == id) declineOutgoing()
-                }
+                client.acceptConnection(id, payloadCallback)
             } else {
                 val (n, _, key) = parseName(info.endpointName)
                 pendingPeerKeys[id] = key
@@ -701,11 +679,6 @@ class KShareEngine(context: Context, var deviceName: String) {
                 }
             } else {
                 pendingAuthDigits.remove(id)
-                if (pendingOutgoingEndpoint == id) {
-                    pendingOutgoingEndpoint = null
-                    outgoingConfirmTimeoutJob?.cancel()
-                    outgoingConfirmTimeoutJob = null
-                }
                 pendingPeerKeys.remove(id)
                 pendingPeerNames.remove(id)
                 _state.update { it.copy(incoming = null, outgoingCode = null) }
