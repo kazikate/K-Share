@@ -32,6 +32,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -73,11 +75,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.graphics.shapes.CornerRounding
 import androidx.graphics.shapes.Morph
 import androidx.graphics.shapes.RoundedPolygon
@@ -85,6 +89,7 @@ import androidx.graphics.shapes.star
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
 import androidx.wear.compose.material3.EdgeButton
+import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.ScreenScaffold
@@ -486,6 +491,9 @@ fun WearPeerStage(
     progress: Float,
     slow: Boolean,
     error: String?,
+    verificationCode: String? = null,
+    onConfirmOutgoing: () -> Unit = {},
+    onDeclineOutgoing: () -> Unit = {},
     onTap: () -> Unit,
     onRetry: () -> Unit,
     onDone: () -> Unit,
@@ -495,7 +503,30 @@ fun WearPeerStage(
     val finished = phase == WPhase.NotFound || phase == WPhase.Done
     HeroListScreen(
         icon = { PeerIcon(phase, progress, 1f) },
-        text = { PeerText(phase, peerName, progress, slow, error) },
+        text = {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                PeerText(phase, peerName, progress, slow, error)
+                if (phase == WPhase.Connecting && !verificationCode.isNullOrBlank()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = verificationCode,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 2.sp,
+                        textAlign = TextAlign.Center,
+                    )
+                    Text(
+                        text = "Karşı cihazdaki kodla karşılaştır",
+                        style = MaterialTheme.typography.bodySmall,
+                        textAlign = TextAlign.Center,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = onDeclineOutgoing) { Text("Reddet") }
+                        Button(onClick = onConfirmOutgoing) { Text("Eşleşiyor") }
+                    }
+                }
+            }
+        },
         wifiEnabled = !transferring || slow,
         compact = transferring || finished,
         autoReveal = slow || finished,
