@@ -312,9 +312,12 @@ fun WearApp(
     LaunchedEffect(screen, granted, resumeTick) {
         if (!granted) return@LaunchedEffect
         val s = vm.state.value.stage
-        val idle = s == Stage.Idle || s == Stage.Advertising || s == Stage.Discovering
-        if (idle && screen == Screen.Peers) vm.startSending()
-        if (idle && screen == Screen.Receive) vm.startReceiving()
+        if (screen == Screen.Peers && s != Stage.Discovering && s != Stage.Connecting && s != Stage.Transferring && s != Stage.Done) {
+            vm.startSending()
+        }
+        if (screen == Screen.Receive && s != Stage.Advertising && s != Stage.Connecting && s != Stage.Transferring) {
+            vm.startReceiving()
+        }
     }
 
     BackHandler(enabled = screen != Screen.Home && screen != Screen.Qr && installSource == null && textSource == null) {
@@ -850,7 +853,7 @@ private fun TransformingLazyColumnItemScope.FilePill(
         value = if (u != null) readWearText(ctx, WearTextSource(name = t.name, uri = u))?.ifEmpty { null } else null
     }
 
-    val pct = (t.fraction * 100).toInt()
+    val pct = if (t.finished) 100 else (t.fraction * 100).toInt().coerceIn(0, 99)
     val sizeLine = when {
         noteSnippet != null -> noteSnippet!!.replace('\n', ' ')
         t.total <= 0 -> "…"
@@ -860,18 +863,34 @@ private fun TransformingLazyColumnItemScope.FilePill(
 
     Button(
         onClick = {
-            val u = t.uri
-            if (t.finished && !t.sending && u != null) {
-                val parsedUri = Uri.parse(u)
+            if (t.finished && !t.sending) {
+                val savedFile = File(FileBrowser.root, "Download/K-Share/${t.name}").takeIf { it.exists() }
+                val parsedUri = t.uri?.let { Uri.parse(it) }
                 when {
-                    FileActions.isInstallable(t.name) ->
-                        onInstall(InstallSource(name = t.name, uri = parsedUri))
-                    isWearTextFile(t.name) ->
-                        onPreviewText(WearTextSource(name = t.name, uri = parsedUri))
-                    else ->
+                    FileActions.isInstallable(t.name) -> {
+                        if (savedFile != null) {
+                            onInstall(InstallSource(name = t.name, file = savedFile))
+                        } else if (parsedUri != null) {
+                            onInstall(InstallSource(name = t.name, uri = parsedUri))
+                        }
+                    }
+                    isWearTextFile(t.name) -> {
+                        if (savedFile != null) {
+                            onPreviewText(WearTextSource(name = t.name, file = savedFile))
+                        } else if (parsedUri != null) {
+                            onPreviewText(WearTextSource(name = t.name, uri = parsedUri))
+                        }
+                    }
+                    savedFile != null -> {
+                        FileActions.open(ctx, savedFile)?.let {
+                            Toast.makeText(ctx, it, Toast.LENGTH_LONG).show()
+                        }
+                    }
+                    parsedUri != null -> {
                         FileActions.openUri(ctx, parsedUri, t.name)?.let {
                             Toast.makeText(ctx, it, Toast.LENGTH_LONG).show()
                         }
+                    }
                 }
             }
         },
@@ -936,7 +955,9 @@ private fun TransferView(
     onPreviewText: (WearTextSource) -> Unit,
 ) {
     val ctx = LocalContext.current
-    val state = rememberThrottled(live, 200L)
+    val throttled = rememberThrottled(live, 200L)
+    val liveDone = live.transfers.isNotEmpty() && live.transfers.all { it.finished }
+    val state = if (liveDone || live.stage == Stage.Done) live else throttled
     val listState = rememberTransformingLazyColumnState()
     val active = state.stage == Stage.Transferring && state.transfers.any { !it.finished }
     val allDone = state.transfers.isNotEmpty() && state.transfers.all { it.finished }
@@ -966,7 +987,7 @@ private fun TransferView(
         }
     }
 
-    val pct = (state.overall * 100).toInt()
+    val pct = if (allDone) 100 else (state.overall * 100).toInt().coerceIn(0, 99)
     val receiving = state.transfers.firstOrNull()?.sending == false
     val headerText = when {
         active -> stringResource(R.string.receiving_progress, pct)
