@@ -1,18 +1,23 @@
 package com.kshare.phone
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.kshare.core.TrustedKeyStore
+import com.kshare.core.TrustedPeerRecord
 
 /**
- * Telefon uygulaması ayarları. SharedPreferences'ta saklanır; her ayar Compose durumu olduğu için
- * değişince arayüz kendiliğinden güncellenir.
+ * Telefon uygulaması ayarları. SharedPreferences'ta saklanır; güvenilir cihazlar
+ * [TrustedKeyStore] üzerinden kriptografik açık anahtarla eşleştirilir.
  */
 class AppSettings(context: Context) {
-    private val prefs = context.applicationContext
-        .getSharedPreferences("kshare_settings", Context.MODE_PRIVATE)
+    private val appCtx = context.applicationContext
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val prefs = appCtx.getSharedPreferences("kshare_settings", Context.MODE_PRIVATE)
 
     /** [THEME_SYSTEM], [THEME_LIGHT] ya da [THEME_DARK]. */
     var themeMode by mutableIntStateOf(prefs.getInt(KEY_THEME, THEME_SYSTEM))
@@ -34,10 +39,8 @@ class AppSettings(context: Context) {
     var keepScreenOn by mutableStateOf(prefs.getBoolean(KEY_KEEP_ON, true))
         private set
 
-    private var trustedDeviceMap: Map<String, String> = loadTrustedEntries()
-
-    /** Ayarlar listesinde gösterilen güvenilir cihaz etiketleri ("Cihaz Adı · son4"). */
-    var trustedDevices by mutableStateOf(formatTrustedLabels(trustedDeviceMap))
+    /** Ayarlar listesinde gösterilen kriptografik olarak sabitlenmiş güvenilir cihazlar. */
+    var trustedDevices by mutableStateOf(formatTrustedLabels(TrustedKeyStore.listAll(appCtx)))
         private set
 
     /** Paket yükleyici tercihi ([INSTALLER_DEFAULT] .. [INSTALLER_INSTALLERX]). */
@@ -47,6 +50,14 @@ class AppSettings(context: Context) {
     /** K-Share Paket Yükleyici'de sistem onay penceresini atlama yöntemi ([BYPASS_NONE], [BYPASS_ROOT], [BYPASS_SHIZUKU]). */
     var bypassBackend by mutableIntStateOf(prefs.getInt(KEY_BYPASS_BACKEND, BYPASS_NONE))
         private set
+
+    init {
+        TrustedKeyStore.addListener {
+            mainHandler.post {
+                trustedDevices = formatTrustedLabels(TrustedKeyStore.listAll(appCtx))
+            }
+        }
+    }
 
     fun updateThemeMode(value: Int) {
         themeMode = value
@@ -84,58 +95,35 @@ class AppSettings(context: Context) {
     }
 
     /**
-     * Yalnızca sabit cihaz kimliği (P:<uid> / W:<uid>) eşleşen cihazları güvenilir sayar.
-     * Eski yalnızca-isim tabanlı kimlikler (legacy:) güvenlik için kabul edilmez.
+     * Yalnızca açık anahtarı sabitlenmiş cihazları güvenilir sayar.
+     * Bağlantı açıldığında KShareEngine ayrıca ECDSA challenge-response doğrulaması yapar.
      */
-    fun isTrusted(deviceId: String): Boolean {
-        val cleanId = deviceId.trim()
-        if (cleanId.isEmpty() || cleanId.startsWith("legacy:")) return false
-        return cleanId in trustedDeviceMap
-    }
+    fun isTrusted(deviceId: String): Boolean = TrustedKeyStore.hasPinnedKey(appCtx, deviceId)
 
+    /**
+     * Cihazı güvenilir olarak işaretler; bağlantı açılıp ECDSA kimlik kanıtı doğrulandığında
+     * açık anahtarı TrustedKeyStore'a kalıcı olarak sabitlenir.
+     */
     fun addTrustedDevice(deviceId: String, deviceName: String) {
-        val cleanId = deviceId.trim()
-        if (cleanId.isEmpty() || cleanId.startsWith("legacy:")) return
-        val cleanName = deviceName.trim().ifEmpty { cleanId }
-        val next = trustedDeviceMap + (cleanId to cleanName)
-        persistTrustedEntries(next)
+        TrustedKeyStore.markPendingTrust(appCtx, deviceId, deviceName)
     }
 
     fun removeTrustedDevice(labelOrId: String) {
-        val next = trustedDeviceMap.filterNot { (id, name) ->
-            id == labelOrId || formatTrustedLabel(id, name) == labelOrId
+        val records = TrustedKeyStore.listAll(appCtx)
+        val match = records.firstOrNull { r ->
+            r.deviceId == labelOrId || formatTrustedLabel(r) == labelOrId
         }
-        persistTrustedEntries(next)
-    }
-
-    private fun loadTrustedEntries(): Map<String, String> {
-        val raw = prefs.getStringSet(KEY_TRUSTED_ENTRIES, emptySet()).orEmpty()
-        val map = LinkedHashMap<String, String>()
-        for (entry in raw) {
-            val sep = entry.indexOf(ENTRY_SEP)
-            if (sep <= 0) continue
-            val id = entry.substring(0, sep).trim()
-            val name = entry.substring(sep + 1).trim()
-            if (id.isNotEmpty() && !id.startsWith("legacy:")) {
-                map[id] = name.ifEmpty { id }
-            }
+        if (match != null) {
+            TrustedKeyStore.remove(appCtx, match.deviceId)
         }
-        return map
     }
 
-    private fun persistTrustedEntries(map: Map<String, String>) {
-        trustedDeviceMap = map
-        trustedDevices = formatTrustedLabels(map)
-        val encoded = map.entries.map { (id, name) -> "$id$ENTRY_SEP$name" }.toSet()
-        prefs.edit().putStringSet(KEY_TRUSTED_ENTRIES, encoded).apply()
-    }
+    private fun formatTrustedLabels(records: List<TrustedPeerRecord>): Set<String> =
+        records.map { formatTrustedLabel(it) }.toSet()
 
-    private fun formatTrustedLabels(map: Map<String, String>): Set<String> =
-        map.entries.map { (id, name) -> formatTrustedLabel(id, name) }.toSet()
-
-    private fun formatTrustedLabel(id: String, name: String): String {
-        val shortId = id.substringAfter(':', id).takeLast(4)
-        return "$name · $shortId"
+    private fun formatTrustedLabel(record: TrustedPeerRecord): String {
+        val shortId = record.deviceId.substringAfter(':', record.deviceId).takeLast(4)
+        return "${record.name} · $shortId"
     }
 
     companion object {
@@ -155,13 +143,11 @@ class AppSettings(context: Context) {
         const val BYPASS_ROOT = 1
         const val BYPASS_SHIZUKU = 2
 
-        private const val ENTRY_SEP = '\u001F'
         private const val KEY_THEME = "theme"
         private const val KEY_DYNAMIC = "dynamic_color"
         private const val KEY_AMOLED = "amoled_black"
         private const val KEY_AUTO_ACCEPT = "auto_accept"
         private const val KEY_KEEP_ON = "keep_screen_on"
-        private const val KEY_TRUSTED_ENTRIES = "trusted_device_entries_v2"
         private const val KEY_INSTALLER_MODE = "installer_mode"
         private const val KEY_BYPASS_BACKEND = "bypass_backend"
     }
