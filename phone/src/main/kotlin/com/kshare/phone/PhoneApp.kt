@@ -2163,6 +2163,26 @@ private fun IncomingSheet(
                         )
                     }
                 }
+
+                AnimatedVisibility(visible = trustDevice) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = scheme.tertiaryContainer.copy(alpha = 0.72f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp),
+                    ) {
+                        Text(
+                            text = homeTr(
+                                "Güvenilir eklemeden önce iki cihazdaki doğrulama kodunun (${req.code}) aynı olduğundan emin ol. Bu cihazın kriptografik anahtarı kalıcı olarak kaydedilecek.",
+                                "Before trusting, verify that the code (${req.code}) matches on both devices. This device's cryptographic key will be pinned.",
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onTertiaryContainer,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        )
+                    }
+                }
             }
 
             Spacer(Modifier.height(20.dp))
