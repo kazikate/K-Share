@@ -2,7 +2,12 @@ package com.kshare.core
 
 data class Peer(val id: String, val name: String, val isWatch: Boolean = false)
 
-data class IncomingRequest(val endpointId: String, val name: String, val code: String)
+data class IncomingRequest(
+    val endpointId: String,
+    val name: String,
+    val code: String,
+    val deviceId: String = "",
+)
 
 /** Tek bir dosyanın aktarım durumu. */
 data class TransferItem(
@@ -29,7 +34,7 @@ data class ShareState(
     val transfers: List<TransferItem> = emptyList(),
     val sentCount: Int = 0,
     val received: List<ReceivedFile> = emptyList(),
-        val error: String? = null,
+    val error: String? = null,
     val linkQuality: Int = 0,
 ) {
     /** 1-2: Bluetooth (yavaş), 3: Wi-Fi (hızlı) */
