@@ -4,7 +4,9 @@ package com.kshare.phone
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -104,7 +106,9 @@ data class ReleaseInfo(
 
 private sealed interface DownloadOutcome {
     data class Success(val file: File) : DownloadOutcome
+    data object MissingManifest : DownloadOutcome
     data object IntegrityFailed : DownloadOutcome
+    data object SignatureFailed : DownloadOutcome
     data object NetworkFailed : DownloadOutcome
 }
 
@@ -266,12 +270,32 @@ fun UpdateSheet(
                                                     Toast.makeText(ctx, err, Toast.LENGTH_LONG).show()
                                                 }
                                             }
+                                            DownloadOutcome.MissingManifest -> {
+                                                Toast.makeText(
+                                                    ctx,
+                                                    updTr(
+                                                        "Sürümde SHA-256 doğrulama özeti bulunamadı. Kurulum engellendi.",
+                                                        "Missing SHA-256 manifest for this release. Installation blocked.",
+                                                    ),
+                                                    Toast.LENGTH_LONG,
+                                                ).show()
+                                            }
                                             DownloadOutcome.IntegrityFailed -> {
                                                 Toast.makeText(
                                                     ctx,
                                                     updTr(
                                                         "SHA-256 bütünlük doğrulaması başarısız. Kurulum iptal edildi.",
                                                         "SHA-256 integrity verification failed. Installation aborted.",
+                                                    ),
+                                                    Toast.LENGTH_LONG,
+                                                ).show()
+                                            }
+                                            DownloadOutcome.SignatureFailed -> {
+                                                Toast.makeText(
+                                                    ctx,
+                                                    updTr(
+                                                        "APK geliştirici imzası eşleşmiyor. Kurulum engellendi.",
+                                                        "APK signing certificate mismatch. Installation blocked.",
                                                     ),
                                                     Toast.LENGTH_LONG,
                                                 ).show()
@@ -345,12 +369,32 @@ fun UpdateSheet(
                                                 Toast.LENGTH_LONG,
                                             ).show()
                                         }
+                                        DownloadOutcome.MissingManifest -> {
+                                            Toast.makeText(
+                                                ctx,
+                                                updTr(
+                                                    "Saat APK için SHA-256 doğrulama özeti bulunamadı. Gönderim engellendi.",
+                                                    "Missing SHA-256 manifest for Watch APK. Transfer blocked.",
+                                                ),
+                                                Toast.LENGTH_LONG,
+                                            ).show()
+                                        }
                                         DownloadOutcome.IntegrityFailed -> {
                                             Toast.makeText(
                                                 ctx,
                                                 updTr(
                                                     "Saat APK SHA-256 doğrulaması başarısız. Dosya silindi.",
                                                     "Watch APK SHA-256 verification failed. File discarded.",
+                                                ),
+                                                Toast.LENGTH_LONG,
+                                            ).show()
+                                        }
+                                        DownloadOutcome.SignatureFailed -> {
+                                            Toast.makeText(
+                                                ctx,
+                                                updTr(
+                                                    "Saat APK geliştirici imzası eşleşmiyor. Dosya silindi.",
+                                                    "Watch APK signing certificate mismatch. File discarded.",
                                                 ),
                                                 Toast.LENGTH_LONG,
                                             ).show()
@@ -718,6 +762,39 @@ private fun fetchExpectedSha256(checksumsUrl: String, assetName: String?): Strin
     }.getOrNull()
 }
 
+private fun signingCertDigests(info: android.content.pm.PackageInfo?): Set<String> {
+    val signingInfo = info?.signingInfo ?: return emptySet()
+    val sigs = if (signingInfo.hasMultipleSigners()) {
+        signingInfo.apkContentsSigners
+    } else {
+        signingInfo.signingCertificateHistory
+    } ?: return emptySet()
+    val md = MessageDigest.getInstance("SHA-256")
+    return sigs.map { sig ->
+        md.digest(sig.toByteArray()).joinToString("") { b -> String.format(Locale.US, "%02x", b) }
+    }.toSet()
+}
+
+private fun verifyApkSignatureMatchesCurrentApp(ctx: Context, apkFile: File): Boolean = runCatching {
+    val pm = ctx.packageManager
+    val flags = PackageManager.GET_SIGNING_CERTIFICATES
+    val installedInfo = if (Build.VERSION.SDK_INT >= 33) {
+        pm.getPackageInfo(ctx.packageName, PackageManager.PackageInfoFlags.of(flags.toLong()))
+    } else {
+        @Suppress("DEPRECATION")
+        pm.getPackageInfo(ctx.packageName, flags)
+    }
+    val archiveInfo = if (Build.VERSION.SDK_INT >= 33) {
+        pm.getPackageArchiveInfo(apkFile.absolutePath, PackageManager.PackageInfoFlags.of(flags.toLong()))
+    } else {
+        @Suppress("DEPRECATION")
+        pm.getPackageArchiveInfo(apkFile.absolutePath, flags)
+    }
+    val expectedSigners = signingCertDigests(installedInfo)
+    val downloadedSigners = signingCertDigests(archiveInfo)
+    expectedSigners.isNotEmpty() && downloadedSigners.isNotEmpty() && expectedSigners == downloadedSigners
+}.getOrDefault(false)
+
 private fun isNewerVersion(remoteTag: String, currentVer: String): Boolean {
     fun parseParts(v: String): List<Int> =
         v.trim().removePrefix("v").removePrefix("V")
@@ -749,13 +826,10 @@ private suspend fun downloadVerifiedApk(
         return@withContext DownloadOutcome.IntegrityFailed
     }
 
+    // SHA-256 doğrulaması zorunludur: ne asset digest ne de SHA256SUMS.txt yoksa kurulum engellenir
     val expectedSha256 = directSha256
         ?: checksumsUrl?.let { fetchExpectedSha256(it, assetName) }
-
-    // Release'te SHA256SUMS.txt varsa ancak beklenen özet okunamadıysa kurulumu durdur
-    if (checksumsUrl != null && expectedSha256 == null) {
-        return@withContext DownloadOutcome.IntegrityFailed
-    }
+        ?: return@withContext DownloadOutcome.MissingManifest
 
     val dir = File(ctx.cacheDir, "updates").apply { mkdirs() }
     val safeTag = tag.replace(Regex("[^a-zA-Z0-9._-]"), "_")
@@ -801,16 +875,19 @@ private suspend fun downloadVerifiedApk(
             return@withContext DownloadOutcome.NetworkFailed
         }
 
-        if (expectedSha256 != null) {
-            val actualHex = digest.digest().joinToString("") { b -> String.format(Locale.US, "%02x", b) }
-            val matched = MessageDigest.isEqual(
-                actualHex.toByteArray(StandardCharsets.US_ASCII),
-                expectedSha256.toByteArray(StandardCharsets.US_ASCII),
-            )
-            if (!matched) {
-                runCatching { outFile.delete() }
-                return@withContext DownloadOutcome.IntegrityFailed
-            }
+        val actualHex = digest.digest().joinToString("") { b -> String.format(Locale.US, "%02x", b) }
+        val hashMatched = MessageDigest.isEqual(
+            actualHex.toByteArray(StandardCharsets.US_ASCII),
+            expectedSha256.toByteArray(StandardCharsets.US_ASCII),
+        )
+        if (!hashMatched) {
+            runCatching { outFile.delete() }
+            return@withContext DownloadOutcome.IntegrityFailed
+        }
+
+        if (!verifyApkSignatureMatchesCurrentApp(ctx, outFile)) {
+            runCatching { outFile.delete() }
+            return@withContext DownloadOutcome.SignatureFailed
         }
 
         DownloadOutcome.Success(outFile)
