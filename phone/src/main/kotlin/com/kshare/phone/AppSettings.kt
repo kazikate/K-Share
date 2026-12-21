@@ -34,10 +34,10 @@ class AppSettings(context: Context) {
     var keepScreenOn by mutableStateOf(prefs.getBoolean(KEY_KEEP_ON, true))
         private set
 
-    /** Onaysız otomatik kabul edilecek güvenilir cihaz adları. */
-    var trustedDevices by mutableStateOf(
-        prefs.getStringSet(KEY_TRUSTED_DEVICES, emptySet())?.toSet().orEmpty(),
-    )
+    private var trustedDeviceMap: Map<String, String> = loadTrustedEntries()
+
+    /** Ayarlar listesinde gösterilen güvenilir cihaz etiketleri ("Cihaz Adı · son4"). */
+    var trustedDevices by mutableStateOf(formatTrustedLabels(trustedDeviceMap))
         private set
 
     /** Paket yükleyici tercihi ([INSTALLER_DEFAULT] .. [INSTALLER_INSTALLERX]). */
@@ -83,23 +83,59 @@ class AppSettings(context: Context) {
         prefs.edit().putInt(KEY_BYPASS_BACKEND, value).apply()
     }
 
-    fun isTrusted(deviceName: String): Boolean {
-        val clean = deviceName.trim()
-        return clean.isNotEmpty() && clean in trustedDevices
+    /**
+     * Yalnızca sabit cihaz kimliği (P:<uid> / W:<uid>) eşleşen cihazları güvenilir sayar.
+     * Eski yalnızca-isim tabanlı kimlikler (legacy:) güvenlik için kabul edilmez.
+     */
+    fun isTrusted(deviceId: String): Boolean {
+        val cleanId = deviceId.trim()
+        if (cleanId.isEmpty() || cleanId.startsWith("legacy:")) return false
+        return cleanId in trustedDeviceMap
     }
 
-    fun addTrustedDevice(deviceName: String) {
-        val clean = deviceName.trim()
-        if (clean.isEmpty()) return
-        val next = trustedDevices + clean
-        trustedDevices = next
-        prefs.edit().putStringSet(KEY_TRUSTED_DEVICES, next).apply()
+    fun addTrustedDevice(deviceId: String, deviceName: String) {
+        val cleanId = deviceId.trim()
+        if (cleanId.isEmpty() || cleanId.startsWith("legacy:")) return
+        val cleanName = deviceName.trim().ifEmpty { cleanId }
+        val next = trustedDeviceMap + (cleanId to cleanName)
+        persistTrustedEntries(next)
     }
 
-    fun removeTrustedDevice(deviceName: String) {
-        val next = trustedDevices - deviceName
-        trustedDevices = next
-        prefs.edit().putStringSet(KEY_TRUSTED_DEVICES, next).apply()
+    fun removeTrustedDevice(labelOrId: String) {
+        val next = trustedDeviceMap.filterNot { (id, name) ->
+            id == labelOrId || formatTrustedLabel(id, name) == labelOrId
+        }
+        persistTrustedEntries(next)
+    }
+
+    private fun loadTrustedEntries(): Map<String, String> {
+        val raw = prefs.getStringSet(KEY_TRUSTED_ENTRIES, emptySet()).orEmpty()
+        val map = LinkedHashMap<String, String>()
+        for (entry in raw) {
+            val sep = entry.indexOf(ENTRY_SEP)
+            if (sep <= 0) continue
+            val id = entry.substring(0, sep).trim()
+            val name = entry.substring(sep + 1).trim()
+            if (id.isNotEmpty() && !id.startsWith("legacy:")) {
+                map[id] = name.ifEmpty { id }
+            }
+        }
+        return map
+    }
+
+    private fun persistTrustedEntries(map: Map<String, String>) {
+        trustedDeviceMap = map
+        trustedDevices = formatTrustedLabels(map)
+        val encoded = map.entries.map { (id, name) -> "$id$ENTRY_SEP$name" }.toSet()
+        prefs.edit().putStringSet(KEY_TRUSTED_ENTRIES, encoded).apply()
+    }
+
+    private fun formatTrustedLabels(map: Map<String, String>): Set<String> =
+        map.entries.map { (id, name) -> formatTrustedLabel(id, name) }.toSet()
+
+    private fun formatTrustedLabel(id: String, name: String): String {
+        val shortId = id.substringAfter(':', id).takeLast(4)
+        return "$name · $shortId"
     }
 
     companion object {
@@ -119,12 +155,13 @@ class AppSettings(context: Context) {
         const val BYPASS_ROOT = 1
         const val BYPASS_SHIZUKU = 2
 
+        private const val ENTRY_SEP = '\u001F'
         private const val KEY_THEME = "theme"
         private const val KEY_DYNAMIC = "dynamic_color"
         private const val KEY_AMOLED = "amoled_black"
         private const val KEY_AUTO_ACCEPT = "auto_accept"
         private const val KEY_KEEP_ON = "keep_screen_on"
-        private const val KEY_TRUSTED_DEVICES = "trusted_devices"
+        private const val KEY_TRUSTED_ENTRIES = "trusted_device_entries_v2"
         private const val KEY_INSTALLER_MODE = "installer_mode"
         private const val KEY_BYPASS_BACKEND = "bypass_backend"
     }
