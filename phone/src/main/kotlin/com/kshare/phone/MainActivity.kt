@@ -26,18 +26,20 @@ enum class KShareLaunchAction {
     OpenSendWithFiles,
     OpenReceive,
     OpenWebShare,
+    JoinQrSession,
 }
 
 data class KShareLaunchEvent(
     val action: KShareLaunchAction,
+    val payload: String? = null,
     val id: Long = System.nanoTime(),
 )
 
 object KShareLaunchBus {
     val pending = MutableStateFlow<KShareLaunchEvent?>(null)
 
-    fun emit(action: KShareLaunchAction) {
-        pending.value = KShareLaunchEvent(action)
+    fun emit(action: KShareLaunchAction, payload: String? = null) {
+        pending.value = KShareLaunchEvent(action, payload)
     }
 
     fun consume(id: Long) {
@@ -66,6 +68,15 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIntent(intent: Intent) {
+        val dataUri = intent.data
+        if (intent.action == Intent.ACTION_VIEW && dataUri?.scheme == "kshare" && dataUri.host == "join") {
+            val targetUrl = dataUri.getQueryParameter("url")?.trim()
+            if (!targetUrl.isNullOrEmpty()) {
+                KShareLaunchBus.emit(KShareLaunchAction.JoinQrSession, targetUrl)
+                return
+            }
+        }
+
         if (intent.getBooleanExtra(EXTRA_OPEN_RECEIVE, false)) {
             vm.setTab(Tab.Receive)
             KShareLaunchBus.emit(KShareLaunchAction.OpenReceive)
