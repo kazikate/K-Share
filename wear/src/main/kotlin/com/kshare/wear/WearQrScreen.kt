@@ -10,10 +10,12 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -34,7 +36,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -81,11 +82,6 @@ fun WearQrScreen(
         onClose()
     }
 
-    val screenMinDp = minOf(
-        LocalConfiguration.current.screenWidthDp,
-        LocalConfiguration.current.screenHeightDp,
-    )
-    val qrSize = (screenMinDp * 0.50f).dp.coerceIn(92.dp, 124.dp)
     val pending = state.pendingRequests.firstOrNull()
 
     Box(
@@ -132,7 +128,7 @@ fun WearQrScreen(
                     Row(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
-                            .padding(bottom = 26.dp),
+                            .padding(bottom = 24.dp),
                         horizontalArrangement = Arrangement.spacedBy(22.dp),
                     ) {
                         RoundIconButton(
@@ -141,7 +137,7 @@ fun WearQrScreen(
                             container = scheme.errorContainer,
                             content = scheme.onErrorContainer,
                             onClick = { server.denyRequest(req.id) },
-                            size = 54.dp,
+                            size = 52.dp,
                         )
                         RoundIconButton(
                             icon = Icons.Filled.Check,
@@ -149,7 +145,7 @@ fun WearQrScreen(
                             container = scheme.primary,
                             content = scheme.onPrimary,
                             onClick = { server.approveRequest(req.id) },
-                            size = 54.dp,
+                            size = 52.dp,
                         )
                     }
                 }
@@ -157,7 +153,12 @@ fun WearQrScreen(
                 val qrContent = state.qrUrl ?: state.url
                 when {
                     qrContent != null -> {
-                        Box(Modifier.fillMaxSize()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(top = 10.dp, bottom = 10.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
                             val mins = state.remainingSeconds / 60
                             val secs = state.remainingSeconds % 60
                             val timeText = String.format(Locale.US, "%02d:%02d", mins, secs)
@@ -169,34 +170,41 @@ fun WearQrScreen(
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = scheme.primary,
-                                modifier = Modifier
-                                    .align(Alignment.TopCenter)
-                                    .padding(top = 12.dp),
                             )
 
-                            Box(
+                            BoxWithConstraints(
                                 modifier = Modifier
-                                    .align(Alignment.Center)
-                                    .padding(bottom = 14.dp)
-                                    .clip(RoundedCornerShape(18.dp))
-                                    .background(Color.White)
-                                    .padding(8.dp),
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 24.dp, vertical = 6.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                WearStyledQr(
-                                    content = qrContent,
-                                    size = qrSize,
-                                )
+                                val boxSide = minOf(maxWidth, maxHeight).coerceIn(84.dp, 128.dp)
+                                val innerQr = (boxSide - 14.dp).coerceAtLeast(68.dp)
+                                Box(
+                                    modifier = Modifier
+                                        .size(boxSide)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(Color.White),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    WearStyledQr(
+                                        content = qrContent,
+                                        size = innerQr,
+                                    )
+                                }
                             }
 
-                            CancelFab(
+                            RoundIconButton(
+                                icon = Icons.Filled.Close,
+                                desc = stringResource(R.string.action_cancel),
+                                container = scheme.errorContainer,
+                                content = scheme.onErrorContainer,
                                 onClick = {
                                     server.stop()
                                     onClose()
                                 },
-                                modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .padding(bottom = 6.dp),
+                                size = 42.dp,
                             )
                         }
                     }
@@ -223,7 +231,17 @@ fun WearQrScreen(
                                 Text(stringResource(R.string.wifi_settings))
                             }
                             Spacer(Modifier.height(8.dp))
-                            CancelFab(onClick = { server.stop(); onClose() })
+                            RoundIconButton(
+                                icon = Icons.Filled.Close,
+                                desc = stringResource(R.string.action_cancel),
+                                container = scheme.errorContainer,
+                                content = scheme.onErrorContainer,
+                                onClick = {
+                                    server.stop()
+                                    onClose()
+                                },
+                                size = 42.dp,
+                            )
                         }
                     }
 
