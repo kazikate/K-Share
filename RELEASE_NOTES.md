@@ -1,52 +1,45 @@
-# K-Share v2.0.0
+# K-Share v2.1.0 — Security & Web Access Update
 
-> **The biggest K-Share release yet** — featuring a rebuilt parallel TCP engine, a zero-dependency Web/QR server with in-browser media playback, a system-wide APK/XAPK package installer, an AMOLED text viewer, live Wear OS version sync, and a complete Material 3 Expressive overhaul.
+**v2.1.0** is a major security-focused release introducing end-to-end encrypted local Wi-Fi transfers, cryptographic trusted device verification, a browser access approval gate, and mandatory update integrity checks.
 
----
-
-## 🚀 Highlights & New Features
-
-### ⚡ Transfer Engine & Live Queue
-* **Adaptive Parallel TCP (V2):** Multi-file Wi-Fi transfers between phones now stream across up to **3 parallel TCP connections** (automatically adjusting to **2 streams** for 100 MB+ files to prevent storage bottlenecks). Automatically falls back to single-stream on Wear OS / Bluetooth and remains backward-compatible with V1 devices.
-* **Live Transfer Queue & Per-Item Cancellation:** Track every queued, active, and completed file in real time while sending. Cancel any individual file mid-transfer via a direct in-stream TCP cancel signal without interrupting the rest of the batch.
-* **Background Service & Android 16 Live Updates:** Dedicated foreground transfer service with live speed, percentage, progress bar, one-tap notification cancel, and Android 16 Now Bar / Live Updates support.
-* **Trusted Devices:** Toggle *"Trust this device"* on incoming transfer prompts to auto-accept future transfers without confirmation, with full management in Settings.
-* **Transfer History:** Stores your last 60 completed transfers (sent, received, and Web uploads) with drag-to-select, batch delete, one-tap resend, and direct open/install.
-
-### 🌐 Web / QR Share (Zero-Dependency Local Server)
-* **Cross-Platform Browser Sharing:** Share files and text bidirectionally with any PC, iPhone, or browser on the same Wi-Fi via a styled QR code, complete with **Download All (ZIP)**, live download status, and a 10-minute auto-shutdown timer.
-* **In-Browser Media Preview & Streaming:** Full `HEAD` and `Range (206)` support lets browsers preview photos (with fullscreen lightbox), stream and seek video/audio without downloading, and read/copy shared text notes.
-* **Security Controls:** Optional **4-digit PIN protection** and **One-Time Share** mode (automatically shuts down the server after the first completed download).
-
-### 📦 System-Wide Package Installer & App Sharing
-* **K-Share Package Installer:** Native M3 Expressive bottom sheet installer supporting `.apk`, `.apks`, `.xapk`, and `.apkm` bundles with Downgrade and Legacy API warning badges.
-* **Multiple Installer Backends:** Choose between **Default**, **System**, **K-Share**, **Root (`su`)**, **Shizuku** (silent install + `-r -d` downgrade support), **Dhizuku**, and **InstallerX Revived**.
-* **System-Wide "Open With" (Phone & Watch):** Open `.apk` / `.xapk` / `.apks` / `.apkm` files from any file manager or browser directly in K-Share's translucent installer sheet without launching the main app.
-* **Installed App Picker:** Browse installed apps in a searchable 3-column grid with drag-to-select and automatic `.apks` bundling for Split APK apps.
-
-### 📝 Text / Clipboard Sharing & AMOLED Text Viewer
-* **Quick Text & Clipboard Sharing:** Compose notes or paste from clipboard to send as `.txt`, or use *Share → K-Share* from other apps. Received notes display inline previews with **Read**, **Copy**, and **Open Link** actions.
-* **AMOLED Text Viewer (Phone & Watch):** Pure `#000000` viewer with pinch-to-zoom, text selection, Copy All, Open Link, and system-wide *"Open with"* support for `.txt`, `.log`, `.json`, `.md`, and `.xml`.
-
-### 📂 Overhauled File Manager & Maintenance
-* **Modern File Manager:** Drag-to-select with edge auto-scroll, automatic ZIP archiving when sending folders, built-in Zip-Slip-safe **Extract here (ZIP)**, file-type filters, persistent sort preferences, and an external app picker sheet.
-* **EXIF Orientation Fix:** Image thumbnails now decode with proper EXIF rotation via `ImageDecoder` (+ `ExifInterface` fallback), fixing sideways portrait photos.
-* **Cache Manager:** View cache size and clear temporary files in one tap from Settings, plus automatic 24-hour startup cleanup.
-
-### ⌚ Wear OS & Dual-Card Updater
-* **Live Watch Version Sync:** Uses the Wearable Data Layer API so the phone checks your connected watch's exact installed K-Share version in real time.
-* **Dual-Card GitHub Updater:** Check and update **K-Share Phone** and **K-Share Watch** separately from Settings; download the Watch APK and hand it straight to the Send screen in one tap.
-* **Send Notes from Watch:** Write or dictate notes directly on Wear OS and send them to your phone as `.txt`.
-
-### 🎨 Material 3 Expressive & Quick Access
-* **Quick Settings Tile & Launcher Shortcuts:** Start receiving from your Quick Settings panel, or long-press the K-Share icon for **Send**, **Receive**, and **QR Share** shortcuts.
-* **Visual Polish:** Real frosted glass (`Haze`) bars, dithered 16-step `SmoothVerticalScrim` (zero AMOLED banding), soft scroll edge fades (`SheetScrollFadeBox`) across Home and all scrollable sheets, `HorizontalFloatingToolbar`, morphing `ExtendedActionFab` + FAB Menu, `PredictiveBackHandler`, `Cookie9Sided` empty state cards, and `CONFIRM`/`REJECT` haptics.
+> [!WARNING]
+> **Security Advisory for Earlier Versions (`v2.0.x` and below)**
+> Versions prior to `v2.1.0` lacked encrypted local Wi-Fi transfers, cryptographic trusted device authentication, web share access approval, and mandatory update integrity checks. All users are strongly advised to update to **v2.1.0**.
+>
+> *Note: Due to the new security and signature verification architecture, a clean install may be required when upgrading from earlier versions.*
 
 ---
 
-> [!IMPORTANT]
-> **Upgrading on Wear OS:** The watch app's package ID has been unified to `com.kshare.app` to enable live Wearable Data Layer version sync with the phone app. If you are upgrading from `v1.6.0` or earlier on your watch, uninstall the previous watch build first before installing `v2.0.0`.
+## 🔒 Security & Encryption
+
+### Device-to-Device Transfer & Authentication
+* **End-to-End Encrypted Wi-Fi Transfers (AES-256-GCM):** Direct TCP transfers over the local network are now encrypted using a random per-session AES-256 key and unique per-chunk nonces, with GCM authentication tags ensuring data integrity in transit.
+* **Cryptographic Trusted Devices:** Trusted devices are no longer identified solely by device name or UID. Devices now use `AndroidKeyStore`-backed EC (P-256) public key pinning and perform cryptographic `challenge-response` verification on every connection.
+* **Two-Way Verification Code:** During initial pairing, the verification code is now displayed on both the receiver and the sender (Phone and Wear OS).
+
+### Web / QR Share Security & Access Control
+* **Access Approval Gate (New):** Shared files are no longer immediately exposed when opened in a browser. Incoming browser sessions now send an approval request showing the client's device/browser info and IP address to the QR screen; downloads and uploads remain blocked until accepted. You can optionally disable *"Require approval"* for direct access.
+* **Access Records & Rate Limiting:**
+  * Approved clients are capped at **100 entries / 30-minute TTL**, and denied clients at **100 entries / 5-minute TTL**, with automatic cleanup of expired records.
+  * Web access requests are rate-limited to **5 requests per minute per IP**, returning `HTTP 429` when exceeded.
+  * The rate-limit IP tracking table is capped at **256 entries** with an eviction policy that preserves active lockouts.
+* **Local HTTPS (TLS 1.2 / TLS 1.3):** Key pairs are generated inside `AndroidKeyStore`, and the certificate's SHA-256 fingerprint is displayed on the QR screen. If HTTPS fails to start, the server no longer falls back silently to unencrypted HTTP and explicitly alerts the user.
+* **PIN Protection Hardening:** Removed PIN authentication via URL query parameters (`?pin=`). PINs are now verified exclusively via `POST` using constant-time comparison and stored in `HttpOnly` cookies (with `Secure` enabled under HTTPS). Five failed attempts lock out the offending IP for **30 seconds**.
+* **Server Resource & Upload Safeguards:**
+  * The local web server now binds strictly to the active local Wi-Fi/Hotspot IP address instead of all network interfaces.
+  * Added strict limits for concurrent clients, thread pool size, HTTP header size/line count, maximum upload size, and socket timeouts.
+  * Uploaded files now verify actual received bytes against `Content-Length`; incomplete uploads are rejected and automatically removed from `MediaStore`.
+
+### Updater & Package Security
+* **Mandatory SHA-256 & Signature Verification:** The in-app updater now requires both `SHA256SUMS.txt` (or GitHub asset digest) verification and an exact developer signing certificate match against the installed app before installing Phone or Wear OS APKs.
+* **ZIP Extraction Hardening:** Added ZIP-Slip (canonical path) protection, limits on file count, extracted size, and compression ratio, plus automatic temporary folder cleanup after failed extractions.
 
 ---
 
-**Full Changelog:** https://github.com/kazikate/K-Share/compare/v1.6.0...v2.0.0
+## ✨ UI & Performance
+* **Wear OS Send Screen:** Updated the verification code display to match the clean, integrated transition used in Receive mode.
+
+---
+
+## 📝 Notes
+* Because Local HTTPS uses a self-signed certificate generated on your device, browsers will display a security warning on first visit. You can verify the connection using the SHA-256 fingerprint shown on the QR screen.
