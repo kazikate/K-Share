@@ -685,6 +685,8 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                                                 error = state.error,
                                                 holdingError = holdingError,
                                                 verificationCode = state.outgoingCode,
+                                                onConfirmOutgoing = vm::confirmOutgoing,
+                                                onDeclineOutgoing = vm::declineOutgoing,
                                                 onPeer = { p ->
                                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                     if (selected.isEmpty()) {
