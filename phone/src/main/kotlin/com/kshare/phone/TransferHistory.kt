@@ -2,6 +2,7 @@
 
 package com.kshare.phone
 
+import com.kshare.core.WebReceivedItem
 import android.content.Context
 import android.net.Uri
 import android.widget.Toast
