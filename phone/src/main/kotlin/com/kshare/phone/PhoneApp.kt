@@ -312,7 +312,7 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
 
     LaunchedEffect(state.incoming, settings.autoAccept, settings.trustedDevices) {
         val req = state.incoming ?: return@LaunchedEffect
-        if (settings.autoAccept || settings.isTrusted(req.name)) {
+        if (settings.autoAccept || settings.isTrusted(req.deviceId)) {
             vm.accept()
         }
     }
@@ -932,7 +932,7 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
             IncomingSheet(
                 req = req,
                 onAccept = { trustDevice ->
-                    if (trustDevice) settings.addTrustedDevice(req.name)
+                    if (trustDevice) settings.addTrustedDevice(req.deviceId, req.name)
                     vm.accept()
                 },
                 onDecline = vm::decline,
@@ -2069,7 +2069,8 @@ private fun IncomingSheet(
 ) {
     val scheme = MaterialTheme.colorScheme
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var trustDevice by remember(req.name) { mutableStateOf(false) }
+    val canTrust = req.deviceId.isNotBlank() && !req.deviceId.startsWith("legacy:")
+    var trustDevice by remember(req.endpointId) { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = onDecline,
@@ -2122,43 +2123,45 @@ private fun IncomingSheet(
                 )
             }
 
-            Spacer(Modifier.height(16.dp))
+            if (canTrust) {
+                Spacer(Modifier.height(16.dp))
 
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = scheme.surfaceContainerHigh,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(20.dp))
-                    .clickable { trustDevice = !trustDevice },
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = scheme.surfaceContainerHigh,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(20.dp))
+                        .clickable { trustDevice = !trustDevice },
                 ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            text = homeTr("Bu cihaza güven", "Trust this device"),
-                            style = MaterialTheme.typography.titleSmall,
-                            color = scheme.onSurface,
-                        )
-                        Text(
-                            text = homeTr("Sonraki gönderimleri onaysız kabul et", "Auto-accept future transfers"),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = scheme.onSurfaceVariant,
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = homeTr("Bu cihaza güven", "Trust this device"),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = scheme.onSurface,
+                            )
+                            Text(
+                                text = homeTr("Sonraki gönderimleri onaysız kabul et", "Auto-accept future transfers"),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = scheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = trustDevice,
+                            onCheckedChange = null,
+                            thumbContent = {
+                                Icon(
+                                    imageVector = if (trustDevice) Icons.Filled.Check else Icons.Filled.Close,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(SwitchDefaults.IconSize),
+                                )
+                            },
                         )
                     }
-                    Switch(
-                        checked = trustDevice,
-                        onCheckedChange = null,
-                        thumbContent = {
-                            Icon(
-                                imageVector = if (trustDevice) Icons.Filled.Check else Icons.Filled.Close,
-                                contentDescription = null,
-                                modifier = Modifier.size(SwitchDefaults.IconSize),
-                            )
-                        },
-                    )
                 }
             }
 
@@ -2183,7 +2186,7 @@ private fun IncomingSheet(
                     Text(stringResource(R.string.action_decline), fontWeight = FontWeight.SemiBold)
                 }
                 Button(
-                    onClick = { onAccept(trustDevice) },
+                    onClick = { onAccept(trustDevice && canTrust) },
                     shape = CircleShape,
                     modifier = Modifier
                         .weight(1f)
