@@ -17,6 +17,9 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.pm.PackageInfoCompat
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
 import java.util.Locale
 import java.util.zip.ZipFile
 import kotlin.math.abs
@@ -55,9 +58,15 @@ sealed interface InstallResult {
 }
 
 /**
- * APK, APKS, XAPK ve APKM paketlerini ayrıştırıp Android PackageInstaller.Session üzerinden kurar.
+ * APK, APKS, XAPK ve APKM paketlerini boyut/girdi sınırlarıyla güvenli şekilde ayrıştırıp
+ * Android PackageInstaller.Session üzerinden kurar.
  */
 object ApkInstaller {
+
+    private const val MAX_PACKAGE_BYTES = 1_500L * 1024L * 1024L
+    private const val MAX_INSPECT_BASE_BYTES = 512L * 1024L * 1024L
+    private const val MAX_ARCHIVE_ENTRIES = 512
+    private const val MAX_SPLIT_ENTRIES = 64
 
     private val ABI_TOKENS = listOf("arm64_v8a", "armeabi_v7a", "armeabi", "x86_64", "x86")
     private val DPI_MAP = mapOf(
@@ -104,50 +113,70 @@ object ApkInstaller {
 
     suspend fun inspect(ctx: Context, source: InstallSource): Result<ParsedPackage> = withContext(Dispatchers.IO) {
         runCatching {
-            val ext = source.name.substringAfterLast('.', "").lowercase()
+            val ext = source.name.substringAfterLast('.', "").lowercase(Locale.ROOT)
             val (localFile, isTemp) = materializeFile(ctx, source, ext)
-            val isBundle = ext in setOf("apks", "xapk", "apkm")
+            try {
+                val isBundle = ext in setOf("apks", "xapk", "apkm")
 
-            if (!isBundle) {
-                val info = parseApkFile(ctx, localFile, source.name.substringBeforeLast('.'))
-                    ?: error(tr(ctx, "Paket okunamadı", "Could not parse package"))
-                info.copy(
-                    format = "APK",
-                    splitCount = 1,
-                    localFile = localFile,
-                    isTempFile = isTemp,
-                    selectedEntries = emptyList(),
-                )
-            } else {
-                ZipFile(localFile).use { zip ->
-                    val allApkEntries = zip.entries().asSequence()
-                        .filter { !it.isDirectory && it.name.endsWith(".apk", ignoreCase = true) }
-                        .map { it.name }
-                        .toList()
-                    require(allApkEntries.isNotEmpty()) {
-                        tr(ctx, "Arşiv içinde APK bulunamadı", "No APK found inside archive")
-                    }
-
-                    val selected = filterSplits(ctx, allApkEntries)
-                    val baseEntryName = pickBaseEntry(selected)
-                    val tempBase = File(ctx.cacheDir, "kshare_inspect_${System.nanoTime()}.apk")
-                    try {
-                        zip.getInputStream(zip.getEntry(baseEntryName)).use { ins ->
-                            FileOutputStream(tempBase).use { out -> ins.copyTo(out) }
+                if (!isBundle) {
+                    val info = parseApkFile(ctx, localFile, source.name.substringBeforeLast('.'))
+                        ?: error(tr(ctx, "Paket okunamadı", "Could not parse package"))
+                    info.copy(
+                        format = "APK",
+                        splitCount = 1,
+                        localFile = localFile,
+                        isTempFile = isTemp,
+                        selectedEntries = emptyList(),
+                    )
+                } else {
+                    ZipFile(localFile).use { zip ->
+                        val allApkEntries = ArrayList<String>()
+                        var scanned = 0
+                        val enumEntries = zip.entries()
+                        while (enumEntries.hasMoreElements()) {
+                            if (++scanned > MAX_ARCHIVE_ENTRIES) {
+                                error(tr(ctx, "Arşiv çok fazla dosya içeriyor", "Archive contains too many entries"))
+                            }
+                            val entry = enumEntries.nextElement()
+                            if (entry.isDirectory) continue
+                            val name = entry.name
+                            if (name.contains("..") || name.indexOf('\u0000') >= 0) continue
+                            if (name.endsWith(".apk", ignoreCase = true)) {
+                                allApkEntries += name
+                            }
                         }
-                        val info = parseApkFile(ctx, tempBase, source.name.substringBeforeLast('.'))
-                            ?: error(tr(ctx, "Paket okunamadı", "Could not parse package"))
-                        info.copy(
-                            format = ext.uppercase(),
-                            splitCount = selected.size,
-                            localFile = localFile,
-                            isTempFile = isTemp,
-                            selectedEntries = selected,
-                        )
-                    } finally {
-                        runCatching { tempBase.delete() }
+                        require(allApkEntries.isNotEmpty()) {
+                            tr(ctx, "Arşiv içinde APK bulunamadı", "No APK found inside archive")
+                        }
+
+                        val selected = filterSplits(ctx, allApkEntries).take(MAX_SPLIT_ENTRIES)
+                        val baseEntryName = pickBaseEntry(selected)
+                        val baseEntry = zip.getEntry(baseEntryName)
+                            ?: error(tr(ctx, "Temel APK bulunamadı", "Base APK entry not found"))
+                        val tempBase = File(ctx.cacheDir, "kshare_inspect_${System.nanoTime()}.apk")
+                        try {
+                            zip.getInputStream(baseEntry).use { ins ->
+                                FileOutputStream(tempBase).use { out ->
+                                    copyWithLimit(ins, out, MAX_INSPECT_BASE_BYTES)
+                                }
+                            }
+                            val info = parseApkFile(ctx, tempBase, source.name.substringBeforeLast('.'))
+                                ?: error(tr(ctx, "Paket okunamadı", "Could not parse package"))
+                            info.copy(
+                                format = ext.uppercase(Locale.ROOT),
+                                splitCount = selected.size,
+                                localFile = localFile,
+                                isTempFile = isTemp,
+                                selectedEntries = selected,
+                            )
+                        } finally {
+                            runCatching { tempBase.delete() }
+                        }
                     }
                 }
+            } catch (t: Throwable) {
+                if (isTemp) runCatching { localFile.delete() }
+                throw t
             }
         }
     }
@@ -224,15 +253,12 @@ object ApkInstaller {
                 installer.openSession(sessionId).use { session ->
                     if (parsed.selectedEntries.isEmpty()) {
                         val total = parsed.localFile.length().coerceAtLeast(1L)
-                        var copied = 0L
-                        val buf = ByteArray(64 * 1024)
+                        if (total > MAX_PACKAGE_BYTES) {
+                            throw IOException(tr(app, "Paket boyutu güvenlik sınırını aşıyor", "Package exceeds size limit"))
+                        }
                         parsed.localFile.inputStream().use { ins ->
                             session.openWrite("base.apk", 0, total).use { out ->
-                                while (true) {
-                                    val n = ins.read(buf)
-                                    if (n < 0) break
-                                    out.write(buf, 0, n)
-                                    copied += n
+                                copyWithLimit(ins, out, MAX_PACKAGE_BYTES) { copied ->
                                     onProgress((copied.toFloat() / total).coerceIn(0f, 0.95f))
                                 }
                                 session.fsync(out)
@@ -240,22 +266,23 @@ object ApkInstaller {
                         }
                     } else {
                         ZipFile(parsed.localFile).use { zip ->
-                            val entries = parsed.selectedEntries.mapNotNull { zip.getEntry(it) }
+                            val entries = parsed.selectedEntries.take(MAX_SPLIT_ENTRIES).mapNotNull { zip.getEntry(it) }
                             val total = entries.sumOf { it.size.coerceAtLeast(0L) }.coerceAtLeast(1L)
-                            var copied = 0L
-                            val buf = ByteArray(64 * 1024)
+                            var totalCopied = 0L
                             entries.forEachIndexed { idx, entry ->
-                                val safeName = entry.name.substringAfterLast('/').ifBlank { "split_$idx.apk" }
-                                val entryLen = if (entry.size > 0) entry.size else -1L
+                                val rawLeaf = FileSaver.sanitizeFileName(entry.name.substringAfterLast('/'))
+                                val safeName = "${idx}_${rawLeaf.ifBlank { "split.apk" }}"
+                                val entryLen = if (entry.size in 1..MAX_PACKAGE_BYTES) entry.size else -1L
+                                val remainingBudget = (MAX_PACKAGE_BYTES - totalCopied).coerceAtLeast(0L)
+                                if (remainingBudget <= 0L) {
+                                    throw IOException(tr(app, "Paket boyutu güvenlik sınırını aşıyor", "Package exceeds size limit"))
+                                }
                                 zip.getInputStream(entry).use { ins ->
                                     session.openWrite(safeName, 0, entryLen).use { out ->
-                                        while (true) {
-                                            val n = ins.read(buf)
-                                            if (n < 0) break
-                                            out.write(buf, 0, n)
-                                            copied += n
-                                            onProgress((copied.toFloat() / total).coerceIn(0f, 0.95f))
+                                        val written = copyWithLimit(ins, out, remainingBudget) { entryCopied ->
+                                            onProgress(((totalCopied + entryCopied).toFloat() / total).coerceIn(0f, 0.95f))
                                         }
+                                        totalCopied += written
                                         session.fsync(out)
                                     }
                                 }
@@ -286,19 +313,58 @@ object ApkInstaller {
 
     // ---------- yardımcılar ----------
 
+    private fun copyWithLimit(
+        input: InputStream,
+        output: OutputStream,
+        maxBytes: Long,
+        onCopied: ((Long) -> Unit)? = null,
+    ): Long {
+        val buf = ByteArray(64 * 1024)
+        var total = 0L
+        while (true) {
+            val n = input.read(buf)
+            if (n < 0) break
+            total += n
+            if (total > maxBytes) {
+                throw IOException("Paket boyutu izin verilen sınırı aşıyor")
+            }
+            output.write(buf, 0, n)
+            onCopied?.invoke(total)
+        }
+        return total
+    }
+
     private fun materializeFile(ctx: Context, source: InstallSource, ext: String): Pair<File, Boolean> {
         val f = source.file
-        if (f != null && f.exists() && f.canRead()) return f to false
+        if (f != null && f.exists() && f.canRead()) {
+            if (f.length() > MAX_PACKAGE_BYTES) {
+                error(tr(ctx, "Paket boyutu güvenlik sınırını aşıyor", "Package exceeds size limit"))
+            }
+            return f to false
+        }
         val uri = source.uri ?: error(tr(ctx, "Dosya bulunamadı", "File not found"))
         if (uri.scheme == "file" && uri.path != null) {
             val direct = File(uri.path!!)
-            if (direct.exists() && direct.canRead()) return direct to false
+            if (direct.exists() && direct.canRead()) {
+                if (direct.length() > MAX_PACKAGE_BYTES) {
+                    error(tr(ctx, "Paket boyutu güvenlik sınırını aşıyor", "Package exceeds size limit"))
+                }
+                return direct to false
+            }
         }
-        val tmp = File(ctx.cacheDir, "kshare_pkg_${System.nanoTime()}.${ext.ifBlank { "apk" }}")
-        (ctx.contentResolver.openInputStream(uri) ?: error(tr(ctx, "Dosya açılamadı", "Could not open file"))).use { ins ->
-            FileOutputStream(tmp).use { out -> ins.copyTo(out) }
+        val safeExt = ext.filter { it in 'a'..'z' || it in '0'..'9' }.ifBlank { "apk" }
+        val tmp = File(ctx.cacheDir, "kshare_pkg_${System.nanoTime()}.$safeExt")
+        try {
+            (ctx.contentResolver.openInputStream(uri) ?: error(tr(ctx, "Dosya açılamadı", "Could not open file"))).use { ins ->
+                FileOutputStream(tmp).use { out ->
+                    copyWithLimit(ins, out, MAX_PACKAGE_BYTES)
+                }
+            }
+            return tmp to true
+        } catch (t: Throwable) {
+            runCatching { tmp.delete() }
+            throw t
         }
-        return tmp to true
     }
 
     private fun parseApkFile(ctx: Context, apkFile: File, fallbackName: String): ParsedPackage? {
@@ -347,7 +413,7 @@ object ApkInstaller {
 
     private fun pickBaseEntry(entries: List<String>): String =
         entries.firstOrNull { it.substringAfterLast('/').equals("base.apk", ignoreCase = true) }
-            ?: entries.firstOrNull { !it.substringAfterLast('/').lowercase().contains("config.") }
+            ?: entries.firstOrNull { !it.substringAfterLast('/').lowercase(Locale.ROOT).contains("config.") }
             ?: entries.first()
 
     /**
@@ -362,7 +428,7 @@ object ApkInstaller {
         val keepAlways = mutableListOf<String>()
 
         for (e in entries) {
-            val fname = e.substringAfterLast('/').lowercase()
+            val fname = e.substringAfterLast('/').lowercase(Locale.ROOT)
             val configToken = extractConfigToken(fname)
             if (configToken == null) {
                 keepAlways += e
@@ -379,7 +445,7 @@ object ApkInstaller {
         val result = ArrayList<String>(keepAlways)
 
         if (abiEntries.isNotEmpty()) {
-            val supported = Build.SUPPORTED_ABIS.map { it.replace('-', '_').lowercase() }
+            val supported = Build.SUPPORTED_ABIS.map { it.replace('-', '_').lowercase(Locale.ROOT) }
             val bestAbi = supported.firstNotNullOfOrNull { abi ->
                 abiEntries.firstOrNull { it.second == abi }?.first
             } ?: abiEntries.first().first
@@ -393,7 +459,7 @@ object ApkInstaller {
         }
 
         if (langEntries.isNotEmpty()) {
-            val devLang = Locale.getDefault().language.lowercase()
+            val devLang = Locale.getDefault().language.lowercase(Locale.ROOT)
             val pickedLangs = langEntries.filter { it.second == devLang || it.second == "en" }.map { it.first }
             if (pickedLangs.isNotEmpty()) {
                 result += pickedLangs
