@@ -890,7 +890,9 @@ fun QrJoinSheet(
             val st = withContext(Dispatchers.IO) { c.pollApprovalStatus() }
             when (st) {
                 "approved" -> {
-                    refreshSession()
+                    // refreshSession() phase'i Loading yapar; bu efekt phase'e bağlı olduğu için
+                    // doğrudan çağrılırsa kendi coroutine'i iptal olur ve ekran "bağlanılıyor"da kalır.
+                    scope.launch { refreshSession() }
                     break
                 }
                 "denied" -> {
