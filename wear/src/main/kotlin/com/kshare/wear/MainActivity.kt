@@ -89,7 +89,8 @@ class MainActivity : ComponentActivity() {
         installKShareSplash(splashGate)
         super.onCreate(savedInstanceState)
         lifecycle.addObserver(ambientObserver)
-        WearVersionSync.publish(this)
+        // GMS Data Layer çağrısı açılışı bekletmesin
+        kotlin.concurrent.thread(name = "kshare-version-sync") { WearVersionSync.publish(applicationContext) }
         handleViewIntent(intent)
 
         if (Build.VERSION.SDK_INT >= 33 &&
