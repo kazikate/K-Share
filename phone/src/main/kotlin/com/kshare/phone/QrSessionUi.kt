@@ -9,6 +9,9 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Environment
 import android.provider.MediaStore
@@ -82,12 +85,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -109,11 +109,11 @@ import com.google.zxing.MultiFormatReader
 import com.google.zxing.PlanarYUVLuminanceSource
 import com.google.zxing.common.HybridBinarizer
 import com.kshare.core.FileActions
-import com.kshare.core.FileStore
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.Inet4Address
 import java.net.InetAddress
+import java.net.SocketTimeoutException
 import java.net.URL
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
@@ -262,7 +262,6 @@ fun QrScannerOverlay(
                 },
             )
 
-            // Vizör çerçevesi
             Box(
                 modifier = Modifier
                     .align(Alignment.Center)
@@ -305,7 +304,6 @@ fun QrScannerOverlay(
             }
         }
 
-        // Üst kapatma çubuğu
         Row(
             modifier = Modifier
                 .align(Alignment.TopStart)
@@ -336,6 +334,7 @@ fun QrScannerOverlay(
 private data class ParsedSessionUrl(
     val baseUrl: String,
     val host: String,
+    val port: Int,
     val isHttps: Boolean,
     val certFingerprintHex: String?,
 )
@@ -369,7 +368,7 @@ internal fun extractKShareSessionUrl(raw: String): String? {
 private fun parseSessionUrl(raw: String): ParsedSessionUrl? {
     val trimmed = raw.trim()
     val frag = trimmed.substringAfter('#', "")
-    val withoutFrag = trimmed.substringBefore('#').trimEnd('/')
+    val withoutFrag = trimmed.substringBefore('#').substringBefore('?').trimEnd('/')
     val url = runCatching { URL(withoutFrag) }.getOrNull() ?: return null
     val proto = url.protocol.lowercase(Locale.US)
     if (proto != "http" && proto != "https") return null
@@ -378,6 +377,7 @@ private fun parseSessionUrl(raw: String): ParsedSessionUrl? {
     if (addr !is Inet4Address || !addr.isSiteLocalAddress) return null
     val path = url.path?.trim('/').orEmpty()
     if (path.isEmpty() || '/' in path) return null
+    val port = if (url.port > 0) url.port else if (proto == "https") 443 else 80
 
     var fpHex: String? = null
     if (frag.isNotEmpty()) {
@@ -393,6 +393,7 @@ private fun parseSessionUrl(raw: String): ParsedSessionUrl? {
     return ParsedSessionUrl(
         baseUrl = withoutFrag,
         host = host,
+        port = port,
         isHttps = proto == "https",
         certFingerprintHex = fpHex,
     )
@@ -404,6 +405,14 @@ private class QrSessionClient(
     private val clientName: String,
 ) {
     private val cookies = LinkedHashMap<String, String>()
+
+    private val asciiClientHeader: String = "K-Share - $clientName"
+        .map { ch -> if (ch.code in 0x20..0x7E) ch else ' ' }
+        .joinToString("")
+        .replace(Regex("\\s+"), " ")
+        .trim()
+        .ifEmpty { "K-Share App" }
+        .take(40)
 
     private val pinnedSsl: Pair<SSLContext, HostnameVerifier>? by lazy {
         val fp = session.certFingerprintHex ?: return@lazy null
@@ -431,9 +440,25 @@ private class QrSessionClient(
         sslCtx to hv
     }
 
-    private fun openConn(subPath: String, method: String = "GET", readTimeoutMs: Int = 15_000): HttpURLConnection {
+    @Suppress("DEPRECATION")
+    private fun findWifiNetwork(): Network? {
+        val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return null
+        val active = cm.activeNetwork
+        if (active != null && cm.getNetworkCapabilities(active)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true) {
+            return active
+        }
+        return runCatching {
+            cm.allNetworks.firstOrNull { net ->
+                cm.getNetworkCapabilities(net)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+            }
+        }.getOrNull()
+    }
+
+    private fun openConn(subPath: String, method: String = "GET", readTimeoutMs: Int = 8_000): HttpURLConnection {
         val target = URL("${session.baseUrl}$subPath")
-        val conn = target.openConnection() as HttpURLConnection
+        val wifiNet = findWifiNetwork()
+        val conn = (runCatching { wifiNet?.openConnection(target) as? HttpURLConnection }.getOrNull()
+            ?: (target.openConnection() as HttpURLConnection))
         if (conn is HttpsURLConnection) {
             val tls = pinnedSsl ?: throw IOException(
                 qrTr(
@@ -445,10 +470,12 @@ private class QrSessionClient(
             conn.hostnameVerifier = tls.second
         }
         conn.requestMethod = method
-        conn.connectTimeout = 8_000
+        conn.connectTimeout = 4_000
         conn.readTimeout = readTimeoutMs
         conn.instanceFollowRedirects = false
-        conn.setRequestProperty("X-KShare-Client", "K-Share · $clientName")
+        conn.useCaches = false
+        conn.setRequestProperty("Connection", "close")
+        conn.setRequestProperty("X-KShare-Client", asciiClientHeader)
         synchronized(cookies) {
             if (cookies.isNotEmpty()) {
                 conn.setRequestProperty(
@@ -524,6 +551,13 @@ private class QrSessionClient(
             } finally {
                 conn.disconnect()
             }
+        } catch (_: SocketTimeoutException) {
+            SessionFetchResult.Error(
+                qrTr(
+                    "Cihaza ulaşılamadı (${session.host}:${session.port}). İki cihazın aynı Wi-Fi'da ve karşı QR ekranının açık olduğundan emin ol.",
+                    "Could not reach device (${session.host}:${session.port}). Ensure both devices are on the same Wi-Fi and the QR screen is open.",
+                ),
+            )
         } catch (e: Exception) {
             SessionFetchResult.Error(e.message ?: qrTr("Bağlantı kurulamadı.", "Connection failed."))
         }
@@ -888,7 +922,7 @@ fun QrJoinSheet(
             if (parsed != null) {
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = parsed.host + if (parsed.isHttps) " · TLS" else "",
+                    text = "${parsed.host}:${parsed.port}" + if (parsed.isHttps) " · TLS" else "",
                     style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace),
                     color = scheme.onSurfaceVariant,
                 )
@@ -1285,10 +1319,8 @@ internal fun QrScanGlyph(size: androidx.compose.ui.unit.Dp, color: Color) {
         val w = this.size.width
         val h = this.size.height
         val sw = w * 0.105f
-        val st = Stroke(width = sw, cap = StrokeCap.Round)
         val c = w * 0.24f
         val p = w * 0.14f
-        // 4 köşe çerçevesi
         drawLine(color, Offset(p, p + c), Offset(p, p), sw, StrokeCap.Round)
         drawLine(color, Offset(p, p), Offset(p + c, p), sw, StrokeCap.Round)
 
@@ -1301,7 +1333,6 @@ internal fun QrScanGlyph(size: androidx.compose.ui.unit.Dp, color: Color) {
         drawLine(color, Offset(w - p - c, h - p), Offset(w - p, h - p), sw, StrokeCap.Round)
         drawLine(color, Offset(w - p, h - p), Offset(w - p, h - p - c), sw, StrokeCap.Round)
 
-        // Orta tarama çizgisi
         drawLine(color, Offset(w * 0.22f, h * 0.50f), Offset(w * 0.78f, h * 0.50f), sw, StrokeCap.Round)
     }
 }
