@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -31,6 +32,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
@@ -228,14 +230,48 @@ fun WebShareSheet(
                             Toast.makeText(ctx, wsTr("Adres kopyalandı", "Address copied"), Toast.LENGTH_SHORT).show()
                         },
                 ) {
-                    Text(
-                        text = url,
-                        style = MaterialTheme.typography.labelLarge.copy(fontFamily = FontFamily.Monospace),
-                        color = scheme.onSecondaryContainer,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp),
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        if (url.startsWith("https://", ignoreCase = true)) {
+                            Icon(
+                                imageVector = Icons.Filled.Lock,
+                                contentDescription = null,
+                                tint = scheme.primary,
+                                modifier = Modifier.size(15.dp),
+                            )
+                        }
+                        Text(
+                            text = url,
+                            style = MaterialTheme.typography.labelLarge.copy(fontFamily = FontFamily.Monospace),
+                            color = scheme.onSecondaryContainer,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+
+                AnimatedVisibility(visible = state.httpsEnabled && url.startsWith("https://", ignoreCase = true)) {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = scheme.tertiaryContainer.copy(alpha = 0.72f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 10.dp),
+                    ) {
+                        Text(
+                            text = wsTr(
+                                "Yerel HTTPS sertifikası bu cihazda üretilir. Tarayıcı \"Bağlantınız gizli değil\" uyarısı verirse Gelişmiş → Devam et adımını kullan.",
+                                "The local HTTPS certificate is self-signed on this device. If your browser shows a privacy warning, choose Advanced → Proceed.",
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onTertiaryContainer,
+                            textAlign = TextAlign.Start,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        )
+                    }
                 }
             } else {
                 Surface(
@@ -349,11 +385,11 @@ fun WebShareSheet(
                 }
 
                 Surface(
-                    shape = botShape,
+                    shape = midShape,
                     color = scheme.surfaceContainerHigh,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(botShape)
+                        .clip(midShape)
                         .clickable {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             server.setOneTime(!state.oneTime)
@@ -381,6 +417,47 @@ fun WebShareSheet(
                             thumbContent = {
                                 Icon(
                                     imageVector = if (state.oneTime) Icons.Filled.Check else Icons.Filled.Close,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(SwitchDefaults.IconSize),
+                                )
+                            },
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = botShape,
+                    color = scheme.surfaceContainerHigh,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(botShape)
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            server.setHttpsEnabled(!state.httpsEnabled)
+                        },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = wsTr("HTTPS şifreleme", "HTTPS encryption"),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = scheme.onSurface,
+                            )
+                            Text(
+                                text = wsTr("Ağ içi trafiği TLS ile şifreler", "Encrypts local Wi-Fi traffic with TLS"),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = scheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = state.httpsEnabled,
+                            onCheckedChange = null,
+                            thumbContent = {
+                                Icon(
+                                    imageVector = if (state.httpsEnabled) Icons.Filled.Check else Icons.Filled.Close,
                                     contentDescription = null,
                                     modifier = Modifier.size(SwitchDefaults.IconSize),
                                 )
