@@ -22,6 +22,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -151,6 +152,9 @@ import kotlinx.coroutines.withContext
 
 private enum class TransferSegPos { Single, Top, Middle, Bottom }
 
+private val SheetEnterEasing = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f)
+private val SheetExitEasing = CubicBezierEasing(0.3f, 0f, 0.8f, 0.15f)
+
 private fun homeTr(trText: String, enText: String): String =
     if (Locale.getDefault().language == "tr") trText else enText
 
@@ -182,7 +186,10 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
     }
 
     LaunchedEffect(Unit) {
-        KShareCacheManager.pruneOldTempFiles(ctx.applicationContext)
+        delay(1_500)
+        withContext(Dispatchers.IO) {
+            KShareCacheManager.pruneOldTempFiles(ctx.applicationContext)
+        }
     }
 
     LaunchedEffect(state.transfers, state.stage) {
@@ -941,8 +948,8 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
 
         AnimatedVisibility(
             visible = showFilePicker,
-            enter = slideInVertically(spring(dampingRatio = 0.76f, stiffness = 380f)) { it / 5 } + fadeIn(motion.fastEffectsSpec()),
-            exit = slideOutVertically(motion.fastSpatialSpec()) { it / 5 } + fadeOut(motion.fastEffectsSpec()),
+            enter = slideInVertically(tween(320, easing = SheetEnterEasing)) { it } + fadeIn(tween(180)),
+            exit = slideOutVertically(tween(240, easing = SheetExitEasing)) { it } + fadeOut(tween(160)),
         ) {
             FileManager(
                 onPickFiles = { uris ->
@@ -963,8 +970,8 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
 
         AnimatedVisibility(
             visible = showAppPicker,
-            enter = slideInVertically(spring(dampingRatio = 0.76f, stiffness = 380f)) { it / 5 } + fadeIn(motion.fastEffectsSpec()),
-            exit = slideOutVertically(motion.fastSpatialSpec()) { it / 5 } + fadeOut(motion.fastEffectsSpec()),
+            enter = slideInVertically(tween(320, easing = SheetEnterEasing)) { it } + fadeIn(tween(180)),
+            exit = slideOutVertically(tween(240, easing = SheetExitEasing)) { it } + fadeOut(tween(160)),
         ) {
             AppPicker(
                 onPickApks = { uris ->
@@ -1027,8 +1034,8 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
 
         AnimatedVisibility(
             visible = viewingText != null,
-            enter = slideInVertically(spring(dampingRatio = 0.76f, stiffness = 380f)) { it / 6 } + fadeIn(motion.fastEffectsSpec()),
-            exit = slideOutVertically(motion.fastSpatialSpec()) { it / 6 } + fadeOut(motion.fastEffectsSpec()),
+            enter = slideInVertically(tween(320, easing = SheetEnterEasing)) { it } + fadeIn(tween(180)),
+            exit = slideOutVertically(tween(240, easing = SheetExitEasing)) { it } + fadeOut(tween(160)),
         ) {
             viewingText?.let { src ->
                 PhoneTextViewerScreen(
