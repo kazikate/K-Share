@@ -33,6 +33,7 @@ import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketTimeoutException
+import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicInteger
@@ -83,6 +84,7 @@ class KShareEngine(context: Context, var deviceName: String) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val saver = FileSaver(app)
     private val wifi = WifiKeeper(app)
+    private val secureRandom = SecureRandom()
 
     private val myType: String =
         if (app.packageManager.hasSystemFeature(PackageManager.FEATURE_WATCH)) "W" else "P"
@@ -90,9 +92,9 @@ class KShareEngine(context: Context, var deviceName: String) {
     /** Paralel aktarım tercihi (saatte daima 1 akış kullanılır). */
     @Volatile var parallelEnabled: Boolean = true
 
-    /** Kurulum başına sabit kısa cihaz kimliği: aynı cihaz tekrar yayın açtığında çift görünmeyi engeller. */
+    /** Kurulum başına sabit kriptografik cihaz kimliği: hem çift görünmeyi engeller hem güvenilir cihaz eşleşmesinde kullanılır. */
     private val myUid: String = prefs.getString("uid", null)?.takeIf { it.isNotBlank() }
-        ?: (1..6).map { TOKEN_CHARS.random() }.joinToString("").also {
+        ?: secureToken(12).also {
             prefs.edit().putString("uid", it).apply()
         }
 
@@ -130,7 +132,13 @@ class KShareEngine(context: Context, var deviceName: String) {
     @Volatile private var cancelAt = 0L
     @Volatile private var lastItemCancelAt = 0L
 
-    /** Eşleşme adına cihaz tipi ve sabit kimlik eklenir ("~k:W:abc123" saat, "~k:P:xyz789" telefon). */
+    private fun secureToken(length: Int): String = buildString(length) {
+        repeat(length) {
+            append(TOKEN_CHARS[secureRandom.nextInt(TOKEN_CHARS.length)])
+        }
+    }
+
+    /** Eşleşme adına cihaz tipi ve sabit kimlik eklenir ("~k:W:abc123..." saat, "~k:P:xyz789..." telefon). */
     private fun advName() = "$deviceName$TYPE_TAG$myType:$myUid"
 
     private fun parseName(raw: String): Triple<String, Boolean, String> {
@@ -373,7 +381,6 @@ class KShareEngine(context: Context, var deviceName: String) {
         if (sockToClose != null) {
             scope.launch(Dispatchers.IO) {
                 if (receiving) {
-                    // Alıcı iptal ettiyse TCP akışına doğrudan iptal baytı yaz: gönderici Broken pipe yemeden atlar
                     runCatching {
                         sockToClose.getOutputStream().apply {
                             write(V2_CANCEL_BYTE)
@@ -382,14 +389,12 @@ class KShareEngine(context: Context, var deviceName: String) {
                     }
                     delay(180)
                 } else {
-                    // Gönderici iptal ettiyse runSendWorkerV2 zaten cancelledItems'ı görüp soketi temizce kapatacak
                     delay(250)
                 }
                 runCatching { sockToClose.close() }
             }
         }
 
-        // Yalnızca tüm kuyruğu bilen gönderici, listede hiç dosya kalmadığında oturumu kapatır
         if (sending && _state.value.transfers.isEmpty() && _state.value.stage == Stage.Transferring) {
             cancelTransfer()
         }
@@ -541,9 +546,16 @@ class KShareEngine(context: Context, var deviceName: String) {
             if (sending) {
                 client.acceptConnection(id, payloadCallback)
             } else {
-                val n = parseName(info.endpointName).first
+                val (n, _, key) = parseName(info.endpointName)
                 _state.update {
-                    it.copy(incoming = IncomingRequest(id, n, info.authenticationDigits))
+                    it.copy(
+                        incoming = IncomingRequest(
+                            endpointId = id,
+                            name = n,
+                            code = info.authenticationDigits,
+                            deviceId = key,
+                        ),
+                    )
                 }
             }
         }
@@ -704,7 +716,7 @@ class KShareEngine(context: Context, var deviceName: String) {
                 runCatching { ServerSocket(0, 16, InetAddress.getByName(addr)) }.getOrNull()
             } ?: return@launch
             fastServer = server
-            val token = (1..12).map { TOKEN_CHARS.random() }.joinToString("")
+            val token = secureToken(16)
             val advertisedStreams = if (myType == "W" || !parallelEnabled) 1 else MAX_PARALLEL_STREAMS
             client.sendPayload(
                 endpointId,
@@ -744,7 +756,6 @@ class KShareEngine(context: Context, var deviceName: String) {
                         _state.update { it.copy(linkQuality = 3) }
 
                         if (header != V2_STREAM_MAGIC) {
-                            // Eski V1 gönderici uyumluluğu
                             repeat(header) {
                                 val name = inp.readUTF()
                                 val size = inp.readLong()
@@ -780,7 +791,6 @@ class KShareEngine(context: Context, var deviceName: String) {
                             return@launch
                         }
 
-                        // V2 paralel akış döngüsü
                         while (!fastDone && receiving) {
                             val id = inp.readLong()
                             if (id == 0L) break
@@ -872,12 +882,10 @@ class KShareEngine(context: Context, var deviceName: String) {
         }
         if (queuedFiles.isEmpty() || queuedFiles.size != pendingUris.size) return@withContext false
 
-        // Eski V1 alıcıya bağlanıyorsak tek soketli V1 protokolü kullan
         if (!addr.isV2) {
             return@withContext sendViaWifiLegacyV1(addr, queuedFiles)
         }
 
-        // İlk bağlantıyı doğrulayarak Wi-Fi erişilebilirliğini test et
         val probe = Socket()
         try {
             probe.connect(InetSocketAddress(addr.ip, addr.port), 3000)
@@ -998,7 +1006,6 @@ class KShareEngine(context: Context, var deviceName: String) {
                         while (sent < f.size) {
                             if (f.id in cancelledItems) throw ItemCancelledException()
                             if (runCatching { inp.available() > 0 }.getOrDefault(false)) {
-                                // Alıcı bu dosya için TCP üzerinden doğrudan iptal baytı gönderdi
                                 cancelledItems.add(f.id)
                                 lastItemCancelAt = System.currentTimeMillis()
                                 _state.update { s -> s.copy(transfers = s.transfers.filterNot { it.id == f.id }) }
@@ -1023,13 +1030,11 @@ class KShareEngine(context: Context, var deviceName: String) {
                     sentCounter.incrementAndGet()
                 }
 
-                // Akışı temizce sonlandır ve alıcıdan kayıt onayını bekle
                 out.writeLong(0L)
                 out.flush()
                 inp.readInt()
                 return
             } catch (_: ItemCancelledException) {
-                // Tek dosya iptal edildi: bu soketi kapatıp kuyruktaki diğer dosyalarla devam et
                 currentItemId?.let { activeItemSockets.remove(it) }
                 fastSockets.remove(socket)
                 runCatching { socket.close() }
