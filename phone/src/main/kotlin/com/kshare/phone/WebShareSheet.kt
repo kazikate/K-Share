@@ -83,6 +83,7 @@ import com.google.zxing.qrcode.QRCodeWriter
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 import com.kshare.core.FileActions
 import com.kshare.core.FileStore
+import com.kshare.core.LocalWebServer
 import java.util.Locale
 
 private val WebUrlPattern = Regex("https?://[^\\s]+", RegexOption.IGNORE_CASE)
@@ -205,7 +206,6 @@ fun WebShareSheet(
                 }
             }
 
-            // Gelen tarayıcı erişim istekleri (LocalSend tarzı onay kartları)
             AnimatedVisibility(visible = state.pendingRequests.isNotEmpty()) {
                 Column(
                     modifier = Modifier
@@ -294,14 +294,15 @@ fun WebShareSheet(
             Spacer(Modifier.height(14.dp))
 
             val url = state.url
-            if (url != null) {
+            val qrContent = state.qrUrl ?: url
+            if (url != null && qrContent != null) {
                 Surface(
                     shape = RoundedCornerShape(28.dp),
                     color = Color.White,
                     shadowElevation = 4.dp,
                 ) {
                     StyledQrCode(
-                        content = url,
+                        content = qrContent,
                         size = 200.dp,
                         dotColor = Color(0xFF141218),
                         finderColor = Color(0xFF1E1B26),
