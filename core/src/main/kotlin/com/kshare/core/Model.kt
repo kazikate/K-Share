@@ -31,6 +31,7 @@ data class ShareState(
     val stage: Stage = Stage.Idle,
     val peers: List<Peer> = emptyList(),
     val incoming: IncomingRequest? = null,
+    val outgoingCode: String? = null,
     val transfers: List<TransferItem> = emptyList(),
     val sentCount: Int = 0,
     val received: List<ReceivedFile> = emptyList(),
