@@ -43,6 +43,7 @@ import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -53,6 +54,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
@@ -78,12 +80,15 @@ import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.kshare.core.Peer
+import java.util.Locale
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -99,6 +104,9 @@ private val MaxTileWidth = 140.dp
 private val TileGapX = 16.dp
 private val TileGapY = 8.dp
 
+private fun peerTr(trText: String, enText: String): String =
+    if (Locale.getDefault().language == "tr") trText else enText
+
 /** Tarama → cihaz bulundu → gönderiliyor → tamamlandı akışını tek bir sahnede gösterir. */
 @Composable
 fun PeerStage(
@@ -110,6 +118,7 @@ fun PeerStage(
     needsFiles: Boolean,
     error: String? = null,
     holdingError: Boolean = false,
+    verificationCode: String? = null,
     onPeer: (Peer) -> Unit,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
@@ -229,6 +238,40 @@ fun PeerStage(
                 style = MaterialTheme.typography.titleMedium,
                 textAlign = TextAlign.Center,
             )
+        }
+        AnimatedVisibility(
+            visible = phase == Phase.Connecting && !verificationCode.isNullOrBlank(),
+            enter = fadeIn(effectsFloat) + expandVertically(expandFrom = Alignment.Top),
+            exit = fadeOut(effectsFloat) + shrinkVertically(shrinkTowards = Alignment.Top),
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.padding(top = 12.dp, start = 16.dp, end = 16.dp),
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                ) {
+                    Text(
+                        text = stringResource(R.string.incoming_code, verificationCode.orEmpty()),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.sp,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = peerTr(
+                        "Karşı cihazdaki kodla eşleştiğini doğrula",
+                        "Verify this code matches the other device",
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+            }
         }
         AnimatedVisibility(
             visible = error != null && (phase == Phase.Found || phase == Phase.NotFound || phase == Phase.Searching),
