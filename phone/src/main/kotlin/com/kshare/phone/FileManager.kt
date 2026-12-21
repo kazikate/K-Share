@@ -139,13 +139,11 @@ import com.kshare.core.FileStore
 import com.kshare.core.Thumbs
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
-import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.util.Locale
 import java.util.zip.ZipEntry
-import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 import kotlin.math.abs
 import kotlinx.coroutines.Dispatchers
@@ -412,7 +410,7 @@ fun FileManager(
         if (busy) return
         extractingName = entry.name
         scope.launch {
-            val outDir = withContext(Dispatchers.IO) { extractZipHere(entry.file) }
+            val outDir = withContext(Dispatchers.IO) { ZipSafety.extractZipHere(entry.file) }
             extractingName = null
             if (outDir != null) {
                 if (Build.VERSION.SDK_INT >= 30) {
@@ -548,7 +546,6 @@ fun FileManager(
                     ),
                 )
 
-                // Sabit M3 Expressive hızlı klasör kartları
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -570,7 +567,6 @@ fun FileManager(
                     }
                 }
 
-                // Aktif filtre / sıralama rozetleri
                 AnimatedVisibility(
                     visible = filter != FileFilter.All || sortField != SortField.Name || !sortAsc,
                     enter = expandVertically(motion.fastSpatialSpec()) + fadeIn(motion.fastEffectsSpec()),
@@ -602,7 +598,6 @@ fun FileManager(
                     }
                 }
 
-                // ZIP çıkarma durum çubuğu
                 AnimatedVisibility(
                     visible = extractingName != null,
                     enter = expandVertically(motion.fastSpatialSpec()) + fadeIn(motion.fastEffectsSpec()),
@@ -964,7 +959,6 @@ fun FileManager(
                     }
                 }
 
-                // M3 Expressive Frosted Glass HorizontalFloatingToolbar + Sağda Arama/Kapatma FAB'ı
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.Center,
@@ -1220,58 +1214,6 @@ fun FileManager(
             },
             onDismiss = { renaming = null },
         )
-    }
-}
-
-private fun extractZipHere(zipFile: File): File? {
-    if (!zipFile.exists() || !zipFile.isFile) return null
-    val parent = zipFile.parentFile ?: return null
-    val baseName = zipFile.nameWithoutExtension.ifBlank { "extracted" }
-    var targetDir = File(parent, baseName)
-    var suffix = 1
-    while (targetDir.exists()) {
-        targetDir = File(parent, "${baseName}_$suffix")
-        suffix++
-    }
-    if (!targetDir.mkdirs()) return null
-    val canonicalRoot = targetDir.canonicalPath + File.separator
-    val buffer = ByteArray(65_536)
-
-    return try {
-        var extractedAny = false
-        ZipInputStream(BufferedInputStream(FileInputStream(zipFile), 65_536)).use { zis ->
-            while (true) {
-                val entry = zis.nextEntry ?: break
-                val outFile = File(targetDir, entry.name)
-                if (!outFile.canonicalPath.startsWith(canonicalRoot)) {
-                    zis.closeEntry()
-                    continue
-                }
-                if (entry.isDirectory) {
-                    outFile.mkdirs()
-                } else {
-                    outFile.parentFile?.mkdirs()
-                    FileOutputStream(outFile).use { fos ->
-                        while (true) {
-                            val n = zis.read(buffer)
-                            if (n <= 0) break
-                            fos.write(buffer, 0, n)
-                        }
-                    }
-                    extractedAny = true
-                }
-                zis.closeEntry()
-            }
-        }
-        if (extractedAny) {
-            targetDir
-        } else {
-            targetDir.deleteRecursively()
-            null
-        }
-    } catch (_: Exception) {
-        targetDir.deleteRecursively()
-        null
     }
 }
 
@@ -1787,8 +1729,6 @@ private fun FileAvatar(e: FileEntry, shape: Shape, selected: Boolean) {
     }
 }
 
-// ---------- M3 Expressive Bottom Sheet Bileşenleri ----------
-
 private fun segShape(pos: SheetSegPos): RoundedCornerShape = when (pos) {
     SheetSegPos.Single -> RoundedCornerShape(22.dp)
     SheetSegPos.Top -> RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 6.dp, bottomEnd = 6.dp)
@@ -2237,8 +2177,6 @@ private fun DeleteConfirmSheet(
         }
     }
 }
-
-// ---------- Özel M3 Vektör İkonları ----------
 
 @Composable
 private fun FolderGlyph(glyphSize: Dp, color: Color) {
