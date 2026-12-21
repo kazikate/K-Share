@@ -350,8 +350,6 @@ fun WearApp(
                         onRetry = { vm.startSending() },
                         onDone = { vm.stop(); vm.clearSelected(); screen = Screen.Home },
                         onCancel = vm::cancel,
-                        onConfirmOutgoing = vm::confirmOutgoing,
-                        onDeclineOutgoing = vm::declineOutgoing,
                         onBack = { vm.stop(); screen = Screen.Home },
                     )
                     Screen.Receive -> ReceiveScreen(
@@ -1148,8 +1146,6 @@ private fun PeersScreen(
     onRetry: () -> Unit,
     onDone: () -> Unit,
     onCancel: () -> Unit,
-    onConfirmOutgoing: () -> Unit,
-    onDeclineOutgoing: () -> Unit,
     onBack: () -> Unit,
 ) {
     var chosen by remember { mutableStateOf<Peer?>(null) }
@@ -1214,8 +1210,6 @@ private fun PeersScreen(
                 slow = state.isSlow && phase == WPhase.Sending,
                 error = state.error,
                 verificationCode = state.outgoingCode,
-                onConfirmOutgoing = onConfirmOutgoing,
-                onDeclineOutgoing = onDeclineOutgoing,
                 onTap = { (chosen ?: state.peers.firstOrNull())?.let { chosen = it; onPick(it) } },
                 onRetry = { chosen = null; searchKey++; onRetry() },
                 onDone = onDone,
