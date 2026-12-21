@@ -171,7 +171,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private enum class Screen { Home, Pick, Note, Peers, Receive, Files, Name }
+private enum class Screen { Home, Pick, Note, Peers, Qr, Receive, Files, Name }
 
 data class WearTextSource(
     val name: String,
@@ -244,6 +244,7 @@ private fun copyWearText(ctx: Context, text: String) {
 private fun depthOf(s: Screen): Int = when (s) {
     Screen.Home -> 0
     Screen.Peers -> 2
+    Screen.Qr -> 3
     else -> 1
 }
 
@@ -316,7 +317,7 @@ fun WearApp(
         if (idle && screen == Screen.Receive) vm.startReceiving()
     }
 
-    BackHandler(enabled = screen != Screen.Home && installSource == null && textSource == null) {
+    BackHandler(enabled = screen != Screen.Home && screen != Screen.Qr && installSource == null && textSource == null) {
         vm.stop()
         screen = Screen.Home
     }
@@ -347,10 +348,15 @@ fun WearApp(
                     Screen.Peers -> PeersScreen(
                         state = state,
                         onPick = vm::sendTo,
+                        onQr = { vm.stop(); screen = Screen.Qr },
                         onRetry = { vm.startSending() },
                         onDone = { vm.stop(); vm.clearSelected(); screen = Screen.Home },
                         onCancel = vm::cancel,
                         onBack = { vm.stop(); screen = Screen.Home },
+                    )
+                    Screen.Qr -> WearQrScreen(
+                        uris = selected,
+                        onClose = { screen = Screen.Peers },
                     )
                     Screen.Receive -> ReceiveScreen(
                         state = state,
@@ -1143,6 +1149,7 @@ private fun PickScreen(
 private fun PeersScreen(
     state: ShareState,
     onPick: (Peer) -> Unit,
+    onQr: () -> Unit,
     onRetry: () -> Unit,
     onDone: () -> Unit,
     onCancel: () -> Unit,
@@ -1210,6 +1217,7 @@ private fun PeersScreen(
                 slow = state.isSlow && phase == WPhase.Sending,
                 error = state.error,
                 verificationCode = state.outgoingCode,
+                onQr = onQr,
                 onTap = { (chosen ?: state.peers.firstOrNull())?.let { chosen = it; onPick(it) } },
                 onRetry = { chosen = null; searchKey++; onRetry() },
                 onDone = onDone,
