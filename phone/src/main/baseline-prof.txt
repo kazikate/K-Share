@@ -1,0 +1,4 @@
+# Uygulama kodu ilk açılıştan önce derlensin (JIT soğuk başlangıç takılmasını azaltır).
+# Yalnızca release derlemesinde etkili olur; debug APK ile ölçme.
+HSPLcom/kshare/**;->**(**)**
+Lcom/kshare/**;
