@@ -55,7 +55,8 @@ class MainActivity : ComponentActivity() {
         installKShareSplash(splashGate)
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        registerShortcuts()
+        // Sistem servisine yapılan çağrılar ilk karenin önüne geçmesin
+        kotlin.concurrent.thread(name = "kshare-shortcuts") { registerShortcuts() }
         handleIntent(intent)
         val settings = AppSettings(this)
         setContent { KShareTheme(settings) { PhoneApp(vm, settings, onReady = splashGate::release) } }
