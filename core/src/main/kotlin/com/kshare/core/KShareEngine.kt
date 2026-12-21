@@ -247,9 +247,9 @@ class KShareEngine(context: Context, var deviceName: String) {
         startJob = scope.launch {
             val waitMs = when (attempt) {
                 0 -> RADIO_SETTLE_MS
-                1 -> 600L
-                2 -> 1_200L
-                else -> 2_000L
+                1 -> 800L
+                2 -> 1_600L
+                else -> 2_500L
             }
             delay(waitMs)
             if (!receiving) return@launch
@@ -267,6 +267,7 @@ class KShareEngine(context: Context, var deviceName: String) {
                     if (isRetryableRadioError(e) && attempt < MAX_RADIO_RETRIES) {
                         client.stopAdvertising()
                         client.stopDiscovery()
+                        client.stopAllEndpoints()
                         startAdvertisingWithRetry(attempt + 1)
                     } else {
                         fail(e.message)
@@ -287,9 +288,9 @@ class KShareEngine(context: Context, var deviceName: String) {
         startJob = scope.launch {
             val waitMs = when (attempt) {
                 0 -> RADIO_SETTLE_MS
-                1 -> 600L
-                2 -> 1_200L
-                else -> 2_000L
+                1 -> 800L
+                2 -> 1_600L
+                else -> 2_500L
             }
             delay(waitMs)
             if (!sending) return@launch
@@ -305,6 +306,7 @@ class KShareEngine(context: Context, var deviceName: String) {
                     if (isRetryableRadioError(e) && attempt < MAX_RADIO_RETRIES) {
                         client.stopDiscovery()
                         client.stopAdvertising()
+                        client.stopAllEndpoints()
                         startDiscoveryWithRetry(attempt + 1)
                     } else {
                         fail(e.message)
@@ -316,7 +318,6 @@ class KShareEngine(context: Context, var deviceName: String) {
     private fun startDiscoveryRefresh() {
         discoveryRefreshJob?.cancel()
         discoveryRefreshJob = scope.launch {
-            val options = DiscoveryOptions.Builder().setStrategy(STRATEGY).build()
             while (sending) {
                 delay(DISCOVERY_REFRESH_MS)
                 if (!sending || _state.value.stage != Stage.Discovering) break
@@ -336,11 +337,6 @@ class KShareEngine(context: Context, var deviceName: String) {
                     }
                     _state.update { s -> s.copy(peers = s.peers.filterNot { it.id in expiredIds }) }
                 }
-
-                client.stopDiscovery()
-                delay(RADIO_REFRESH_GAP_MS)
-                if (!sending || _state.value.stage != Stage.Discovering) break
-                client.startDiscovery(SERVICE_ID, discoveryCallback, options)
             }
         }
     }
@@ -1306,6 +1302,7 @@ class KShareEngine(context: Context, var deviceName: String) {
                         }
                     }
                     if (f.id in cancelledItems) throw ItemCancelledException()
+                    updateItem(f.id) { it.copy(done = f.size) }
                     out.flush()
                     activeItemSockets.remove(f.id)
                     currentItemId = null
@@ -1552,10 +1549,10 @@ class KShareEngine(context: Context, var deviceName: String) {
         const val MAX_PARALLEL_STREAMS = 3
         const val LARGE_FILE_BYTES = 100L * 1024L * 1024L
         const val DISCOVERY_REFRESH_MS = 4_000L
-        const val RADIO_SETTLE_MS = 300L
-        const val RADIO_REFRESH_GAP_MS = 400L
+        const val RADIO_SETTLE_MS = 450L
+        const val RADIO_REFRESH_GAP_MS = 450L
         const val MAX_RADIO_RETRIES = 3
-        const val PEER_STALE_MS = 6_500L
+        const val PEER_STALE_MS = 12_000L
         const val ERROR_DISPLAY_MS = 5_000L
         val STRATEGY: Strategy = Strategy.P2P_POINT_TO_POINT
     }
