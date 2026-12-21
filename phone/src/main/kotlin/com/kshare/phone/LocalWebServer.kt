@@ -69,6 +69,13 @@ data class WebReceivedItem(
     val text: String? = null,
 )
 
+data class WebAccessRequest(
+    val id: String,
+    val ip: String,
+    val clientLabel: String,
+    val requestedAt: Long,
+)
+
 data class WebServerState(
     val running: Boolean = false,
     val url: String? = null,
@@ -77,6 +84,8 @@ data class WebServerState(
     val pinCode: String? = null,
     val oneTime: Boolean = false,
     val httpsEnabled: Boolean = false,
+    val requireApproval: Boolean = true,
+    val pendingRequests: List<WebAccessRequest> = emptyList(),
     val certFingerprint: String? = null,
     val sharedCount: Int = 0,
     val remainingSeconds: Int = 0,
@@ -91,11 +100,13 @@ private class HeaderLimitExceededException : IOException("HTTP headers exceed sa
 private class PinRateState(
     var attempts: Int = 0,
     var lockedUntilMs: Long = 0L,
+    var lastSeenMs: Long = 0L,
 )
 
 /**
  * Sıfır bağımlılıklı, HEAD / Range (206), medya önizleme (foto/video/ses/metin),
- * canlı indirme takibi, tek seferlik paylaşım, IP bazlı PIN koruması ve yerel HTTPS (TLS) destekli sunucu.
+ * canlı indirme takibi, tek seferlik paylaşım, IP bazlı PIN koruması,
+ * istek onay kapısı (LocalSend tarzı) ve yerel HTTPS (TLS) destekli sunucu.
  */
 class LocalWebServer(private val ctx: Context) {
     private val _state = MutableStateFlow(WebServerState())
@@ -109,12 +120,16 @@ class LocalWebServer(private val ctx: Context) {
     @Volatile private var pinCode: String = ""
     @Volatile private var oneTime: Boolean = false
     @Volatile private var httpsEnabled: Boolean = false
+    @Volatile private var requireApproval: Boolean = true
     @Volatile private var certFingerprint: String? = null
     @Volatile private var token: String = ""
     @Volatile private var expiresAtMs: Long = 0L
 
     private val activeDownloads = AtomicInteger(0)
     private val pinRates = ConcurrentHashMap<String, PinRateState>()
+    private val pendingAccess = ConcurrentHashMap<String, WebAccessRequest>()
+    private val approvedClients = ConcurrentHashMap.newKeySet<String>()
+    private val deniedClients = ConcurrentHashMap.newKeySet<String>()
 
     private val clientSlots = Semaphore(MAX_CONCURRENT_CLIENTS)
     private val acceptExecutor = Executors.newSingleThreadExecutor()
@@ -130,6 +145,9 @@ class LocalWebServer(private val ctx: Context) {
         token = generateToken()
         pinCode = generatePin()
         pinRates.clear()
+        pendingAccess.clear()
+        approvedClients.clear()
+        deniedClients.clear()
         startInternal(durationSeconds, preserveSession = false)
     }
 
@@ -145,6 +163,8 @@ class LocalWebServer(private val ctx: Context) {
                 pinCode = if (pinEnabled) pinCode else null,
                 oneTime = oneTime,
                 httpsEnabled = httpsEnabled,
+                requireApproval = requireApproval,
+                pendingRequests = if (preserveSession) sortedPendingRequests() else emptyList(),
                 sharedCount = sharedFiles.size,
                 downloadCount = if (preserveSession) prevState.downloadCount else 0,
                 received = if (preserveSession) prevState.received else emptyList(),
@@ -174,6 +194,8 @@ class LocalWebServer(private val ctx: Context) {
                 pinCode = if (pinEnabled) pinCode else null,
                 oneTime = oneTime,
                 httpsEnabled = httpsEnabled,
+                requireApproval = requireApproval,
+                pendingRequests = if (preserveSession) sortedPendingRequests() else emptyList(),
                 certFingerprint = null,
                 sharedCount = sharedFiles.size,
                 downloadCount = if (preserveSession) prevState.downloadCount else 0,
@@ -206,6 +228,8 @@ class LocalWebServer(private val ctx: Context) {
             pinCode = if (pinEnabled) pinCode else null,
             oneTime = oneTime,
             httpsEnabled = httpsEnabled,
+            requireApproval = requireApproval,
+            pendingRequests = if (preserveSession) sortedPendingRequests() else emptyList(),
             certFingerprint = certFingerprint,
             sharedCount = sharedFiles.size,
             remainingSeconds = durationSeconds,
@@ -343,6 +367,35 @@ class LocalWebServer(private val ctx: Context) {
         _state.update { it.copy(oneTime = enabled) }
     }
 
+    fun setRequireApproval(enabled: Boolean) {
+        requireApproval = enabled
+        if (!enabled) {
+            pendingAccess.keys.forEach { approvedClients.add(it) }
+            pendingAccess.clear()
+            deniedClients.clear()
+        }
+        _state.update {
+            it.copy(
+                requireApproval = enabled,
+                pendingRequests = sortedPendingRequests(),
+            )
+        }
+    }
+
+    fun approveRequest(requestId: String) {
+        pendingAccess.remove(requestId)
+        deniedClients.remove(requestId)
+        approvedClients.add(requestId)
+        _state.update { it.copy(pendingRequests = sortedPendingRequests()) }
+    }
+
+    fun denyRequest(requestId: String) {
+        pendingAccess.remove(requestId)
+        approvedClients.remove(requestId)
+        deniedClients.add(requestId)
+        _state.update { it.copy(pendingRequests = sortedPendingRequests()) }
+    }
+
     fun setHttpsEnabled(enabled: Boolean) {
         if (httpsEnabled == enabled) return
         httpsEnabled = enabled
@@ -369,26 +422,55 @@ class LocalWebServer(private val ctx: Context) {
         certFingerprint = null
         activeDownloads.set(0)
         pinRates.clear()
+        pendingAccess.clear()
+        approvedClients.clear()
+        deniedClients.clear()
         runCatching { ss?.close() }
         _state.update {
             it.copy(
                 running = false,
                 url = null,
                 certFingerprint = null,
+                pendingRequests = emptyList(),
                 remainingSeconds = 0,
                 activeDownload = null,
             )
         }
     }
 
+    private fun sortedPendingRequests(): List<WebAccessRequest> =
+        pendingAccess.values.sortedByDescending { it.requestedAt }
+
     private fun getPinRate(clientIp: String, now: Long): PinRateState {
-        if (pinRates.size >= MAX_TRACKED_PIN_IPS && !pinRates.containsKey(clientIp)) {
-            pinRates.entries.removeIf { (_, st) -> st.lockedUntilMs <= now && st.attempts == 0 }
-            if (pinRates.size >= MAX_TRACKED_PIN_IPS) {
-                pinRates.clear()
-            }
+        pinRates[clientIp]?.let { existing ->
+            synchronized(existing) { existing.lastSeenMs = now }
+            return existing
         }
-        return pinRates.computeIfAbsent(clientIp) { PinRateState() }
+        synchronized(pinRates) {
+            pinRates[clientIp]?.let { existing ->
+                synchronized(existing) { existing.lastSeenMs = now }
+                return existing
+            }
+            if (pinRates.size >= MAX_TRACKED_PIN_IPS) {
+                // Önce kilidi bitmiş ve sıfır denemeli eski kayıtları temizle
+                pinRates.entries.removeIf { (_, st) ->
+                    synchronized(st) { st.lockedUntilMs <= now && st.attempts == 0 }
+                }
+            }
+            if (pinRates.size >= MAX_TRACKED_PIN_IPS) {
+                // Hâlâ doluysa tüm tabloyu silmek yerine kilitli olmayan en eski tek kaydı çıkar
+                val victim = pinRates.entries
+                    .filter { (_, st) -> synchronized(st) { st.lockedUntilMs <= now } }
+                    .minByOrNull { (_, st) -> synchronized(st) { st.lastSeenMs } }
+                    ?: pinRates.entries.minByOrNull { (_, st) -> synchronized(st) { st.lockedUntilMs } }
+                if (victim != null) {
+                    pinRates.remove(victim.key)
+                }
+            }
+            val created = PinRateState(lastSeenMs = now)
+            pinRates[clientIp] = created
+            return created
+        }
     }
 
     private fun acceptLoop(ss: ServerSocket) {
@@ -422,20 +504,37 @@ class LocalWebServer(private val ctx: Context) {
         }
     }
 
-    private fun isAuthorized(headers: Map<String, String>): Boolean {
+    private fun readCookie(headers: Map<String, String>, name: String): String? {
+        val cookieHeader = headers["cookie"].orEmpty()
+        val prefix = "$name="
+        for (part in cookieHeader.split(';')) {
+            val kv = part.trim()
+            if (kv.startsWith(prefix)) {
+                return kv.removePrefix(prefix).trim().ifEmpty { null }
+            }
+        }
+        return null
+    }
+
+    private fun isPinAuthorized(headers: Map<String, String>): Boolean {
         if (!pinEnabled) return true
         val expected = pinCode
         val fromHeader = headers["x-kshare-pin"]?.trim()
         if (fromHeader != null && constantTimeEquals(fromHeader, expected)) return true
-        val cookieHeader = headers["cookie"].orEmpty()
-        for (part in cookieHeader.split(';')) {
-            val kv = part.trim()
-            if (kv.startsWith("kshare_pin=")) {
-                val value = kv.removePrefix("kshare_pin=").trim()
-                if (constantTimeEquals(value, expected)) return true
-            }
-        }
+        val fromCookie = readCookie(headers, "kshare_pin")
+        if (fromCookie != null && constantTimeEquals(fromCookie, expected)) return true
         return false
+    }
+
+    private fun clientApprovalStatus(headers: Map<String, String>): String {
+        if (!requireApproval) return "approved"
+        val cid = readCookie(headers, "kshare_client") ?: return "none"
+        return when {
+            cid in approvedClients -> "approved"
+            pendingAccess.containsKey(cid) -> "pending"
+            cid in deniedClients -> "denied"
+            else -> "none"
+        }
     }
 
     private fun handleClient(socket: Socket) {
@@ -525,6 +624,7 @@ class LocalWebServer(private val ctx: Context) {
                         synchronized(rate) {
                             rate.attempts = 0
                             rate.lockedUntilMs = 0L
+                            rate.lastSeenMs = now
                         }
                         val secureAttr = if (httpsEnabled) "; Secure" else ""
                         val extra = "Set-Cookie: kshare_pin=$pinCode; Path=$prefix; HttpOnly; SameSite=Lax$secureAttr\r\n"
@@ -532,6 +632,7 @@ class LocalWebServer(private val ctx: Context) {
                     } else {
                         synchronized(rate) {
                             rate.attempts += 1
+                            rate.lastSeenMs = now
                             if (rate.attempts >= MAX_PIN_ATTEMPTS) {
                                 rate.lockedUntilMs = now + PIN_LOCKOUT_MS
                                 rate.attempts = 0
@@ -544,12 +645,84 @@ class LocalWebServer(private val ctx: Context) {
                     return
                 }
 
-                if (!isAuthorized(headers)) {
+                if (!isPinAuthorized(headers)) {
                     sendText(
                         output,
                         "401 Unauthorized",
                         "application/json; charset=utf-8",
                         "{\"pinRequired\":true}",
+                        headOnly = isHead,
+                    )
+                    output.flush()
+                    runCatching { s.shutdownOutput() }
+                    return
+                }
+
+                if (method == "POST" && subPath == "/api/request-access") {
+                    if (!requireApproval) {
+                        sendText(output, "200 OK", "application/json; charset=utf-8", "{\"status\":\"approved\"}")
+                        output.flush()
+                        runCatching { s.shutdownOutput() }
+                        return
+                    }
+                    val existingCid = readCookie(headers, "kshare_client")
+                    if (existingCid != null && existingCid in approvedClients) {
+                        sendText(output, "200 OK", "application/json; charset=utf-8", "{\"status\":\"approved\"}")
+                        output.flush()
+                        runCatching { s.shutdownOutput() }
+                        return
+                    }
+                    val cid = if (existingCid != null && existingCid.length in 8..32 && existingCid.all { it.isLetterOrDigit() }) {
+                        existingCid
+                    } else {
+                        generateClientId()
+                    }
+                    deniedClients.remove(cid)
+                    if (!pendingAccess.containsKey(cid)) {
+                        // Aynı IP'den eski bekleyen istek varsa temizle ve toplamı sınırla
+                        pendingAccess.entries.removeIf { it.value.ip == clientIp }
+                        if (pendingAccess.size >= MAX_PENDING_REQUESTS) {
+                            val oldest = pendingAccess.values.minByOrNull { it.requestedAt }
+                            if (oldest != null) pendingAccess.remove(oldest.id)
+                        }
+                        val label = parseUserAgentLabel(headers["user-agent"])
+                        pendingAccess[cid] = WebAccessRequest(
+                            id = cid,
+                            ip = clientIp,
+                            clientLabel = label,
+                            requestedAt = System.currentTimeMillis(),
+                        )
+                        _state.update { it.copy(pendingRequests = sortedPendingRequests()) }
+                    }
+                    val secureAttr = if (httpsEnabled) "; Secure" else ""
+                    val extra = "Set-Cookie: kshare_client=$cid; Path=$prefix; HttpOnly; SameSite=Lax$secureAttr\r\n"
+                    sendText(output, "200 OK", "application/json; charset=utf-8", "{\"status\":\"pending\"}", extraHeaders = extra)
+                    output.flush()
+                    runCatching { s.shutdownOutput() }
+                    return
+                }
+
+                if ((method == "GET" || isHead) && subPath == "/api/approval-status") {
+                    val status = clientApprovalStatus(headers)
+                    sendText(
+                        output,
+                        "200 OK",
+                        "application/json; charset=utf-8",
+                        "{\"status\":\"$status\"}",
+                        headOnly = isHead,
+                    )
+                    output.flush()
+                    runCatching { s.shutdownOutput() }
+                    return
+                }
+
+                val approvalStatus = clientApprovalStatus(headers)
+                if (approvalStatus != "approved") {
+                    sendText(
+                        output,
+                        "403 Forbidden",
+                        "application/json; charset=utf-8",
+                        "{\"approvalRequired\":true,\"status\":\"$approvalStatus\"}",
                         headOnly = isHead,
                     )
                     output.flush()
@@ -887,6 +1060,11 @@ class LocalWebServer(private val ctx: Context) {
         val pinBtn = if (isTr) "Giriş" else "Unlock"
         val pinWrong = if (isTr) "PIN hatalı, tekrar dene." else "Incorrect PIN, try again."
         val pinLocked = if (isTr) "Çok fazla hatalı deneme. 30 saniye bekle." else "Too many attempts. Wait 30 seconds."
+        val waitTitle = if (isTr) "Onay Bekleniyor" else "Waiting for Approval"
+        val waitHint = if (isTr) "Telefon ekranındaki K-Share isteğini kabul ettiğinde dosyalar burada açılacak." else "Files will appear here once you accept the request on the phone."
+        val deniedTitle = if (isTr) "Erişim Reddedildi" else "Access Denied"
+        val deniedHint = if (isTr) "Telefon erişim isteğini reddetti." else "The phone declined your access request."
+        val btnRetryReq = if (isTr) "Tekrar İstek Gönder" else "Request Again"
 
         return """
 <!doctype html>
@@ -932,6 +1110,8 @@ class LocalWebServer(private val ctx: Context) {
   .pin-in { text-align:center; font-size:20px !important; letter-spacing:6px; font-weight:700; }
   .status { font-size:13px; color:var(--accent); min-height:18px; }
   .err { font-size:13px; color:var(--err); min-height:18px; }
+  .spinner { width:34px; height:34px; border:3px solid var(--border); border-top-color:var(--accent); border-radius:50%; animation:spin .9s linear infinite; margin:6px auto; }
+  @keyframes spin { to { transform:rotate(360deg); } }
 </style>
 </head>
 <body>
@@ -949,6 +1129,13 @@ class LocalWebServer(private val ctx: Context) {
       <button class="btn" id="pinBtn">$pinBtn</button>
     </div>
     <div class="err" id="pinErr"></div>
+  </div>
+
+  <div class="card" id="waitCard" style="display:none;text-align:center">
+    <div class="spinner" id="waitSpinner"></div>
+    <div style="font-size:16px;font-weight:600" id="waitTitle">$waitTitle</div>
+    <div style="color:var(--muted);font-size:13px" id="waitHint">$waitHint</div>
+    <div><button class="btn" id="retryReqBtn" style="display:none;margin-top:6px">$btnRetryReq</button></div>
   </div>
 
   <div class="card" id="filesCard" style="display:none">
@@ -985,6 +1172,56 @@ const lightbox = document.getElementById('lightbox');
 const lightboxImg = document.getElementById('lightboxImg');
 lightbox.onclick = function() { lightbox.classList.remove('open'); lightboxImg.src = ''; };
 
+let pollTimer = null;
+function stopPolling() {
+  if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+}
+
+function showWaiting(isDenied) {
+  document.getElementById('pinCard').style.display = 'none';
+  document.getElementById('filesCard').style.display = 'none';
+  document.getElementById('uploadCard').style.display = 'none';
+  document.getElementById('waitCard').style.display = 'flex';
+  document.getElementById('waitSpinner').style.display = isDenied ? 'none' : 'block';
+  document.getElementById('waitTitle').textContent = isDenied ? '$deniedTitle' : '$waitTitle';
+  document.getElementById('waitHint').textContent = isDenied ? '$deniedHint' : '$waitHint';
+  document.getElementById('retryReqBtn').style.display = isDenied ? 'inline-flex' : 'none';
+}
+
+async function requestAccessAndPoll() {
+  stopPolling();
+  showWaiting(false);
+  const res = await fetch(BASE + 'api/request-access', { method: 'POST' });
+  if (res.status === 401) {
+    document.getElementById('waitCard').style.display = 'none';
+    document.getElementById('pinCard').style.display = 'flex';
+    return;
+  }
+  const data = await res.json();
+  if (data.status === 'approved') {
+    loadState();
+    return;
+  }
+  pollTimer = setInterval(async function() {
+    try {
+      const r = await fetch(BASE + 'api/approval-status');
+      if (r.status === 401) { stopPolling(); loadState(); return; }
+      const st = await r.json();
+      if (st.status === 'approved') {
+        stopPolling();
+        loadState();
+      } else if (st.status === 'denied') {
+        stopPolling();
+        showWaiting(true);
+      }
+    } catch (e) {}
+  }, 1500);
+}
+
+document.getElementById('retryReqBtn').onclick = function() {
+  requestAccessAndPoll();
+};
+
 function copyToClipboard(text, btn) {
   function markDone() {
     const old = btn.textContent;
@@ -1014,13 +1251,29 @@ function fallbackCopy(text, cb) {
 async function loadState() {
   const res = await fetch(BASE + 'api/files');
   if (res.status === 401) {
+    stopPolling();
     document.getElementById('pinCard').style.display = 'flex';
+    document.getElementById('waitCard').style.display = 'none';
     document.getElementById('filesCard').style.display = 'none';
     document.getElementById('uploadCard').style.display = 'none';
     return;
   }
+  if (res.status === 403) {
+    const info = await res.json().catch(function() { return {}; });
+    if (info.approvalRequired) {
+      if (info.status === 'denied') {
+        stopPolling();
+        showWaiting(true);
+      } else {
+        requestAccessAndPoll();
+      }
+      return;
+    }
+  }
+  stopPolling();
   const data = await res.json();
   document.getElementById('pinCard').style.display = 'none';
+  document.getElementById('waitCard').style.display = 'none';
   document.getElementById('filesCard').style.display = 'flex';
   const list = document.getElementById('filesList');
   list.innerHTML = '';
@@ -1205,7 +1458,37 @@ loadState();
         const val MAX_PIN_ATTEMPTS = 5
         const val PIN_LOCKOUT_MS = 30_000L
         const val MAX_TRACKED_PIN_IPS = 256
+        const val MAX_PENDING_REQUESTS = 20
     }
+}
+
+private fun parseUserAgentLabel(ua: String?): String {
+    val s = ua.orEmpty().lowercase(Locale.ROOT)
+    val os = when {
+        "iphone" in s -> "iPhone"
+        "ipad" in s -> "iPad"
+        "android" in s -> "Android"
+        "windows" in s -> "Windows"
+        "mac os" in s || "macintosh" in s -> "macOS"
+        "linux" in s -> "Linux"
+        else -> webTr("Tarayıcı", "Browser")
+    }
+    val browser = when {
+        "edg/" in s -> "Edge"
+        "opr/" in s || "opera" in s -> "Opera"
+        "samsungbrowser" in s -> "Samsung Internet"
+        "firefox" in s -> "Firefox"
+        "chrome" in s || "crios" in s -> "Chrome"
+        "safari" in s -> "Safari"
+        else -> ""
+    }
+    return if (browser.isNotEmpty()) "$os · $browser" else os
+}
+
+private fun generateClientId(): String {
+    val chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+    val rnd = SecureRandom()
+    return (1..20).map { chars[rnd.nextInt(chars.length)] }.joinToString("")
 }
 
 private fun constantTimeEquals(a: String, b: String): Boolean =
