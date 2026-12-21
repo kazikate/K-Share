@@ -6,6 +6,8 @@ import android.net.Uri
 import android.os.Environment
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
 import com.kshare.core.FileStore
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
@@ -13,6 +15,7 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.InputStream
 import java.io.OutputStream
+import java.math.BigInteger
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.net.ServerSocket
@@ -20,7 +23,15 @@ import java.net.Socket
 import java.net.URLDecoder
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
+import java.security.KeyPairGenerator
+import java.security.KeyStore
+import java.security.MessageDigest
+import java.security.Principal
+import java.security.PrivateKey
 import java.security.SecureRandom
+import java.security.cert.X509Certificate
+import java.security.spec.ECGenParameterSpec
+import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
@@ -28,6 +39,10 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLServerSocket
+import javax.net.ssl.X509ExtendedKeyManager
+import javax.security.auth.x500.X500Principal
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -57,6 +72,7 @@ data class WebServerState(
     val pinEnabled: Boolean = false,
     val pinCode: String? = null,
     val oneTime: Boolean = false,
+    val httpsEnabled: Boolean = false,
     val sharedCount: Int = 0,
     val remainingSeconds: Int = 0,
     val activeDownload: String? = null,
@@ -67,7 +83,7 @@ data class WebServerState(
 
 /**
  * Sıfır bağımlılıklı, HEAD / Range (206), medya önizleme (foto/video/ses/metin),
- * canlı indirme takibi, tek seferlik paylaşım ve PIN korumalı yerel HTTP sunucusu.
+ * canlı indirme takibi, tek seferlik paylaşım, PIN koruması ve yerel HTTPS (TLS) destekli sunucu.
  */
 class LocalWebServer(private val ctx: Context) {
     private val _state = MutableStateFlow(WebServerState())
@@ -75,14 +91,19 @@ class LocalWebServer(private val ctx: Context) {
 
     @Volatile private var serverSocket: ServerSocket? = null
     @Volatile private var sharedFiles: List<WebSharedFile> = emptyList()
+    @Volatile private var lastUris: List<Uri> = emptyList()
     @Volatile private var allowUpload: Boolean = true
     @Volatile private var pinEnabled: Boolean = false
     @Volatile private var pinCode: String = ""
     @Volatile private var oneTime: Boolean = false
+    @Volatile private var httpsEnabled: Boolean = false
     @Volatile private var token: String = ""
     @Volatile private var expiresAtMs: Long = 0L
 
     private val activeDownloads = AtomicInteger(0)
+    private val failedPinAttempts = AtomicInteger(0)
+    @Volatile private var pinLockUntilMs: Long = 0L
+
     private val pool = Executors.newCachedThreadPool()
     private val scheduler = Executors.newSingleThreadScheduledExecutor()
     @Volatile private var timerTask: ScheduledFuture<*>? = null
@@ -90,10 +111,17 @@ class LocalWebServer(private val ctx: Context) {
     fun start(uris: List<Uri>, allowUploads: Boolean = true, durationSeconds: Int = 600) {
         stop()
         allowUpload = allowUploads
+        lastUris = uris
         sharedFiles = uris.mapIndexed { idx, uri -> resolveSharedFile(ctx, uri, idx) }
         token = generateToken()
         pinCode = generatePin()
+        failedPinAttempts.set(0)
+        pinLockUntilMs = 0L
+        startInternal(durationSeconds, preserveSession = false)
+    }
 
+    private fun startInternal(durationSeconds: Int, preserveSession: Boolean) {
+        val prevState = _state.value
         val ip = findLocalIpv4()
         if (ip == null) {
             _state.value = WebServerState(
@@ -102,7 +130,10 @@ class LocalWebServer(private val ctx: Context) {
                 pinEnabled = pinEnabled,
                 pinCode = if (pinEnabled) pinCode else null,
                 oneTime = oneTime,
+                httpsEnabled = httpsEnabled,
                 sharedCount = sharedFiles.size,
+                downloadCount = if (preserveSession) prevState.downloadCount else 0,
+                received = if (preserveSession) prevState.received else emptyList(),
                 error = webTr(
                     "Wi-Fi veya Hotspot bağlantısı bulunamadı.",
                     "No Wi-Fi or Hotspot connection found.",
@@ -111,28 +142,45 @@ class LocalWebServer(private val ctx: Context) {
             return
         }
 
-        val ss = runCatching {
-            ServerSocket(8765).apply { reuseAddress = true }
-        }.getOrElse {
-            runCatching { ServerSocket(0) }.getOrNull()
-        }
-
+        val ss = createServerSocket(httpsEnabled)
         if (ss == null) {
+            if (httpsEnabled) {
+                httpsEnabled = false
+                val fallback = createServerSocket(false)
+                if (fallback != null) {
+                    bindAndRun(fallback, ip, durationSeconds, preserveSession, prevState)
+                    return
+                }
+            }
             _state.value = WebServerState(
                 running = false,
                 allowUpload = allowUpload,
                 pinEnabled = pinEnabled,
                 pinCode = if (pinEnabled) pinCode else null,
                 oneTime = oneTime,
+                httpsEnabled = httpsEnabled,
                 sharedCount = sharedFiles.size,
+                downloadCount = if (preserveSession) prevState.downloadCount else 0,
+                received = if (preserveSession) prevState.received else emptyList(),
                 error = webTr("Yerel sunucu başlatılamadı.", "Failed to start local server."),
             )
             return
         }
 
+        bindAndRun(ss, ip, durationSeconds, preserveSession, prevState)
+    }
+
+    private fun bindAndRun(
+        ss: ServerSocket,
+        ip: String,
+        durationSeconds: Int,
+        preserveSession: Boolean,
+        prevState: WebServerState,
+    ) {
         serverSocket = ss
         expiresAtMs = System.currentTimeMillis() + durationSeconds * 1000L
-        val url = "http://$ip:${ss.localPort}/$token"
+        val scheme = if (httpsEnabled) "https" else "http"
+        val url = "$scheme://$ip:${ss.localPort}/$token"
         _state.value = WebServerState(
             running = true,
             url = url,
@@ -140,10 +188,14 @@ class LocalWebServer(private val ctx: Context) {
             pinEnabled = pinEnabled,
             pinCode = if (pinEnabled) pinCode else null,
             oneTime = oneTime,
+            httpsEnabled = httpsEnabled,
             sharedCount = sharedFiles.size,
             remainingSeconds = durationSeconds,
+            downloadCount = if (preserveSession) prevState.downloadCount else 0,
+            received = if (preserveSession) prevState.received else emptyList(),
         )
 
+        timerTask?.cancel(false)
         timerTask = scheduler.scheduleAtFixedRate(
             {
                 val rem = ((expiresAtMs - System.currentTimeMillis()) / 1000L).toInt()
@@ -161,7 +213,86 @@ class LocalWebServer(private val ctx: Context) {
         pool.execute { acceptLoop(ss) }
     }
 
+    private fun createServerSocket(useTls: Boolean): ServerSocket? {
+        if (!useTls) {
+            return runCatching {
+                ServerSocket(8765).apply { reuseAddress = true }
+            }.getOrElse {
+                runCatching { ServerSocket(0) }.getOrNull()
+            }
+        }
+        val sslCtx = buildLocalTlsContext() ?: return null
+        val factory = sslCtx.serverSocketFactory
+        val sock = runCatching {
+            (factory.createServerSocket(8765) as SSLServerSocket).apply { reuseAddress = true }
+        }.getOrElse {
+            runCatching { factory.createServerSocket(0) as SSLServerSocket }.getOrNull()
+        } ?: return null
+
+        val preferredProtocols = sock.supportedProtocols.filter { it == "TLSv1.3" || it == "TLSv1.2" }
+        if (preferredProtocols.isNotEmpty()) {
+            sock.enabledProtocols = preferredProtocols.toTypedArray()
+        }
+        return sock
+    }
+
+    private fun buildLocalTlsContext(): SSLContext? = runCatching {
+        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        var entry = ks.getEntry(TLS_KEY_ALIAS, null) as? KeyStore.PrivateKeyEntry
+        val existingCert = entry?.certificate as? X509Certificate
+        val validExisting = existingCert != null && runCatching { existingCert.checkValidity() }.isSuccess
+
+        if (!validExisting) {
+            runCatching { ks.deleteEntry(TLS_KEY_ALIAS) }
+            val kpg = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore")
+            val now = Date()
+            val expiry = Date(now.time + 365L * 24L * 60L * 60L * 1000L)
+            val spec = KeyGenParameterSpec.Builder(TLS_KEY_ALIAS, KeyProperties.PURPOSE_SIGN)
+                .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
+                .setDigests(
+                    KeyProperties.DIGEST_SHA256,
+                    KeyProperties.DIGEST_SHA384,
+                    KeyProperties.DIGEST_SHA512,
+                    KeyProperties.DIGEST_NONE,
+                )
+                .setCertificateSubject(X500Principal("CN=K-Share Local"))
+                .setCertificateSerialNumber(BigInteger.valueOf(System.currentTimeMillis()))
+                .setCertificateNotBefore(now)
+                .setCertificateNotAfter(expiry)
+                .build()
+            kpg.initialize(spec)
+            kpg.generateKeyPair()
+            entry = ks.getEntry(TLS_KEY_ALIAS, null) as? KeyStore.PrivateKeyEntry
+        }
+
+        val keyEntry = entry ?: return null
+        val chain = keyEntry.certificateChain.filterIsInstance<X509Certificate>().toTypedArray()
+        if (chain.isEmpty()) return null
+        val privKey = keyEntry.privateKey
+
+        val keyManager = object : X509ExtendedKeyManager() {
+            override fun getClientAliases(keyType: String?, issuers: Array<out Principal>?): Array<String>? = null
+            override fun chooseClientAlias(keyType: Array<out String>?, issuers: Array<out Principal>?, socket: Socket?): String? = null
+            override fun getServerAliases(keyType: String?, issuers: Array<out Principal>?): Array<String>? =
+                if (keyType == null || keyType.startsWith("EC", ignoreCase = true)) arrayOf(TLS_KEY_ALIAS) else null
+
+            override fun chooseServerAlias(keyType: String?, issuers: Array<out Principal>?, socket: Socket?): String? =
+                if (keyType == null || keyType.startsWith("EC", ignoreCase = true)) TLS_KEY_ALIAS else null
+
+            override fun getCertificateChain(alias: String?): Array<X509Certificate>? =
+                if (alias == TLS_KEY_ALIAS) chain else null
+
+            override fun getPrivateKey(alias: String?): PrivateKey? =
+                if (alias == TLS_KEY_ALIAS) privKey else null
+        }
+
+        SSLContext.getInstance("TLS").apply {
+            init(arrayOf(keyManager), null, SecureRandom())
+        }
+    }.getOrNull()
+
     fun updateSharedUris(uris: List<Uri>) {
+        lastUris = uris
         sharedFiles = uris.mapIndexed { idx, uri -> resolveSharedFile(ctx, uri, idx) }
         _state.update { it.copy(sharedCount = sharedFiles.size) }
     }
@@ -176,12 +307,31 @@ class LocalWebServer(private val ctx: Context) {
         if (enabled && pinCode.isEmpty()) {
             pinCode = generatePin()
         }
+        failedPinAttempts.set(0)
+        pinLockUntilMs = 0L
         _state.update { it.copy(pinEnabled = enabled, pinCode = if (enabled) pinCode else null) }
     }
 
     fun setOneTime(enabled: Boolean) {
         oneTime = enabled
         _state.update { it.copy(oneTime = enabled) }
+    }
+
+    fun setHttpsEnabled(enabled: Boolean) {
+        if (httpsEnabled == enabled) return
+        httpsEnabled = enabled
+        val wasRunning = serverSocket != null && _state.value.running
+        if (!wasRunning) {
+            _state.update { it.copy(httpsEnabled = enabled) }
+            return
+        }
+        val remaining = ((expiresAtMs - System.currentTimeMillis()) / 1000L).toInt().coerceAtLeast(60)
+        timerTask?.cancel(false)
+        timerTask = null
+        val old = serverSocket
+        serverSocket = null
+        runCatching { old?.close() }
+        startInternal(durationSeconds = remaining, preserveSession = true)
     }
 
     fun stop() {
@@ -212,14 +362,15 @@ class LocalWebServer(private val ctx: Context) {
         if (!pinEnabled) return true
         val expected = pinCode
         val fromHeader = headers["x-kshare-pin"]?.trim()
-        if (fromHeader == expected) return true
+        if (fromHeader != null && constantTimeEquals(fromHeader, expected)) return true
         val fromQuery = queryParam(queryStr, "pin")?.trim()
-        if (fromQuery == expected) return true
+        if (fromQuery != null && constantTimeEquals(fromQuery, expected)) return true
         val cookieHeader = headers["cookie"].orEmpty()
         for (part in cookieHeader.split(';')) {
             val kv = part.trim()
             if (kv.startsWith("kshare_pin=")) {
-                if (kv.removePrefix("kshare_pin=").trim() == expected) return true
+                val value = kv.removePrefix("kshare_pin=").trim()
+                if (constantTimeEquals(value, expected)) return true
             }
         }
         return false
@@ -253,7 +404,7 @@ class LocalWebServer(private val ctx: Context) {
                 val queryStr = fullPath.substringAfter('?', "")
                 val prefix = "/$token"
 
-                if (pathOnly != prefix && !pathOnly.startsWith("$prefix/")) {
+                if (!constantTimePrefixMatch(pathOnly, prefix)) {
                     sendText(output, "403 Forbidden", "text/plain; charset=utf-8", "Forbidden")
                     return
                 }
@@ -269,6 +420,13 @@ class LocalWebServer(private val ctx: Context) {
                 }
 
                 if (method == "POST" && subPath == "/api/auth") {
+                    val now = System.currentTimeMillis()
+                    if (now < pinLockUntilMs) {
+                        sendText(output, "429 Too Many Requests", "application/json; charset=utf-8", "{\"ok\":false,\"locked\":true}")
+                        output.flush()
+                        runCatching { s.shutdownOutput() }
+                        return
+                    }
                     val len = (headers["content-length"]?.toIntOrNull() ?: 0).coerceIn(0, 128)
                     val buf = ByteArray(len)
                     var readTotal = 0
@@ -278,10 +436,17 @@ class LocalWebServer(private val ctx: Context) {
                         readTotal += r
                     }
                     val entered = String(buf, 0, readTotal, StandardCharsets.UTF_8).trim()
-                    if (!pinEnabled || entered == pinCode) {
-                        val extra = "Set-Cookie: kshare_pin=$pinCode; Path=$prefix; SameSite=Lax\r\n"
+                    if (!pinEnabled || constantTimeEquals(entered, pinCode)) {
+                        failedPinAttempts.set(0)
+                        pinLockUntilMs = 0L
+                        val secureAttr = if (httpsEnabled) "; Secure" else ""
+                        val extra = "Set-Cookie: kshare_pin=$pinCode; Path=$prefix; HttpOnly; SameSite=Lax$secureAttr\r\n"
                         sendText(output, "200 OK", "application/json; charset=utf-8", "{\"ok\":true}", extraHeaders = extra)
                     } else {
+                        if (failedPinAttempts.incrementAndGet() >= MAX_PIN_ATTEMPTS) {
+                            pinLockUntilMs = now + PIN_LOCKOUT_MS
+                            failedPinAttempts.set(0)
+                        }
                         sendText(output, "401 Unauthorized", "application/json; charset=utf-8", "{\"ok\":false}")
                     }
                     output.flush()
@@ -427,6 +592,7 @@ class LocalWebServer(private val ctx: Context) {
             .append("Content-Disposition: ").append(dispType).append("; filename=\"").append(safeAscii)
             .append("\"; filename*=UTF-8''").append(encoded).append("\r\n")
             .append("Accept-Ranges: bytes\r\n")
+            .append("X-Content-Type-Options: nosniff\r\n")
             .append(if (inline) "Cache-Control: private, max-age=60\r\n" else "Cache-Control: no-store\r\n")
         if (isPartial && total > 0L) {
             sb.append("Content-Range: bytes ").append(start).append('-').append(end).append('/').append(total).append("\r\n")
@@ -490,6 +656,7 @@ class LocalWebServer(private val ctx: Context) {
         val header = "HTTP/1.1 200 OK\r\n" +
             "Content-Type: application/zip\r\n" +
             "Content-Disposition: attachment; filename=\"K-Share_Files.zip\"\r\n" +
+            "X-Content-Type-Options: nosniff\r\n" +
             "Cache-Control: no-store\r\n" +
             "Connection: close\r\n\r\n"
         output.write(header.toByteArray(StandardCharsets.UTF_8))
@@ -540,11 +707,7 @@ class LocalWebServer(private val ctx: Context) {
     }
 
     private fun saveUploadedStream(input: InputStream, rawName: String, contentLength: Long): WebReceivedItem? {
-        val cleanName = rawName
-            .substringAfterLast('/')
-            .substringAfterLast('\\')
-            .replace(Regex("[\\r\\n\\t]"), "")
-            .ifBlank { "file_${System.currentTimeMillis()}" }
+        val cleanName = sanitizeUploadName(rawName)
 
         val resolver = ctx.contentResolver
         val values = ContentValues().apply {
@@ -610,6 +773,7 @@ class LocalWebServer(private val ctx: Context) {
         val pinHint = if (isTr) "Telefon ekranındaki 4 haneli PIN kodunu gir" else "Enter the 4-digit PIN shown on the phone"
         val pinBtn = if (isTr) "Giriş" else "Unlock"
         val pinWrong = if (isTr) "PIN hatalı, tekrar dene." else "Incorrect PIN, try again."
+        val pinLocked = if (isTr) "Çok fazla hatalı deneme. 30 saniye bekle." else "Too many attempts. Wait 30 seconds."
 
         return """
 <!doctype html>
@@ -661,7 +825,7 @@ class LocalWebServer(private val ctx: Context) {
 <div class="wrap">
   <div class="hdr">
     <div class="brand">K-Share</div>
-    <div class="pill">Local Wi-Fi</div>
+    <div class="pill">${if (httpsEnabled) "Local Wi-Fi · TLS" else "Local Wi-Fi"}</div>
   </div>
 
   <div class="card" id="pinCard" style="display:none">
@@ -837,6 +1001,8 @@ document.getElementById('pinBtn').onclick = async function() {
   if (res.ok) {
     document.getElementById('pinErr').textContent = '';
     loadState();
+  } else if (res.status === 429) {
+    document.getElementById('pinErr').textContent = '$pinLocked';
   } else {
     document.getElementById('pinErr').textContent = '$pinWrong';
   }
@@ -905,6 +1071,37 @@ loadState();
 </html>
         """.trimIndent()
     }
+
+    private companion object {
+        const val TLS_KEY_ALIAS = "kshare_local_https"
+        const val MAX_PIN_ATTEMPTS = 5
+        const val PIN_LOCKOUT_MS = 30_000L
+    }
+}
+
+private fun constantTimeEquals(a: String, b: String): Boolean =
+    MessageDigest.isEqual(a.toByteArray(StandardCharsets.UTF_8), b.toByteArray(StandardCharsets.UTF_8))
+
+private fun constantTimePrefixMatch(path: String, prefix: String): Boolean {
+    if (path.length < prefix.length) return false
+    if (path.length > prefix.length && path[prefix.length] != '/') return false
+    return constantTimeEquals(path.substring(0, prefix.length), prefix)
+}
+
+private fun sanitizeUploadName(rawName: String): String {
+    val clean = rawName
+        .replace('\\', '/')
+        .substringAfterLast('/')
+        .replace(Regex("[\\u0000-\\u001F\\u007F\\u202A-\\u202E\\u2066-\\u2069]"), "")
+        .replace(Regex("[<>:\"/\\\\|?*]"), "_")
+        .trim()
+        .trimStart('.')
+        .trim()
+    return if (clean.isEmpty() || clean == "." || clean == "..") {
+        "file_${System.currentTimeMillis()}"
+    } else {
+        clean.take(180)
+    }
 }
 
 private fun detectMimeAndMedia(name: String): Pair<String, String> =
@@ -950,7 +1147,7 @@ private fun webTr(trText: String, enText: String): String =
 private fun generateToken(): String {
     val chars = "abcdefghjkmnpqrstuvwxyz23456789"
     val rnd = SecureRandom()
-    return (1..5).map { chars[rnd.nextInt(chars.length)] }.joinToString("")
+    return (1..10).map { chars[rnd.nextInt(chars.length)] }.joinToString("")
 }
 
 private fun generatePin(): String {
@@ -1066,6 +1263,7 @@ private fun sendText(
     val header = "HTTP/1.1 $status\r\n" +
         "Content-Type: $contentType\r\n" +
         "Content-Length: ${bytes.size}\r\n" +
+        "X-Content-Type-Options: nosniff\r\n" +
         "Cache-Control: no-store\r\n" +
         extraHeaders +
         "Connection: close\r\n\r\n"
