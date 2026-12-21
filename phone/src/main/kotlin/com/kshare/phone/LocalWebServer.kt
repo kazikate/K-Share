@@ -103,6 +103,12 @@ private class PinRateState(
     var lastSeenMs: Long = 0L,
 )
 
+private class AccessRequestRateState(
+    var windowStartedMs: Long,
+    var requests: Int = 0,
+    var lastSeenMs: Long,
+)
+
 /**
  * Sıfır bağımlılıklı, HEAD / Range (206), medya önizleme (foto/video/ses/metin),
  * canlı indirme takibi, tek seferlik paylaşım, IP bazlı PIN koruması,
@@ -128,8 +134,9 @@ class LocalWebServer(private val ctx: Context) {
     private val activeDownloads = AtomicInteger(0)
     private val pinRates = ConcurrentHashMap<String, PinRateState>()
     private val pendingAccess = ConcurrentHashMap<String, WebAccessRequest>()
-    private val approvedClients = ConcurrentHashMap.newKeySet<String>()
-    private val deniedClients = ConcurrentHashMap.newKeySet<String>()
+    private val approvedClients = ConcurrentHashMap<String, Long>()
+    private val deniedClients = ConcurrentHashMap<String, Long>()
+    private val accessRequestRates = ConcurrentHashMap<String, AccessRequestRateState>()
 
     private val clientSlots = Semaphore(MAX_CONCURRENT_CLIENTS)
     private val acceptExecutor = Executors.newSingleThreadExecutor()
@@ -145,6 +152,7 @@ class LocalWebServer(private val ctx: Context) {
         token = generateToken()
         pinCode = generatePin()
         pinRates.clear()
+        accessRequestRates.clear()
         pendingAccess.clear()
         approvedClients.clear()
         deniedClients.clear()
@@ -240,6 +248,7 @@ class LocalWebServer(private val ctx: Context) {
         timerTask?.cancel(false)
         timerTask = scheduler.scheduleAtFixedRate(
             {
+                cleanupAccessRecords(System.currentTimeMillis())
                 val rem = ((expiresAtMs - System.currentTimeMillis()) / 1000L).toInt()
                 if (rem <= 0) {
                     stop()
@@ -370,7 +379,8 @@ class LocalWebServer(private val ctx: Context) {
     fun setRequireApproval(enabled: Boolean) {
         requireApproval = enabled
         if (!enabled) {
-            pendingAccess.keys.forEach { approvedClients.add(it) }
+            val now = System.currentTimeMillis()
+            pendingAccess.keys.forEach { addBoundedRecord(approvedClients, it, now, MAX_APPROVED_CLIENTS) }
             pendingAccess.clear()
             deniedClients.clear()
         }
@@ -383,16 +393,20 @@ class LocalWebServer(private val ctx: Context) {
     }
 
     fun approveRequest(requestId: String) {
+        val now = System.currentTimeMillis()
+        cleanupAccessRecords(now)
         pendingAccess.remove(requestId)
         deniedClients.remove(requestId)
-        approvedClients.add(requestId)
+        addBoundedRecord(approvedClients, requestId, now, MAX_APPROVED_CLIENTS)
         _state.update { it.copy(pendingRequests = sortedPendingRequests()) }
     }
 
     fun denyRequest(requestId: String) {
+        val now = System.currentTimeMillis()
+        cleanupAccessRecords(now)
         pendingAccess.remove(requestId)
         approvedClients.remove(requestId)
-        deniedClients.add(requestId)
+        addBoundedRecord(deniedClients, requestId, now, MAX_DENIED_CLIENTS)
         _state.update { it.copy(pendingRequests = sortedPendingRequests()) }
     }
 
@@ -422,6 +436,7 @@ class LocalWebServer(private val ctx: Context) {
         certFingerprint = null
         activeDownloads.set(0)
         pinRates.clear()
+        accessRequestRates.clear()
         pendingAccess.clear()
         approvedClients.clear()
         deniedClients.clear()
@@ -440,6 +455,60 @@ class LocalWebServer(private val ctx: Context) {
 
     private fun sortedPendingRequests(): List<WebAccessRequest> =
         pendingAccess.values.sortedByDescending { it.requestedAt }
+
+    private fun cleanupAccessRecords(now: Long = System.currentTimeMillis()) {
+        approvedClients.entries.removeIf { now - it.value >= APPROVED_CLIENT_TTL_MS }
+        deniedClients.entries.removeIf { now - it.value >= DENIED_CLIENT_TTL_MS }
+        // Keep cleanup under the same lock used by allowAccessRequest so an active
+        // counter cannot be detached while a request is updating it.
+        synchronized(accessRequestRates) {
+            accessRequestRates.entries.removeIf { now - it.value.lastSeenMs >= ACCESS_RATE_STATE_TTL_MS }
+        }
+    }
+
+    private fun addBoundedRecord(
+        records: ConcurrentHashMap<String, Long>,
+        id: String,
+        now: Long,
+        maximum: Int,
+    ) {
+        synchronized(records) {
+            records[id] = now
+            while (records.size > maximum) {
+                val oldest = records.entries.minByOrNull { it.value } ?: break
+                records.remove(oldest.key, oldest.value)
+            }
+        }
+    }
+
+    /** Returns false when the per-IP fixed-window request allowance is exhausted. */
+    private fun allowAccessRequest(clientIp: String, now: Long): Boolean {
+        // Serialize lookup, creation, cleanup, and counter updates. This prevents a
+        // concurrent eviction/cleanup from detaching a state that is still in use.
+        synchronized(accessRequestRates) {
+            accessRequestRates.entries.removeIf {
+                now - it.value.lastSeenMs >= ACCESS_RATE_STATE_TTL_MS
+            }
+
+            var state = accessRequestRates[clientIp]
+            if (state == null) {
+                // Fail closed when the bounded table is full. Never evict an active
+                // client's counter: doing so would let that client reset its quota.
+                if (accessRequestRates.size >= MAX_TRACKED_ACCESS_IPS) return false
+                state = AccessRequestRateState(now, 0, now)
+                accessRequestRates[clientIp] = state
+            }
+
+            if (now - state.windowStartedMs >= ACCESS_RATE_WINDOW_MS) {
+                state.windowStartedMs = now
+                state.requests = 0
+            }
+            state.lastSeenMs = now
+            if (state.requests >= MAX_ACCESS_REQUESTS_PER_WINDOW) return false
+            state.requests++
+            return true
+        }
+    }
 
     private fun getPinRate(clientIp: String, now: Long): PinRateState {
         pinRates[clientIp]?.let { existing ->
@@ -529,10 +598,11 @@ class LocalWebServer(private val ctx: Context) {
     private fun clientApprovalStatus(headers: Map<String, String>): String {
         if (!requireApproval) return "approved"
         val cid = readCookie(headers, "kshare_client") ?: return "none"
+        cleanupAccessRecords()
         return when {
-            cid in approvedClients -> "approved"
+            approvedClients.containsKey(cid) -> "approved"
             pendingAccess.containsKey(cid) -> "pending"
-            cid in deniedClients -> "denied"
+            deniedClients.containsKey(cid) -> "denied"
             else -> "none"
         }
     }
@@ -665,8 +735,10 @@ class LocalWebServer(private val ctx: Context) {
                         runCatching { s.shutdownOutput() }
                         return
                     }
+                    val now = System.currentTimeMillis()
+                    cleanupAccessRecords(now)
                     val existingCid = readCookie(headers, "kshare_client")
-                    if (existingCid != null && existingCid in approvedClients) {
+                    if (existingCid != null && approvedClients.containsKey(existingCid)) {
                         sendText(output, "200 OK", "application/json; charset=utf-8", "{\"status\":\"approved\"}")
                         output.flush()
                         runCatching { s.shutdownOutput() }
@@ -676,6 +748,12 @@ class LocalWebServer(private val ctx: Context) {
                         existingCid
                     } else {
                         generateClientId()
+                    }
+                    if (!allowAccessRequest(clientIp, now)) {
+                        sendText(output, "429 Too Many Requests", "application/json; charset=utf-8", "{\"status\":\"rate_limited\"}", extraHeaders = "Retry-After: 60\r\n")
+                        output.flush()
+                        runCatching { s.shutdownOutput() }
+                        return
                     }
                     deniedClients.remove(cid)
                     if (!pendingAccess.containsKey(cid)) {
@@ -1459,6 +1537,14 @@ loadState();
         const val PIN_LOCKOUT_MS = 30_000L
         const val MAX_TRACKED_PIN_IPS = 256
         const val MAX_PENDING_REQUESTS = 20
+        const val MAX_APPROVED_CLIENTS = 100
+        const val MAX_DENIED_CLIENTS = 100
+        const val APPROVED_CLIENT_TTL_MS = 30 * 60 * 1000L
+        const val DENIED_CLIENT_TTL_MS = 5 * 60 * 1000L
+        const val ACCESS_RATE_WINDOW_MS = 60_000L
+        const val MAX_ACCESS_REQUESTS_PER_WINDOW = 5
+        const val MAX_TRACKED_ACCESS_IPS = 256
+        const val ACCESS_RATE_STATE_TTL_MS = 10 * 60 * 1000L
     }
 }
 
