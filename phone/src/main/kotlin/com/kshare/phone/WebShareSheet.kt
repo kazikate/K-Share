@@ -27,8 +27,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -39,7 +41,10 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -119,6 +124,7 @@ fun WebShareSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
                 .padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -199,6 +205,92 @@ fun WebShareSheet(
                 }
             }
 
+            // Gelen tarayıcı erişim istekleri (LocalSend tarzı onay kartları)
+            AnimatedVisibility(visible = state.pendingRequests.isNotEmpty()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = wsTr("Erişim İstekleri", "Access Requests"),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = scheme.primary,
+                        modifier = Modifier.padding(start = 6.dp),
+                    )
+                    state.pendingRequests.forEach { req ->
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = scheme.primaryContainer,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        text = req.clientLabel,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = scheme.onPrimaryContainer,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = wsTr(
+                                            "${req.ip} · Dosyalara erişmek istiyor",
+                                            "${req.ip} · Wants to access files",
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = scheme.onPrimaryContainer.copy(alpha = 0.82f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                FilledTonalIconButton(
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        server.denyRequest(req.id)
+                                    },
+                                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                        containerColor = scheme.errorContainer,
+                                        contentColor = scheme.onErrorContainer,
+                                    ),
+                                    modifier = Modifier.size(38.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Close,
+                                        contentDescription = wsTr("Reddet", "Decline"),
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                                FilledIconButton(
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        server.approveRequest(req.id)
+                                    },
+                                    colors = IconButtonDefaults.filledIconButtonColors(
+                                        containerColor = scheme.primary,
+                                        contentColor = scheme.onPrimary,
+                                    ),
+                                    modifier = Modifier.size(38.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Check,
+                                        contentDescription = wsTr("Kabul et", "Accept"),
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             Spacer(Modifier.height(14.dp))
 
             val url = state.url
@@ -261,16 +353,27 @@ fun WebShareSheet(
                             .fillMaxWidth()
                             .padding(top = 10.dp),
                     ) {
-                        Text(
-                            text = wsTr(
-                                "Yerel HTTPS sertifikası bu cihazda üretilir. Tarayıcı \"Bağlantınız gizli değil\" uyarısı verirse Gelişmiş → Devam et adımını kullan.",
-                                "The local HTTPS certificate is self-signed on this device. If your browser shows a privacy warning, choose Advanced → Proceed.",
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = scheme.onTertiaryContainer,
-                            textAlign = TextAlign.Start,
+                        Column(
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                        )
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = wsTr(
+                                    "Yerel HTTPS sertifikası bu cihazda üretilir. Tarayıcı \"Bağlantınız gizli değil\" uyarısı verirse Gelişmiş → Devam et adımını kullan.",
+                                    "The local HTTPS certificate is self-signed on this device. If your browser shows a privacy warning, choose Advanced → Proceed.",
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = scheme.onTertiaryContainer,
+                                textAlign = TextAlign.Start,
+                            )
+                            state.certFingerprint?.let { fp ->
+                                Text(
+                                    text = "SHA-256: ${fp.take(23)}…",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                    color = scheme.onTertiaryContainer.copy(alpha = 0.85f),
+                                )
+                            }
+                        }
                     }
                 }
             } else {
@@ -302,6 +405,51 @@ fun WebShareSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(topShape)
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            server.setRequireApproval(!state.requireApproval)
+                        },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = wsTr("Erişim onayı iste", "Require approval"),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = scheme.onSurface,
+                            )
+                            Text(
+                                text = if (state.requireApproval) {
+                                    wsTr("Kabul etmedikçe dosyalar görünmez", "Files stay hidden until you accept")
+                                } else {
+                                    wsTr("İstek göndermeden doğrudan erişim açık", "Direct access without approval")
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (state.requireApproval) scheme.primary else scheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = state.requireApproval,
+                            onCheckedChange = null,
+                            thumbContent = {
+                                Icon(
+                                    imageVector = if (state.requireApproval) Icons.Filled.Check else Icons.Filled.Close,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(SwitchDefaults.IconSize),
+                                )
+                            },
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = midShape,
+                    color = scheme.surfaceContainerHigh,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(midShape)
                         .clickable {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             server.setAllowUpload(!state.allowUpload)
