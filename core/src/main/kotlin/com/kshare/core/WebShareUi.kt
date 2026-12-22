@@ -860,9 +860,9 @@ internal fun buildWebShareHtml(httpsEnabled: Boolean): String {
         <svg class="brand-cookie" viewBox="0 0 100 100" width="48" height="48">
           <path fill="currentColor" d="$cookiePath"/>
         </svg>
-        <svg class="brand-glyph" viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2.55" stroke-linecap="round">
-          <path d="M 5.25 8.10 A 7.8 7.8 0 0 1 17.01 6.02"/>
-          <path d="M 18.75 15.90 A 7.8 7.8 0 0 1 6.99 17.98"/>
+        <svg class="brand-glyph" viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="3.35" stroke-linecap="round">
+          <path d="M 4.56 9.29 A 7.92 7.92 0 0 1 15.96 5.14"/>
+          <path d="M 19.44 14.71 A 7.92 7.92 0 0 1 8.04 18.86"/>
           <circle cx="12" cy="12" r="2.35" fill="currentColor" stroke="none"/>
         </svg>
       </div>
