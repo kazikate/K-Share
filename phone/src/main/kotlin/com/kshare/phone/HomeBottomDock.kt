@@ -12,6 +12,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -50,8 +52,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -71,6 +75,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.kshare.core.Tab
 import dev.chrisbanes.haze.HazeState
+import kotlinx.coroutines.delay
 
 private data class DockMenuAction(
     val label: String,
@@ -95,6 +100,8 @@ internal fun HomeBottomDock(
     onPickFiles: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val motion = MaterialTheme.motionScheme
+
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
@@ -134,20 +141,17 @@ internal fun HomeBottomDock(
         val collapsedGroupW = toolbarW + gap + fabCollapsed
         val expandedGroupW = toolbarW + gap + fabExpandedW
 
-        // Kapalıyken her DPI'da tam ortalı.
         val collapsedStart = ((maxWidth - collapsedGroupW) / 2f).coerceAtLeast(sidePad)
-        // Açıldığında sağa doğru genişler; sadece sağdan taşacaksa taşma miktarı kadar sola esner.
         val maxExpandedStart = (maxWidth - sidePad - expandedGroupW).coerceAtLeast(sidePad)
         val expandedStart = minOf(collapsedStart, maxExpandedStart)
 
         val fabExpanded = cancelVisible || fabMenuOpen
         val startPad by animateDpAsState(
             targetValue = if (fabExpanded) expandedStart else collapsedStart,
-            animationSpec = spring(dampingRatio = 1f, stiffness = 500f),
+            animationSpec = motion.fastSpatialSpec(),
             label = "dockStartPad",
         )
 
-        // Piller her zaman genişlemiş İptal butonunun sağ kenarına kilitlidir (kapanırken kaymaz).
         val menuEndMargin = (maxWidth - (expandedStart + expandedGroupW)).coerceAtLeast(sidePad)
 
         val menuItems = listOf(
@@ -193,24 +197,35 @@ internal fun HomeBottomDock(
             ) {
                 menuItems.forEachIndexed { idx, item ->
                     val reverseIdx = menuItems.lastIndex - idx
+                    var itemVisible by remember { mutableStateOf(false) }
+
+                    LaunchedEffect(fabMenuOpen) {
+                        val delayMs = if (fabMenuOpen) reverseIdx * 28L else idx * 24L
+                        if (delayMs > 0L) delay(delayMs)
+                        itemVisible = fabMenuOpen
+                    }
+
                     AnimatedVisibility(
-                        visible = fabMenuOpen,
-                        enter = scaleIn(
-                            animationSpec = spring(dampingRatio = 0.72f, stiffness = 460f),
-                            initialScale = 0.80f,
-                            transformOrigin = TransformOrigin(1f, 1f),
+                        visible = itemVisible,
+                        enter = slideInVertically(
+                            animationSpec = motion.fastSpatialSpec(),
+                            initialOffsetY = { it / 2 },
+                        ) + scaleIn(
+                            animationSpec = motion.fastSpatialSpec(),
+                            initialScale = 0.78f,
+                            transformOrigin = TransformOrigin(1f, 0.85f),
                         ) + fadeIn(
-                            animationSpec = tween(
-                                durationMillis = 160,
-                                delayMillis = reverseIdx * 20,
-                            ),
+                            animationSpec = motion.fastEffectsSpec(),
                         ),
-                        exit = scaleOut(
-                            animationSpec = tween(durationMillis = 120),
-                            targetScale = 0.86f,
-                            transformOrigin = TransformOrigin(1f, 1f),
+                        exit = slideOutVertically(
+                            animationSpec = motion.fastSpatialSpec(),
+                            targetOffsetY = { it / 2 },
+                        ) + scaleOut(
+                            animationSpec = motion.fastSpatialSpec(),
+                            targetScale = 0.78f,
+                            transformOrigin = TransformOrigin(1f, 0.85f),
                         ) + fadeOut(
-                            animationSpec = tween(durationMillis = 100),
+                            animationSpec = motion.fastEffectsSpec(),
                         ),
                     ) {
                         DockMenuPill(
@@ -315,24 +330,24 @@ private fun ExtendedActionFab(
 
     val scale by animateFloatAsState(
         targetValue = if (pressed) 0.90f else 1f,
-        animationSpec = spring(dampingRatio = 0.5f, stiffness = 440f),
+        animationSpec = motion.fastSpatialSpec(),
         label = "fabScale",
     )
     val corner by animateDpAsState(
         targetValue = if (expanded) 20.dp else 33.dp,
-        animationSpec = spring(dampingRatio = 1f, stiffness = 500f),
+        animationSpec = motion.fastSpatialSpec(),
         label = "fabCorner",
     )
     val width by animateDpAsState(
         targetValue = if (expanded) expandedWidth else 66.dp,
-        animationSpec = spring(dampingRatio = 1f, stiffness = 500f),
+        animationSpec = motion.fastSpatialSpec(),
         label = "fabWidth",
     )
     val labelAlpha by animateFloatAsState(
         targetValue = if (expanded) 1f else 0f,
         animationSpec = tween(
-            durationMillis = if (expanded) 180 else 80,
-            delayMillis = if (expanded) 70 else 0,
+            durationMillis = if (expanded) 180 else 140,
+            delayMillis = if (expanded) 60 else 0,
         ),
         label = "fabLabelAlpha",
     )
@@ -348,7 +363,7 @@ private fun ExtendedActionFab(
     )
     val rot by animateFloatAsState(
         targetValue = if (expanded) 45f else 0f,
-        animationSpec = spring(dampingRatio = 0.8f, stiffness = 450f),
+        animationSpec = motion.fastSpatialSpec(),
         label = "fabRot",
     )
 
