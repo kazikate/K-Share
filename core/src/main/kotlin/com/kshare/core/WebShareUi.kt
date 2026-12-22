@@ -1,6 +1,55 @@
 package com.kshare.core
 
 import java.util.Locale
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
+
+private val COOKIE_BADGE_PATH: String by lazy { buildCookieBadgePath(lobes = 9, rMax = 48.5, rMin = 41.0) }
+
+private fun buildCookieBadgePath(
+    lobes: Int,
+    rMax: Double,
+    rMin: Double,
+): String {
+    val cx = 50.0
+    val cy = 50.0
+    val halfStep = PI / lobes
+    val handleMax = rMax * halfStep * 0.44
+    val handleMin = rMin * halfStep * 0.44
+
+    fun pt(r: Double, a: Double): Pair<Double, Double> = (cx + r * cos(a)) to (cy + r * sin(a))
+    fun tan(a: Double): Pair<Double, Double> = -sin(a) to cos(a)
+    fun fmt(v: Double): String = String.format(Locale.US, "%.2f", v)
+
+    val sb = StringBuilder()
+    for (i in 0 until lobes) {
+        val a0 = -PI / 2.0 + i * 2.0 * halfStep
+        val a1 = a0 + halfStep
+        val a2 = a0 + 2.0 * halfStep
+
+        val (x0, y0) = pt(rMax, a0)
+        val (tx0, ty0) = tan(a0)
+        val (x1, y1) = pt(rMin, a1)
+        val (tx1, ty1) = tan(a1)
+        val (x2, y2) = pt(rMax, a2)
+        val (tx2, ty2) = tan(a2)
+
+        if (i == 0) {
+            sb.append("M ").append(fmt(x0)).append(' ').append(fmt(y0))
+        }
+        sb.append(" C ")
+            .append(fmt(x0 + tx0 * handleMax)).append(' ').append(fmt(y0 + ty0 * handleMax)).append(", ")
+            .append(fmt(x1 - tx1 * handleMin)).append(' ').append(fmt(y1 - ty1 * handleMin)).append(", ")
+            .append(fmt(x1)).append(' ').append(fmt(y1))
+        sb.append(" C ")
+            .append(fmt(x1 + tx1 * handleMin)).append(' ').append(fmt(y1 + ty1 * handleMin)).append(", ")
+            .append(fmt(x2 - tx2 * handleMax)).append(' ').append(fmt(y2 - ty2 * handleMax)).append(", ")
+            .append(fmt(x2)).append(' ').append(fmt(y2))
+    }
+    sb.append(" Z")
+    return sb.toString()
+}
 
 internal fun buildWebShareHtml(httpsEnabled: Boolean): String {
     val isTr = Locale.getDefault().language == "tr"
@@ -41,6 +90,7 @@ internal fun buildWebShareHtml(httpsEnabled: Boolean): String {
     val themeToggleTitle = if (isTr) "Temayı değiştir" else "Toggle theme"
     val filesCountLabel = if (isTr) "dosya" else "files"
     val fileCountSingle = if (isTr) "dosya" else "file"
+    val cookiePath = COOKIE_BADGE_PATH
 
     return """
 <!doctype html>
@@ -65,6 +115,14 @@ internal fun buildWebShareHtml(httpsEnabled: Boolean): String {
   :root,
   [data-theme="light"] {
     color-scheme: light;
+    /* Eşmerkezli (Concentric) Köşe Sistemi: R_iç = R_dış - padding */
+    --r-card: 36px;
+    --pad-card: 14px;
+    --r-inner: calc(var(--r-card) - var(--pad-card)); /* 22px */
+    --pad-item: 10px;
+    --r-deep: calc(var(--r-inner) - var(--pad-item)); /* 12px */
+    --r-mid: 8px;
+
     --bg: #f7f4fc;
     --surface-low: #f1ecf9;
     --surface: #ffffff;
@@ -156,14 +214,14 @@ internal fun buildWebShareHtml(httpsEnabled: Boolean): String {
   .brand-group {
     display: flex;
     align-items: center;
-    gap: 12px;
+    gap: 13px;
     min-width: 0;
   }
 
   .brand-badge {
     position: relative;
-    width: 46px;
-    height: 46px;
+    width: 48px;
+    height: 48px;
     flex-shrink: 0;
     display: flex;
     align-items: center;
@@ -174,7 +232,8 @@ internal fun buildWebShareHtml(httpsEnabled: Boolean): String {
     position: absolute;
     inset: 0;
     color: var(--primary-container);
-    animation: slowSpin 28s linear infinite;
+    animation: slowSpin 14s linear infinite;
+    will-change: transform;
   }
 
   .brand-glyph {
@@ -260,12 +319,12 @@ internal fun buildWebShareHtml(httpsEnabled: Boolean): String {
   [data-theme="dark"] .icon-moon { display: none; }
   [data-theme="light"] .icon-sun { display: none; }
 
-  /* Uygulamada Aç Banner */
+  /* Uygulamada Aç Banner (26px dış - 10px padding = 16px iç buton yarıçapı) */
   .app-banner {
     background: var(--primary-container);
     color: var(--on-primary-container);
-    border-radius: 24px;
-    padding: 12px 16px;
+    border-radius: 26px;
+    padding: 10px 10px 10px 18px;
     display: none;
     align-items: center;
     justify-content: space-between;
@@ -315,12 +374,12 @@ internal fun buildWebShareHtml(httpsEnabled: Boolean): String {
   .card {
     background: var(--surface);
     border: 1px solid var(--outline);
-    border-radius: 30px;
-    padding: 20px;
+    border-radius: var(--r-card);
+    padding: var(--pad-card);
     box-shadow: var(--shadow);
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: 12px;
     transition: background-color 220ms ease, border-color 220ms ease;
   }
 
@@ -330,6 +389,7 @@ internal fun buildWebShareHtml(httpsEnabled: Boolean): String {
     justify-content: space-between;
     gap: 10px;
     flex-wrap: wrap;
+    padding: 4px 6px 2px;
   }
 
   .card-title-group {
@@ -395,17 +455,12 @@ internal fun buildWebShareHtml(httpsEnabled: Boolean): String {
     color: var(--on-secondary-container);
   }
 
-  .btn.subtle {
-    background: var(--surface-high);
-    color: var(--text);
-  }
-
   .btn.sm {
-    padding: 7px 13px;
+    padding: 8px 14px;
     font-size: 12px;
   }
 
-  /* Gruplanmış (Segmented) Dosya Listesi */
+  /* Gruplanmış (Segmented) Dosya Listesi - Tam Eşmerkezli */
   .files-list {
     display: flex;
     flex-direction: column;
@@ -415,27 +470,26 @@ internal fun buildWebShareHtml(httpsEnabled: Boolean): String {
   .file-item {
     background: var(--surface-low);
     border: 1px solid var(--outline);
-    border-radius: 8px;
-    padding: 14px 16px;
+    border-radius: var(--r-mid);
+    padding: var(--pad-item);
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: 10px;
     transition: background-color 180ms ease, border-radius 240ms cubic-bezier(0.34, 1.56, 0.64, 1);
   }
 
   .file-item:first-child {
-    border-top-left-radius: 24px;
-    border-top-right-radius: 24px;
+    border-top-left-radius: var(--r-inner);
+    border-top-right-radius: var(--r-inner);
   }
 
   .file-item:last-child {
-    border-bottom-left-radius: 24px;
-    border-bottom-right-radius: 24px;
+    border-bottom-left-radius: var(--r-inner);
+    border-bottom-right-radius: var(--r-inner);
   }
 
   .file-item:hover {
     background: var(--surface-high);
-    border-radius: 18px;
   }
 
   .file-row {
@@ -447,7 +501,7 @@ internal fun buildWebShareHtml(httpsEnabled: Boolean): String {
   .ext-badge {
     width: 42px;
     height: 42px;
-    border-radius: 14px;
+    border-radius: var(--r-deep);
     background: var(--primary-container);
     color: var(--on-primary-container);
     display: flex;
@@ -484,12 +538,12 @@ internal fun buildWebShareHtml(httpsEnabled: Boolean): String {
     margin-top: 2px;
   }
 
-  /* Medya Önizlemeleri */
+  /* Medya Önizlemeleri - .file-item içinde 10px padding -> 12px köşe */
   .media-img {
     width: 100%;
     max-height: 360px;
     object-fit: contain;
-    border-radius: 18px;
+    border-radius: var(--r-deep);
     background: rgba(0, 0, 0, 0.25);
     cursor: zoom-in;
     display: block;
@@ -498,7 +552,7 @@ internal fun buildWebShareHtml(httpsEnabled: Boolean): String {
   .media-vid {
     width: 100%;
     max-height: 360px;
-    border-radius: 18px;
+    border-radius: var(--r-deep);
     background: #000;
     display: block;
   }
@@ -506,14 +560,14 @@ internal fun buildWebShareHtml(httpsEnabled: Boolean): String {
   .media-aud {
     width: 100%;
     height: 42px;
-    border-radius: 999px;
+    border-radius: var(--r-deep);
   }
 
   .preview-box {
     background: var(--surface);
     border: 1px solid var(--outline);
-    border-radius: 18px;
-    padding: 12px 14px;
+    border-radius: var(--r-deep);
+    padding: 10px 12px;
     display: flex;
     flex-direction: column;
     gap: 10px;
@@ -538,7 +592,7 @@ internal fun buildWebShareHtml(httpsEnabled: Boolean): String {
   /* Boş Durum */
   .empty-box {
     background: var(--surface-low);
-    border-radius: 24px;
+    border-radius: var(--r-inner);
     padding: 32px 20px;
     text-align: center;
     color: var(--muted);
@@ -553,7 +607,7 @@ internal fun buildWebShareHtml(httpsEnabled: Boolean): String {
   .empty-icon {
     width: 52px;
     height: 52px;
-    border-radius: 18px;
+    border-radius: 16px;
     background: var(--secondary-container);
     color: var(--on-secondary-container);
     display: flex;
@@ -561,12 +615,12 @@ internal fun buildWebShareHtml(httpsEnabled: Boolean): String {
     justify-content: center;
   }
 
-  /* Yükleme Alanı */
+  /* Yükleme Alanı - .card içinde 14px padding -> 22px köşe */
   .drop-zone {
     background: var(--surface-low);
     border: 2px dashed var(--outline-strong);
-    border-radius: 24px;
-    padding: 28px 18px;
+    border-radius: var(--r-inner);
+    padding: 26px 18px;
     text-align: center;
     cursor: pointer;
     display: flex;
@@ -591,7 +645,7 @@ internal fun buildWebShareHtml(httpsEnabled: Boolean): String {
   .drop-icon {
     width: 48px;
     height: 48px;
-    border-radius: 16px;
+    border-radius: 14px;
     background: var(--primary-container);
     color: var(--on-primary-container);
     display: flex;
@@ -612,11 +666,11 @@ internal fun buildWebShareHtml(httpsEnabled: Boolean): String {
     line-height: 1.4;
   }
 
-  /* İlerleme Çubuğu */
+  /* İlerleme Çubuğu - .card içinde 14px padding -> 22px köşe */
   .prog-card {
     background: var(--surface-low);
     border: 1px solid var(--outline);
-    border-radius: 20px;
+    border-radius: var(--r-inner);
     padding: 12px 14px;
     display: none;
     flex-direction: column;
@@ -664,7 +718,7 @@ internal fun buildWebShareHtml(httpsEnabled: Boolean): String {
     font-size: 12px;
     font-weight: 700;
     color: var(--muted);
-    padding-left: 4px;
+    padding-left: 6px;
     margin-top: 2px;
   }
 
@@ -680,7 +734,7 @@ internal fun buildWebShareHtml(httpsEnabled: Boolean): String {
     min-width: 0;
     background: var(--surface-low);
     border: 1.5px solid var(--outline);
-    border-radius: 20px;
+    border-radius: var(--r-inner);
     padding: 11px 16px;
     color: var(--text);
     font-size: 14px;
@@ -705,7 +759,7 @@ internal fun buildWebShareHtml(httpsEnabled: Boolean): String {
     font-weight: 500;
     color: var(--primary);
     min-height: 18px;
-    padding-left: 4px;
+    padding-left: 6px;
   }
 
   .err-msg {
@@ -713,6 +767,7 @@ internal fun buildWebShareHtml(httpsEnabled: Boolean): String {
     font-weight: 500;
     color: var(--error);
     min-height: 18px;
+    padding-left: 6px;
   }
 
   /* Yükleniyor Halkası */
@@ -751,8 +806,8 @@ internal fun buildWebShareHtml(httpsEnabled: Boolean): String {
   .drop-overlay-inner {
     border: 2.5px dashed var(--primary);
     background: var(--surface);
-    border-radius: 36px;
-    padding: 44px 36px;
+    border-radius: var(--r-card);
+    padding: 40px 32px;
     text-align: center;
     max-width: 420px;
     width: 100%;
@@ -791,7 +846,7 @@ internal fun buildWebShareHtml(httpsEnabled: Boolean): String {
   .lightbox img {
     max-width: 100%;
     max-height: 100%;
-    border-radius: 18px;
+    border-radius: var(--r-inner);
     object-fit: contain;
     box-shadow: 0 12px 48px rgba(0, 0, 0, 0.55);
   }
@@ -802,13 +857,13 @@ internal fun buildWebShareHtml(httpsEnabled: Boolean): String {
   <header class="topbar">
     <div class="brand-group">
       <div class="brand-badge" aria-hidden="true">
-        <svg class="brand-cookie" viewBox="0 0 100 100" width="46" height="46">
-          <path fill="currentColor" d="M50 3 C57 3 61 9 68 8 C75 7 82 11 84 18 C86 25 92 28 95 35 C98 42 95 49 97 56 C99 63 94 70 88 74 C82 78 81 85 75 90 C69 95 62 93 55 96 C48 99 41 96 35 93 C29 90 22 91 17 85 C12 79 13 72 8 66 C3 60 5 52 3 45 C1 38 6 31 11 26 C16 21 17 14 23 10 C29 6 36 8 42 5 C45 3.6 47.5 3 50 3 Z"/>
+        <svg class="brand-cookie" viewBox="0 0 100 100" width="48" height="48">
+          <path fill="currentColor" d="$cookiePath"/>
         </svg>
-        <svg class="brand-glyph" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round">
-          <path d="M5.5 9.5 A7 7 0 0 1 15.5 6.5"/>
-          <path d="M18.5 14.5 A7 7 0 0 1 8.5 17.5"/>
-          <circle cx="12" cy="12" r="1.8" fill="currentColor" stroke="none"/>
+        <svg class="brand-glyph" viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2.55" stroke-linecap="round">
+          <path d="M 5.25 8.10 A 7.8 7.8 0 0 1 17.01 6.02"/>
+          <path d="M 18.75 15.90 A 7.8 7.8 0 0 1 6.99 17.98"/>
+          <circle cx="12" cy="12" r="2.35" fill="currentColor" stroke="none"/>
         </svg>
       </div>
       <div class="brand-text">
@@ -844,7 +899,7 @@ internal fun buildWebShareHtml(httpsEnabled: Boolean): String {
       <div class="card-hdr">
         <div class="card-title">$pinTitle</div>
       </div>
-      <div style="color:var(--muted);font-size:13px;line-height:1.45">$pinHint</div>
+      <div style="color:var(--muted);font-size:13px;line-height:1.45;padding:0 6px">$pinHint</div>
       <div class="txt-box">
         <input type="tel" maxlength="4" id="pinInput" class="pin-in" placeholder="••••" autocomplete="one-time-code">
         <button class="btn" id="pinBtn" type="button">$pinBtn</button>
@@ -924,7 +979,7 @@ internal fun buildWebShareHtml(httpsEnabled: Boolean): String {
 
 <div class="drop-overlay" id="dropOverlay">
   <div class="drop-overlay-inner">
-    <div class="drop-icon" style="width:64px;height:64px;border-radius:22px">
+    <div class="drop-icon" style="width:64px;height:64px;border-radius:20px">
       <svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
         <path d="M12 16V4"/>
         <path d="m7 9 5-5 5 5"/>
@@ -941,7 +996,6 @@ internal fun buildWebShareHtml(httpsEnabled: Boolean): String {
 const BASE = location.pathname.endsWith('/') ? location.pathname : (location.pathname + '/');
 document.getElementById('zipBtn').href = BASE + 'all.zip';
 
-// Tema geçişi ve meta theme-color eşitleme
 function applyTheme(theme) {
   document.documentElement.setAttribute('data-theme', theme);
   const meta = document.querySelector('meta[name="theme-color"]');
@@ -956,7 +1010,6 @@ document.getElementById('themeToggle').onclick = function() {
   try { localStorage.setItem('kshare_theme', next); } catch (e) {}
 };
 
-// Android cihazlarda K-Share yüklüyse uygulamaya geçiş + web fallback
 if (/Android/i.test(navigator.userAgent)) {
   const params = new URLSearchParams(location.search);
   const cleanUrl = location.origin + location.pathname + location.hash;
@@ -1267,7 +1320,6 @@ dropZone.ondrop = function(e) {
   if (uploadAllowed && e.dataTransfer.files.length) uploadFiles(e.dataTransfer.files);
 };
 
-// Masaüstü tam pencere sürükle-bırak desteği
 let dragDepth = 0;
 window.addEventListener('dragenter', function(e) {
   if (!uploadAllowed) return;
@@ -1297,7 +1349,6 @@ window.addEventListener('drop', function(e) {
   }
 });
 
-// Masaüstü Ctrl+V ile panodaki görsel/dosyayı doğrudan gönderme
 window.addEventListener('paste', function(e) {
   if (!uploadAllowed) return;
   const tag = (document.activeElement && document.activeElement.tagName || '').toLowerCase();
