@@ -23,26 +23,39 @@ internal object DeviceIdentity {
     private const val KEY_ALIAS = "kshare_device_identity_v1"
     private const val SIGN_ALGO = "SHA256withECDSA"
 
+    @Volatile private var cachedEntry: KeyStore.PrivateKeyEntry? = null
+    @Volatile private var cachedPubBase64: String? = null
+
     @Synchronized
-    private fun ensureKeyEntry(): KeyStore.PrivateKeyEntry? = runCatching {
-        val ks = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
-        val existing = ks.getEntry(KEY_ALIAS, null) as? KeyStore.PrivateKeyEntry
-        if (existing != null) return@runCatching existing
+    private fun ensureKeyEntry(): KeyStore.PrivateKeyEntry? {
+        cachedEntry?.let { return it }
+        return runCatching {
+            val ks = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
+            val existing = ks.getEntry(KEY_ALIAS, null) as? KeyStore.PrivateKeyEntry
+            val entry = if (existing != null) {
+                existing
+            } else {
+                val kpg = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, KEYSTORE_PROVIDER)
+                val spec = KeyGenParameterSpec.Builder(KEY_ALIAS, KeyProperties.PURPOSE_SIGN)
+                    .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
+                    .setDigests(KeyProperties.DIGEST_SHA256)
+                    .build()
+                kpg.initialize(spec)
+                kpg.generateKeyPair()
+                ks.getEntry(KEY_ALIAS, null) as? KeyStore.PrivateKeyEntry
+            }
+            cachedEntry = entry
+            entry
+        }.getOrNull()
+    }
 
-        val kpg = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, KEYSTORE_PROVIDER)
-        val spec = KeyGenParameterSpec.Builder(KEY_ALIAS, KeyProperties.PURPOSE_SIGN)
-            .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
-            .setDigests(KeyProperties.DIGEST_SHA256)
-            .build()
-        kpg.initialize(spec)
-        kpg.generateKeyPair()
-        ks.getEntry(KEY_ALIAS, null) as? KeyStore.PrivateKeyEntry
-    }.getOrNull()
-
-    fun publicKeyBase64(): String? = runCatching {
-        val cert = ensureKeyEntry()?.certificate ?: return@runCatching null
-        Base64.getEncoder().encodeToString(cert.publicKey.encoded)
-    }.getOrNull()
+    fun publicKeyBase64(): String? {
+        cachedPubBase64?.let { return it }
+        return runCatching {
+            val cert = ensureKeyEntry()?.certificate ?: return@runCatching null
+            Base64.getEncoder().encodeToString(cert.publicKey.encoded).also { cachedPubBase64 = it }
+        }.getOrNull()
+    }
 
     fun sign(message: String): String? = runCatching {
         val priv = ensureKeyEntry()?.privateKey ?: return@runCatching null
@@ -80,6 +93,7 @@ object TrustedKeyStore {
 
     private val pendingTrust = ConcurrentHashMap<String, String>()
     private val listeners = CopyOnWriteArraySet<() -> Unit>()
+    @Volatile private var cachedMap: Map<String, TrustedPeerRecord>? = null
 
     fun addListener(listener: () -> Unit) {
         listeners.add(listener)
@@ -131,7 +145,9 @@ object TrustedKeyStore {
         }
     }
 
+    @Synchronized
     private fun loadMap(ctx: Context): Map<String, TrustedPeerRecord> {
+        cachedMap?.let { return it }
         val prefs = ctx.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val raw = prefs.getStringSet(KEY_ENTRIES, emptySet()).orEmpty()
         val map = LinkedHashMap<String, TrustedPeerRecord>()
@@ -145,12 +161,16 @@ object TrustedKeyStore {
                 map[id] = TrustedPeerRecord(id, name.ifEmpty { id }, pub)
             }
         }
+        cachedMap = map
         return map
     }
 
+    @Synchronized
     private fun saveMap(ctx: Context, map: Map<String, TrustedPeerRecord>) {
+        val copy = LinkedHashMap(map)
+        cachedMap = copy
         val prefs = ctx.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val encoded = map.values.map { r -> "${r.deviceId}$SEP${r.name}$SEP${r.publicKey}" }.toSet()
+        val encoded = copy.values.map { r -> "${r.deviceId}$SEP${r.name}$SEP${r.publicKey}" }.toSet()
         prefs.edit().putStringSet(KEY_ENTRIES, encoded).apply()
     }
 }
