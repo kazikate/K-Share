@@ -39,6 +39,10 @@ class AppSettings(context: Context) {
     var keepScreenOn by mutableStateOf(prefs.getBoolean(KEY_KEEP_ON, true))
         private set
 
+    /** İsteğe bağlı aktarım istatistikleri (varsayılan kapalı). */
+    var statsEnabled by mutableStateOf(prefs.getBoolean(KEY_STATS_ENABLED, false))
+        private set
+
     /** Ayarlar listesinde gösterilen kriptografik olarak sabitlenmiş güvenilir cihazlar. */
     var trustedDevices by mutableStateOf(formatTrustedLabels(TrustedKeyStore.listAll(appCtx)))
         private set
@@ -82,6 +86,11 @@ class AppSettings(context: Context) {
     fun updateKeepScreenOn(value: Boolean) {
         keepScreenOn = value
         prefs.edit().putBoolean(KEY_KEEP_ON, value).apply()
+    }
+
+    fun updateStatsEnabled(value: Boolean) {
+        statsEnabled = value
+        prefs.edit().putBoolean(KEY_STATS_ENABLED, value).apply()
     }
 
     fun updateInstallerMode(value: Int) {
@@ -148,6 +157,7 @@ class AppSettings(context: Context) {
         private const val KEY_AMOLED = "amoled_black"
         private const val KEY_AUTO_ACCEPT = "auto_accept"
         private const val KEY_KEEP_ON = "keep_screen_on"
+        private const val KEY_STATS_ENABLED = "stats_enabled"
         private const val KEY_INSTALLER_MODE = "installer_mode"
         private const val KEY_BYPASS_BACKEND = "bypass_backend"
     }
