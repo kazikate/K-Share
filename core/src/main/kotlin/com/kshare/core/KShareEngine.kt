@@ -97,13 +97,16 @@ private class ItemCancelledException : Exception()
 
 /**
  * Quick Share tarzı aktarım motoru.
- * Cihaz keşfi hem Google Nearby Connections hem de yerel ağ (mDNS + UDP Broadcast) üzerinden yapılır;
- * aynı cihaz [myDeviceId] üzerinden tekilleştirilir. Bağlantıda öncelikle doğrudan LAN (ECDH + AES-256-GCM)
- * denenir, başarısız olursa otomatik olarak Nearby Connections yoluna geçilir.
- * V3E protokolü ile parçalı (512 KB) aktarım, kesilen aktarımı kaldığı yerden devam ettirme (Transfer Resume),
- * canlı Duraklat/Devam Et ve uçtan uca SHA-256 bütünlük doğrulaması destekler.
+ * Cihaz keşfi Google Nearby Connections, yerel ağ (mDNS + UDP Broadcast) ve WebRTC P2P (tarayıcılar)
+ * üzerinden paralel yapılır.
  */
-class KShareEngine(context: Context, var deviceName: String) {
+class KShareEngine(context: Context, deviceName: String) {
+
+    var deviceName: String = deviceName
+        set(value) {
+            field = value
+            if (webRtcTouched) webRtcEngine.updateDeviceName(value)
+        }
 
     private val app = context.applicationContext
     private val prefs = app.getSharedPreferences("kshare", 0)
@@ -142,6 +145,84 @@ class KShareEngine(context: Context, var deviceName: String) {
     }
     private var lanTouched = false
 
+    private var webRtcTouched = false
+    @Volatile private var webSessionActive = false
+    private val webPeers = HashMap<String, WebP2pPeer>()
+
+    private val webRtcEngine by lazy {
+        WebRtcP2pEngine(
+            context = app,
+            saver = saver,
+            cb = object : WebRtcP2pCallbacks {
+                override fun onPeersChanged(peers: List<WebP2pPeer>) {
+                    scope.launch { onWebPeersChanged(peers) }
+                }
+
+                override fun onIncomingOffer(offer: WebP2pIncomingOffer) {
+                    scope.launch { onWebIncomingOffer(offer) }
+                }
+
+                override fun onTransferStarted(sending: Boolean) {
+                    scope.launch { onWebTransferStarted(sending) }
+                }
+
+                override fun onTransferItemAdded(item: TransferItem) {
+                    scope.launch {
+                        _state.update { s ->
+                            if (s.transfers.any { it.id == item.id }) s
+                            else s.copy(transfers = s.transfers + item)
+                        }
+                    }
+                }
+
+                override fun onTransferItemProgress(id: Long, done: Long, total: Long) {
+                    scope.launch {
+                        updateItem(id) { it.copy(done = done, total = if (total > 0) total else it.total) }
+                    }
+                }
+
+                override fun onTransferItemCompleted(id: Long, name: String, size: Long, uri: String?, sending: Boolean) {
+                    scope.launch {
+                        _state.update { s ->
+                            val updatedTransfers = s.transfers.map {
+                                if (it.id == id) it.copy(done = size, total = size, finished = true, uri = uri) else it
+                            }
+                            val updatedReceived = if (!sending && uri != null) {
+                                listOf(ReceivedFile(name, uri, System.currentTimeMillis())) + s.received
+                            } else {
+                                s.received
+                            }
+                            s.copy(transfers = updatedTransfers, received = updatedReceived)
+                        }
+                    }
+                }
+
+                override fun onTransferAllSent(count: Int) {
+                    scope.launch {
+                        webSessionActive = false
+                        _state.update { it.copy(stage = Stage.Done, sentCount = count, paused = false) }
+                    }
+                }
+
+                override fun onTransferEnded(remoteCancel: Boolean, error: String?) {
+                    scope.launch {
+                        val wasSending = sending
+                        val wasReceiving = receiving
+                        webSessionActive = false
+                        val msg = if (remoteCancel) app.getString(R.string.core_err_remote_canceled) else error
+                        when {
+                            wasSending -> recoverDiscovery(msg)
+                            wasReceiving -> {
+                                if (msg != null) fail(msg)
+                                recoverReceiving(startGen, preserveError = true)
+                            }
+                        }
+                    }
+                }
+            },
+        )
+    }
+
     private val _state = MutableStateFlow(ShareState())
     val state: StateFlow<ShareState> = _state.asStateFlow()
 
@@ -155,7 +236,7 @@ class KShareEngine(context: Context, var deviceName: String) {
     private val incomingFiles = HashMap<Long, Payload>()
     private val outgoing = HashSet<Long>()
 
-    // Nearby + LAN birleşik cihaz tablosu (anahtar: deviceId)
+    // Nearby + LAN + WebRTC birleşik cihaz tablosu (anahtar: deviceId)
     private val peerOrder = LinkedHashSet<String>()
     private val nearbyPeers = HashMap<String, NearbyPeerInfo>()
     private val endpointToDeviceId = HashMap<String, String>()
@@ -247,9 +328,11 @@ class KShareEngine(context: Context, var deviceName: String) {
         val merged = peerOrder.mapNotNull { devId ->
             val lan = lanPeers[devId]
             val nb = nearbyPeers[devId]
+            val web = webPeers[devId]
             when {
                 lan != null -> Peer(devId, lan.name, lan.isWatch)
                 nb != null -> Peer(devId, nb.name, nb.isWatch)
+                web != null -> Peer(devId, web.name, isWatch = false)
                 else -> null
             }
         }
@@ -270,11 +353,79 @@ class KShareEngine(context: Context, var deviceName: String) {
 
     private fun onLanPeerLost(deviceId: String) {
         lanPeers.remove(deviceId)
-        if (deviceId !in nearbyPeers) {
+        if (deviceId !in nearbyPeers && deviceId !in webPeers) {
             peerOrder.remove(deviceId)
         }
         if (_state.value.stage == Stage.Discovering) {
             publishPeers()
+        }
+    }
+
+    private fun onWebPeersChanged(list: List<WebP2pPeer>) {
+        val nextKeys = HashSet<String>()
+        val nextMap = HashMap<String, WebP2pPeer>()
+        for (p in list) {
+            val key = "$WEB_PEER_PREFIX${p.peerId}"
+            nextKeys.add(key)
+            nextMap[key] = p
+        }
+        val removedKeys = webPeers.keys.filter { it !in nextKeys }
+        removedKeys.forEach { key ->
+            webPeers.remove(key)
+            if (key !in lanPeers && key !in nearbyPeers) {
+                peerOrder.remove(key)
+            }
+        }
+        nextMap.forEach { (key, p) ->
+            webPeers[key] = p
+            peerOrder.add(key)
+        }
+        if (sending && (_state.value.stage == Stage.Discovering || _state.value.stage == Stage.Idle)) {
+            if (_state.value.stage == Stage.Idle && nextMap.isNotEmpty()) {
+                _state.update { it.copy(stage = Stage.Discovering) }
+            }
+            publishPeers()
+        }
+    }
+
+    private fun onWebIncomingOffer(offer: WebP2pIncomingOffer) {
+        if (!receiving || lanSessionActive || activeEndpoint != null || webSessionActive || _state.value.incoming != null) {
+            webRtcEngine.respondIncoming(offer.transferId, accept = false)
+            return
+        }
+        _state.update {
+            it.copy(
+                incoming = IncomingRequest(
+                    endpointId = "$WEB_ENDPOINT_PREFIX${offer.transferId}",
+                    name = offer.senderName,
+                    code = offer.code,
+                    deviceId = "$WEB_PEER_PREFIX${offer.peerId}",
+                ),
+            )
+        }
+    }
+
+    private fun onWebTransferStarted(isSending: Boolean) {
+        webSessionActive = true
+        discoveryRefreshJob?.cancel()
+        discoveryRefreshJob = null
+        if (nearbyTouched) {
+            client.stopDiscovery()
+            client.stopAdvertising()
+        }
+        if (lanTouched) lanDiscovery.stopAll()
+        transferPaused = false
+        _state.update {
+            it.copy(
+                stage = Stage.Transferring,
+                incoming = null,
+                outgoingCode = null,
+                peers = emptyList(),
+                error = null,
+                linkQuality = 3,
+                paused = false,
+                transfers = emptyList(),
+            )
         }
     }
 
@@ -348,10 +499,6 @@ class KShareEngine(context: Context, var deviceName: String) {
         }
     }
 
-    /**
-     * Göndericide kesilme/hata sonrası eski bağlantıları kapatıp hem LAN hem Nearby
-     * keşfini temiz bir şekilde yeniden başlatır.
-     */
     private fun recoverDiscovery(errorMsg: String? = null) {
         if (!sending) return
         val savedError = errorMsg
@@ -361,10 +508,6 @@ class KShareEngine(context: Context, var deviceName: String) {
         }
     }
 
-    /**
-     * Alıcıda kesilme veya aktarım bitimi sonrası takılı kalmayı önlemek için
-     * hem LAN hem Nearby duyurusunu hata mesajını koruyarak yeniden başlatır.
-     */
     private fun recoverReceiving(gen: Int, endpointToDisconnect: String? = null, preserveError: Boolean = true) {
         scope.launch {
             delay(DISCONNECT_SETTLE_MS)
@@ -393,7 +536,7 @@ class KShareEngine(context: Context, var deviceName: String) {
     }
 
     fun pauseTransfer() {
-        if (_state.value.stage != Stage.Transferring || transferPaused) return
+        if (_state.value.stage != Stage.Transferring || transferPaused || webSessionActive) return
         transferPaused = true
         _state.update { it.copy(paused = true) }
         sendControlMessage(PAUSE_MSG)
@@ -429,6 +572,8 @@ class KShareEngine(context: Context, var deviceName: String) {
         scope.launch(Dispatchers.IO) { resumeStore.cleanupExpired() }
         val gen = startGen
         startLanControlServer(gen)
+        webRtcTouched = true
+        webRtcEngine.start(deviceName, acceptIncoming = true)
         startAdvertisingWithRetry(attempt = 0, gen = gen)
     }
 
@@ -471,6 +616,8 @@ class KShareEngine(context: Context, var deviceName: String) {
         val gen = startGen
         lanTouched = true
         lanDiscovery.startDiscovery()
+        webRtcTouched = true
+        webRtcEngine.start(deviceName, acceptIncoming = false)
         startDiscoveryWithRetry(attempt = 0, gen = gen)
     }
 
@@ -497,7 +644,7 @@ class KShareEngine(context: Context, var deviceName: String) {
                     if (isRetryableRadioError(e) && attempt < MAX_RADIO_RETRIES) {
                         client.stopDiscovery()
                         startDiscoveryWithRetry(attempt + 1, gen)
-                    } else if (lanPeers.isEmpty()) {
+                    } else if (lanPeers.isEmpty() && webPeers.isEmpty()) {
                         fail(describeNearbyError(e))
                     } else {
                         _state.update { s -> if (s.stage == Stage.Idle) s.copy(stage = Stage.Discovering) else s }
@@ -522,7 +669,7 @@ class KShareEngine(context: Context, var deviceName: String) {
                         val removed = nearbyPeers.remove(key)
                         if (removed != null) endpointToDeviceId.remove(removed.endpointId)
                         peerLastSeen.remove(key)
-                        if (key !in lanPeers) peerOrder.remove(key)
+                        if (key !in lanPeers && key !in webPeers) peerOrder.remove(key)
                     }
                     publishPeers()
                 }
@@ -552,10 +699,12 @@ class KShareEngine(context: Context, var deviceName: String) {
 
         val lanPeer = lanPeers[peerId]
         val nearbyInfo = nearbyPeers[peerId]
+        val webPeer = webPeers[peerId]
 
         when {
             lanPeer != null -> connectViaLan(lanPeer, fallbackNearbyId = nearbyInfo?.endpointId)
             nearbyInfo != null -> requestPeerConnection(nearbyInfo.endpointId, peerId, allowRetry = true)
+            webPeer != null -> webRtcEngine.sendFiles(webPeer.peerId, uris)
             else -> recoverDiscovery(app.getString(R.string.core_err_connection_failed))
         }
     }
@@ -643,6 +792,10 @@ class KShareEngine(context: Context, var deviceName: String) {
     fun accept() {
         val req = _state.value.incoming ?: return
         _state.update { it.copy(incoming = null) }
+        if (req.endpointId.startsWith(WEB_ENDPOINT_PREFIX)) {
+            webRtcEngine.respondIncoming(req.endpointId.removePrefix(WEB_ENDPOINT_PREFIX), accept = true)
+            return
+        }
         if (req.endpointId.startsWith(LAN_ENDPOINT_PREFIX)) {
             lanAcceptDeferred?.complete(true)
             return
@@ -653,6 +806,10 @@ class KShareEngine(context: Context, var deviceName: String) {
     fun decline() {
         val req = _state.value.incoming ?: return
         _state.update { it.copy(incoming = null) }
+        if (req.endpointId.startsWith(WEB_ENDPOINT_PREFIX)) {
+            webRtcEngine.respondIncoming(req.endpointId.removePrefix(WEB_ENDPOINT_PREFIX), accept = false)
+            return
+        }
         if (req.endpointId.startsWith(LAN_ENDPOINT_PREFIX)) {
             lanAcceptDeferred?.complete(false)
             return
@@ -663,10 +820,13 @@ class KShareEngine(context: Context, var deviceName: String) {
         client.rejectConnection(req.endpointId)
     }
 
-    /** Kuyruktaki veya o an aktarılan tek bir dosyayı diğerlerini bozmadan iptal eder. */
     fun cancelItem(id: Long) {
         val existing = _state.value.transfers.firstOrNull { it.id == id } ?: return
         if (existing.finished) return
+        if (webSessionActive) {
+            cancelTransfer()
+            return
+        }
         lastItemCancelAt = System.currentTimeMillis()
         cancelledItems.add(id)
         _state.update { s -> s.copy(transfers = s.transfers.filterNot { it.id == id }) }
@@ -738,7 +898,12 @@ class KShareEngine(context: Context, var deviceName: String) {
 
     fun cancelTransfer() {
         val ep = activeEndpoint
-        sendControlMessage(CANCEL_MSG)
+        if (webSessionActive && webRtcTouched) {
+            webRtcEngine.cancelActiveTransfer()
+            webSessionActive = false
+        } else {
+            sendControlMessage(CANCEL_MSG)
+        }
         endTransfer(ep, remote = false)
     }
 
@@ -753,6 +918,10 @@ class KShareEngine(context: Context, var deviceName: String) {
         if (nearbyTouched) {
             runCatching { outgoing.toList().forEach { client.cancelPayload(it) } }
             runCatching { incomingFiles.keys.toList().forEach { client.cancelPayload(it) } }
+        }
+        if (webSessionActive && webRtcTouched) {
+            webRtcEngine.cancelActiveTransfer()
+            webSessionActive = false
         }
         closeFast()
         closeLanSession()
@@ -811,6 +980,11 @@ class KShareEngine(context: Context, var deviceName: String) {
         if (lanTouched) {
             lanDiscovery.stopAll()
         }
+        if (webRtcTouched) {
+            webRtcEngine.stop()
+        }
+        webSessionActive = false
+        webPeers.clear()
         fastAddr = null
         if (nearbyTouched) {
             client.stopAdvertising()
@@ -905,7 +1079,7 @@ class KShareEngine(context: Context, var deviceName: String) {
                     } catch (_: Exception) {
                         break
                     }
-                    if (!receiving || gen != startGen || lanSessionActive || activeEndpoint != null) {
+                    if (!receiving || gen != startGen || lanSessionActive || activeEndpoint != null || webSessionActive) {
                         runCatching { sock.close() }
                         continue
                     }
@@ -1017,6 +1191,7 @@ class KShareEngine(context: Context, var deviceName: String) {
             withContext(Dispatchers.Main.immediate) {
                 if (nearbyTouched) client.stopAdvertising()
                 lanDiscovery.stopAdvertising()
+                if (webRtcTouched) webRtcEngine.stop()
                 cancelledItems.clear()
                 lastItemCancelAt = 0L
                 _state.update {
@@ -1082,7 +1257,6 @@ class KShareEngine(context: Context, var deviceName: String) {
             }
 
             if (connectResult == null) {
-                // Eski LAN portuna ulaşılamadıysa listeden düşür ki taze yayın alınsın
                 lanPeers.remove(peer.deviceId)
                 if (fallbackNearbyId != null && sending && _state.value.stage == Stage.Connecting) {
                     requestPeerConnection(fallbackNearbyId, peer.deviceId, allowRetry = true)
@@ -1181,6 +1355,7 @@ class KShareEngine(context: Context, var deviceName: String) {
 
             if (nearbyTouched) client.stopDiscovery()
             lanDiscovery.stopDiscovery()
+            if (webRtcTouched) webRtcEngine.stop()
             transferPaused = false
             _state.update {
                 it.copy(
@@ -1328,7 +1503,7 @@ class KShareEngine(context: Context, var deviceName: String) {
             if (nearbyPeers[key]?.endpointId == id) {
                 nearbyPeers.remove(key)
                 peerLastSeen.remove(key)
-                if (key !in lanPeers) peerOrder.remove(key)
+                if (key !in lanPeers && key !in webPeers) peerOrder.remove(key)
                 if (_state.value.stage == Stage.Discovering) {
                     publishPeers()
                 }
@@ -1373,6 +1548,7 @@ class KShareEngine(context: Context, var deviceName: String) {
                 client.stopDiscovery()
                 client.stopAdvertising()
                 if (lanTouched) lanDiscovery.stopAll()
+                if (webRtcTouched) webRtcEngine.stop()
                 activeEndpoint = id
                 activeAuthDigits = pendingAuthDigits.remove(id).orEmpty()
                 activePeerKey = pendingPeerKeys.remove(id)
@@ -1683,7 +1859,6 @@ class KShareEngine(context: Context, var deviceName: String) {
                 fastActive = false
                 val discId = deferredDisconnect
                 deferredDisconnect = null
-                // Nearby kopmasa bile aktarım yarıda kesildiyse alıcı takılı kalmasın
                 if (receiving && gen == startGen && (discId != null || !fastDone)) {
                     recoverReceiving(gen, endpointToDisconnect = endpointId, preserveError = true)
                 }
@@ -1874,7 +2049,6 @@ class KShareEngine(context: Context, var deviceName: String) {
         }
     }
 
-    /** V3E Alıcı: 512 KB parçalı, her parça SHA-256 doğrulamalı, duraklatılabilir ve kesilirse devam edebilen akış. */
     private suspend fun receiveViaWifiV3(
         socket: Socket,
         rawIn: DataInputStream,
@@ -2146,7 +2320,6 @@ class KShareEngine(context: Context, var deviceName: String) {
         return minOf(target, peerMaxStreams, files.size)
     }
 
-    /** V3E Gönderici: parmak izi gönderir, alıcının kaldığı ofsetten 512 KB parçalarla devam eder, duraklatmayı destekler. */
     private suspend fun runSendWorkerV3(
         addr: FastAddr,
         queue: ConcurrentLinkedQueue<QueuedFile>,
@@ -2718,6 +2891,8 @@ class KShareEngine(context: Context, var deviceName: String) {
         const val TOKEN_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789"
         const val TYPE_TAG = "~k:"
         const val LAN_ENDPOINT_PREFIX = "lan:"
+        const val WEB_PEER_PREFIX = "web:"
+        const val WEB_ENDPOINT_PREFIX = "web_req:"
         const val LAN_CTRL_MAGIC = 0x4B534C31 // "KSL1"
         const val LAN_STATUS_ACCEPT = 1
         const val LAN_STATUS_REJECT = 0
