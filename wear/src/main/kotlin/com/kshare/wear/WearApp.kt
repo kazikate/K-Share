@@ -963,7 +963,17 @@ private fun TransferView(
     val ctx = LocalContext.current
     val throttled = rememberThrottled(live, 200L)
     val liveDone = live.transfers.isNotEmpty() && live.transfers.all { it.finished }
-    val state = if (liveDone || live.stage == Stage.Done) live else throttled
+    val rawState = if (liveDone || live.stage == Stage.Done) live else throttled
+    // Gönderim "Bitti" aşamasına geçtiyse gönderilen satırlar %99'da asılı kalmasın
+    val state = if (rawState.stage == Stage.Done && rawState.transfers.any { it.sending && !it.finished }) {
+        rawState.copy(
+            transfers = rawState.transfers.map {
+                if (it.sending && !it.finished) it.copy(finished = true, done = it.total) else it
+            },
+        )
+    } else {
+        rawState
+    }
     val listState = rememberTransformingLazyColumnState()
     val active = state.stage == Stage.Transferring && state.transfers.any { !it.finished }
     val allDone = state.transfers.isNotEmpty() && state.transfers.all { it.finished }
