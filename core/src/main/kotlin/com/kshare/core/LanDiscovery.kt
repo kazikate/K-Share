@@ -4,7 +4,13 @@ import android.content.Context
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.os.Build
+import java.net.DatagramPacket
+import java.net.DatagramSocket
 import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.NetworkInterface
+import java.net.SocketTimeoutException
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
@@ -19,8 +25,9 @@ internal data class LanPeer(
 )
 
 /**
- * Yerel ağda (LAN) mDNS / DNS-SD (_kshare._tcp.) üzerinden cihaz duyurusu ve keşfi yapar.
- * Kendi cihaz kimliğini filtreler ve her cihazı tekil [LanPeer.deviceId] ile bildirir.
+ * Yerel ağda (LAN) hem mDNS / DNS-SD (_kshare._tcp.) hem de UDP Broadcast (45871)
+ * üzerinden cihaz duyurusu ve keşfi yapar. mDNS'in engellendiği ağ/hotspot/Wear OS
+ * senaryolarında UDP Broadcast ile anında keşif sağlar.
  */
 internal class LanDiscovery(
     context: Context,
@@ -35,46 +42,87 @@ internal class LanDiscovery(
     private var discListener: NsdManager.DiscoveryListener? = null
     private val serviceToDeviceId = ConcurrentHashMap<String, String>()
     private val infoCallbacks = ConcurrentHashMap<String, Any>()
+    private val udpLastSeen = ConcurrentHashMap<String, Long>()
 
     @Volatile private var registeredServiceName: String? = null
+    @Volatile private var udpAdvRunning = false
+    @Volatile private var udpDiscRunning = false
+    @Volatile private var udpListenSocket: DatagramSocket? = null
+    private var udpAdvThread: Thread? = null
+    private var udpDiscThread: Thread? = null
 
     fun startAdvertising(deviceName: String, port: Int) {
         stopAdvertising()
-        val mgr = nsd ?: return
         if (port <= 0) return
 
-        val shortId = myDeviceId.substringAfter(':', myDeviceId).takeLast(6)
-        val info = NsdServiceInfo().apply {
-            serviceName = "KShare-$shortId"
-            serviceType = SERVICE_TYPE
-            setPort(port)
-            setAttribute(ATTR_ID, myDeviceId)
-            setAttribute(ATTR_NAME, deviceName.take(32))
-            setAttribute(ATTR_VER, PROTOCOL_VER)
+        // 1) mDNS / DNS-SD duyurusu
+        nsd?.let { mgr ->
+            val shortId = myDeviceId.substringAfter(':', myDeviceId).takeLast(6)
+            val info = NsdServiceInfo().apply {
+                serviceName = "KShare-$shortId"
+                serviceType = SERVICE_TYPE
+                setPort(port)
+                setAttribute(ATTR_ID, myDeviceId)
+                setAttribute(ATTR_NAME, deviceName.take(32))
+                setAttribute(ATTR_VER, PROTOCOL_VER)
+            }
+            val listener = object : NsdManager.RegistrationListener {
+                override fun onServiceRegistered(serviceInfo: NsdServiceInfo) {
+                    registeredServiceName = serviceInfo.serviceName
+                }
+
+                override fun onRegistrationFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
+                    registeredServiceName = null
+                }
+
+                override fun onServiceUnregistered(serviceInfo: NsdServiceInfo) {
+                    registeredServiceName = null
+                }
+
+                override fun onUnregistrationFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
+                    registeredServiceName = null
+                }
+            }
+            regListener = listener
+            runCatching { mgr.registerService(info, NsdManager.PROTOCOL_DNS_SD, listener) }
         }
 
-        val listener = object : NsdManager.RegistrationListener {
-            override fun onServiceRegistered(serviceInfo: NsdServiceInfo) {
-                registeredServiceName = serviceInfo.serviceName
+        // 2) UDP Broadcast duyurusu (mDNS engelli ağlar ve hotspotlar için)
+        udpAdvRunning = true
+        val safeName = deviceName.replace("|", " ").trim().take(32).ifEmpty { "K-Share" }
+        val payload = "$UDP_MAGIC|$myDeviceId|$port|$safeName".toByteArray(StandardCharsets.UTF_8)
+        udpAdvThread = Thread({
+            var sock: DatagramSocket? = null
+            try {
+                sock = DatagramSocket().apply { broadcast = true }
+                while (udpAdvRunning) {
+                    val targets = collectBroadcastAddresses()
+                    for (addr in targets) {
+                        runCatching {
+                            sock.send(DatagramPacket(payload, payload.size, addr, UDP_PORT))
+                        }
+                    }
+                    try {
+                        Thread.sleep(UDP_BEACON_INTERVAL_MS)
+                    } catch (_: InterruptedException) {
+                        break
+                    }
+                }
+            } catch (_: Exception) {
+            } finally {
+                runCatching { sock?.close() }
             }
-
-            override fun onRegistrationFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
-                registeredServiceName = null
-            }
-
-            override fun onServiceUnregistered(serviceInfo: NsdServiceInfo) {
-                registeredServiceName = null
-            }
-
-            override fun onUnregistrationFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
-                registeredServiceName = null
-            }
+        }, "kshare-lan-adv").apply {
+            isDaemon = true
+            start()
         }
-        regListener = listener
-        runCatching { mgr.registerService(info, NsdManager.PROTOCOL_DNS_SD, listener) }
     }
 
     fun stopAdvertising() {
+        udpAdvRunning = false
+        udpAdvThread?.interrupt()
+        udpAdvThread = null
+
         val mgr = nsd ?: return
         val listener = regListener ?: return
         regListener = null
@@ -84,38 +132,101 @@ internal class LanDiscovery(
 
     fun startDiscovery() {
         stopDiscovery()
-        val mgr = nsd ?: return
 
-        val listener = object : NsdManager.DiscoveryListener {
-            override fun onDiscoveryStarted(regType: String) = Unit
+        // 1) mDNS / DNS-SD keşfi
+        nsd?.let { mgr ->
+            val listener = object : NsdManager.DiscoveryListener {
+                override fun onDiscoveryStarted(regType: String) = Unit
 
-            override fun onServiceFound(serviceInfo: NsdServiceInfo) {
-                if (!serviceInfo.serviceType.startsWith(SERVICE_TYPE_PREFIX)) return
-                if (serviceInfo.serviceName == registeredServiceName) return
-                resolve(mgr, serviceInfo)
+                override fun onServiceFound(serviceInfo: NsdServiceInfo) {
+                    if (!serviceInfo.serviceType.contains(SERVICE_TYPE_PREFIX)) return
+                    if (serviceInfo.serviceName == registeredServiceName) return
+                    resolve(mgr, serviceInfo)
+                }
+
+                override fun onServiceLost(serviceInfo: NsdServiceInfo) {
+                    unregisterCallback(mgr, serviceInfo.serviceName)
+                    val deviceId = serviceToDeviceId.remove(serviceInfo.serviceName) ?: return
+                    if (!udpLastSeen.containsKey(deviceId)) {
+                        onPeerLost(deviceId)
+                    }
+                }
+
+                override fun onDiscoveryStopped(serviceType: String) = Unit
+
+                override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
+                    runCatching { mgr.stopServiceDiscovery(this) }
+                }
+
+                override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {
+                    runCatching { mgr.stopServiceDiscovery(this) }
+                }
             }
-
-            override fun onServiceLost(serviceInfo: NsdServiceInfo) {
-                unregisterCallback(mgr, serviceInfo.serviceName)
-                val deviceId = serviceToDeviceId.remove(serviceInfo.serviceName) ?: return
-                onPeerLost(deviceId)
-            }
-
-            override fun onDiscoveryStopped(serviceType: String) = Unit
-
-            override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
-                runCatching { mgr.stopServiceDiscovery(this) }
-            }
-
-            override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {
-                runCatching { mgr.stopServiceDiscovery(this) }
-            }
+            discListener = listener
+            runCatching { mgr.discoverServices(SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, listener) }
         }
-        discListener = listener
-        runCatching { mgr.discoverServices(SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, listener) }
+
+        // 2) UDP Broadcast dinleyicisi
+        udpDiscRunning = true
+        udpDiscThread = Thread({
+            var sock: DatagramSocket? = null
+            try {
+                sock = DatagramSocket(null).apply {
+                    reuseAddress = true
+                    broadcast = true
+                    bind(InetSocketAddress(UDP_PORT))
+                    soTimeout = 1_500
+                }
+                udpListenSocket = sock
+                val buf = ByteArray(512)
+                while (udpDiscRunning && !sock.isClosed) {
+                    try {
+                        val pkt = DatagramPacket(buf, buf.size)
+                        sock.receive(pkt)
+                        val host = (pkt.address as? Inet4Address)?.takeIf { !it.isLoopbackAddress }?.hostAddress
+                        if (host != null) {
+                            val text = String(pkt.data, pkt.offset, pkt.length, StandardCharsets.UTF_8)
+                            parseUdpBeacon(text, host)?.let { peer ->
+                                udpLastSeen[peer.deviceId] = System.currentTimeMillis()
+                                onPeerFound(peer)
+                            }
+                        }
+                    } catch (_: SocketTimeoutException) {
+                    } catch (_: Exception) {
+                        if (!udpDiscRunning) break
+                    }
+
+                    // 6 saniyedir yayın gelmeyen UDP cihazlarını düşür
+                    val now = System.currentTimeMillis()
+                    val expired = udpLastSeen.entries
+                        .filter { now - it.value > UDP_PEER_TTL_MS }
+                        .map { it.key }
+                    for (devId in expired) {
+                        udpLastSeen.remove(devId)
+                        if (!serviceToDeviceId.containsValue(devId)) {
+                            onPeerLost(devId)
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+            } finally {
+                if (udpListenSocket === sock) udpListenSocket = null
+                runCatching { sock?.close() }
+            }
+        }, "kshare-lan-disc").apply {
+            isDaemon = true
+            start()
+        }
     }
 
     fun stopDiscovery() {
+        udpDiscRunning = false
+        runCatching { udpListenSocket?.close() }
+        udpListenSocket = null
+        udpDiscThread?.interrupt()
+        udpDiscThread = null
+        udpLastSeen.clear()
+
         val mgr = nsd ?: return
         val listener = discListener
         discListener = null
@@ -132,6 +243,38 @@ internal class LanDiscovery(
         stopDiscovery()
     }
 
+    private fun parseUdpBeacon(raw: String, host: String): LanPeer? {
+        val parts = raw.split('|', limit = 4)
+        if (parts.size < 4 || parts[0] != UDP_MAGIC) return null
+        val deviceId = parts[1].trim()
+        if (deviceId.isEmpty() || deviceId == myDeviceId) return null
+        val port = parts[2].toIntOrNull()?.takeIf { it in 1..65535 } ?: return null
+        val name = parts[3].trim().ifEmpty { "K-Share" }
+        return LanPeer(
+            deviceId = deviceId,
+            name = name,
+            isWatch = deviceId.startsWith("W:"),
+            host = host,
+            port = port,
+        )
+    }
+
+    private fun collectBroadcastAddresses(): List<InetAddress> {
+        val out = LinkedHashSet<InetAddress>()
+        runCatching {
+            val ifaces = NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
+            for (ni in ifaces) {
+                if (!ni.isUp || ni.isLoopback) continue
+                for (ia in ni.interfaceAddresses) {
+                    val bcast = ia.broadcast
+                    if (bcast is Inet4Address) out += bcast
+                }
+            }
+        }
+        runCatching { out += InetAddress.getByName("255.255.255.255") }
+        return out.toList()
+    }
+
     private fun resolve(mgr: NsdManager, info: NsdServiceInfo) {
         if (Build.VERSION.SDK_INT >= 34) {
             unregisterCallback(mgr, info.serviceName)
@@ -146,7 +289,9 @@ internal class LanDiscovery(
 
                 override fun onServiceLost() {
                     val devId = serviceToDeviceId.remove(info.serviceName) ?: return
-                    onPeerLost(devId)
+                    if (!udpLastSeen.containsKey(devId)) {
+                        onPeerLost(devId)
+                    }
                 }
 
                 override fun onServiceInfoCallbackUnregistered() = Unit
@@ -207,5 +352,9 @@ internal class LanDiscovery(
         const val ATTR_NAME = "name"
         const val ATTR_VER = "v"
         const val PROTOCOL_VER = "2"
+        const val UDP_PORT = 45871
+        const val UDP_MAGIC = "KSLAN2"
+        const val UDP_BEACON_INTERVAL_MS = 1_500L
+        const val UDP_PEER_TTL_MS = 6_000L
     }
 }
