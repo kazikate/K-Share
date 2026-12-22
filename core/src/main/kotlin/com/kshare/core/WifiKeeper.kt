@@ -14,8 +14,6 @@ internal class WifiKeeper(private val ctx: Context) {
     private var wakeLock: PowerManager.WakeLock? = null
     private var callback: ConnectivityManager.NetworkCallback? = null
     private var started = false
-    private val isWatch =
-        ctx.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_WATCH)
 
     private val cm: ConnectivityManager?
         get() = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
@@ -39,9 +37,6 @@ internal class WifiKeeper(private val ctx: Context) {
             }
         } catch (_: Exception) {
         }
-        // Ağa bağlama yalnızca saatte gerekli. Telefonda süreci Wi-Fi'ye sabitlemek Nearby'nin
-        // radyo geçişleriyle çakışıp 8007 hatalarına yol açabiliyordu.
-        if (!isWatch) return
         try {
             // Wear OS: bu istek sistemin Wi-Fi'yi açık tutmasını sağlar
             val request = NetworkRequest.Builder()
