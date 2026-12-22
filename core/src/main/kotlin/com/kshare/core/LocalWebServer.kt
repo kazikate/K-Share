@@ -347,7 +347,7 @@ class LocalWebServer(private val ctx: Context) {
             override fun getServerAliases(keyType: String?, issuers: Array<out Principal>?): Array<String>? =
                 if (keyType == null || keyType.startsWith("EC", ignoreCase = true)) arrayOf(TLS_KEY_ALIAS) else null
 
-            override fun chooseServerAlias(keyType: Array<out String>?, issuers: Array<out Principal>?, socket: Socket?): String? =
+            override fun chooseServerAlias(keyType: String?, issuers: Array<out Principal>?, socket: Socket?): String? =
                 if (keyType == null || keyType.startsWith("EC", ignoreCase = true)) TLS_KEY_ALIAS else null
 
             override fun getCertificateChain(alias: String?): Array<X509Certificate>? =
