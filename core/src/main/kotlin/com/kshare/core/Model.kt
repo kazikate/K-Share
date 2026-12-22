@@ -37,6 +37,7 @@ data class ShareState(
     val received: List<ReceivedFile> = emptyList(),
     val error: String? = null,
     val linkQuality: Int = 0,
+    val paused: Boolean = false,
 ) {
     /** 1-2: Bluetooth (yavaş), 3: Wi-Fi (hızlı) */
     val isSlow: Boolean get() = linkQuality in 1..2
