@@ -1,42 +1,45 @@
-name: Build K-Share
+name: Build Release (Private Artifact)
 
 on:
   push:
-    branches: [main]
-  pull_request:
+    branches: [ main ]
   workflow_dispatch:
 
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout
+        uses: actions/checkout@v4
         with:
           fetch-depth: 0
-          fetch-tags: true
 
-      - uses: actions/setup-java@v4
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 17
 
-      - uses: gradle/actions/setup-gradle@v4
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 9.3.1
 
-      - name: Decode keystore
+      - name: Decode Keystore
         env:
-          KEYSTORE_SECRET: ${{ secrets.KEYSTORE_SECRET || secrets.KSHARE_KEYSTORE_BASE64 || secrets.KSHARE_KEYSTORE_B64 || secrets.KSHARE_KEYSTORE }}
+          KEYSTORE_SECRET: ${{ secrets.KSHARE_KEYSTORE_B64 }}
         run: |
           if [ -n "$KEYSTORE_SECRET" ]; then
             echo "$KEYSTORE_SECRET" | base64 -d > kshare.jks
             ls -lh kshare.jks
             test -s kshare.jks
           else
-            echo "KEYSTORE_SECRET not set; using default debug signing."
+            echo "KSHARE_KEYSTORE_B64 secret is missing!"
+            exit 1
           fi
 
-      - name: Set debug version
+      - name: Compute Version
         run: |
           TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo "v1.0.0")
           CODE=$(git rev-list --count HEAD)
@@ -44,21 +47,18 @@ jobs:
           echo "KSHARE_VERSION_NAME=$VER" >> "$GITHUB_ENV"
           echo "KSHARE_VERSION_CODE=$((100 + CODE * 2))" >> "$GITHUB_ENV"
 
-      - name: Build Debug APKs
+      - name: Build Signed Release APKs
         env:
           KSHARE_KEYSTORE_PASSWORD: ${{ secrets.KSHARE_KEYSTORE_PASSWORD }}
           KSHARE_KEY_ALIAS: ${{ secrets.KSHARE_KEY_ALIAS }}
           KSHARE_KEY_PASSWORD: ${{ secrets.KSHARE_KEY_PASSWORD }}
-        run: gradle :phone:assembleDebug :wear:assembleDebug --stacktrace
+        run: gradle :phone:assembleRelease :wear:assembleRelease --stacktrace
 
-      - name: Upload Phone APK
+      - name: Upload Release APKs (Private Artifact)
         uses: actions/upload-artifact@v4
         with:
-          name: K-Share-phone-debug
-          path: phone/build/outputs/apk/debug/*.apk
-
-      - name: Upload Watch APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: K-Share-watch-debug
-          path: wear/build/outputs/apk/debug/*.apk
+          name: kshare-release-apks
+          retention-days: 14
+          path: |
+            phone/build/outputs/apk/release/*.apk
+            wear/build/outputs/apk/release/*.apk
