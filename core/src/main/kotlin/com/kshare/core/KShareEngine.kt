@@ -26,6 +26,7 @@ import java.io.BufferedOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.EOFException
+import java.io.IOException
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -1170,6 +1171,10 @@ class KShareEngine(context: Context, var deviceName: String) {
                                         received = listOf(ReceivedFile(name, uri.toString(), System.currentTimeMillis())) + s.received,
                                     )
                                 }
+                                // Dosya MediaStore'a yazılıp yayımlandı. Gönderici ancak bu
+                                // onayı aldıktan sonra ilgili dosyayı tamamlandı saymalıdır.
+                                rawOut.writeInt(1)
+                                rawOut.flush()
                             }
                         }
                         rawOut.writeInt(1)
@@ -1274,15 +1279,12 @@ class KShareEngine(context: Context, var deviceName: String) {
             }
 
             if (completedCount > 0) {
-                // Tüm işçiler hatasız döndü: iptal edilmeyen her dosya karşıya ulaştı.
-                // Arayüzde %98-99'da asılı kalan satır bırakma.
+                // Her dosya, alıcıdan gelen dosya-bazlı ACK sonrasında sayaca eklenir.
+                // ACK almayan dosyalar burada tamamlandı olarak işaretlenmez.
                 _state.update { s ->
                     s.copy(
                         stage = Stage.Done,
                         sentCount = completedCount,
-                        transfers = s.transfers.map {
-                            if (it.sending && !it.finished) it.copy(finished = true, done = it.total) else it
-                        },
                     )
                 }
                 val endpoint = activeEndpoint
@@ -1300,25 +1302,12 @@ class KShareEngine(context: Context, var deviceName: String) {
                 "KShare",
                 "Wi-Fi gönderim istisnası (tamamlanan=$completedCount): ${e.javaClass.simpleName}: ${e.message}",
             )
-            if (completedCount > 0) {
-                _state.update { s ->
-                    s.copy(
-                        stage = Stage.Done,
-                        sentCount = completedCount,
-                        transfers = s.transfers.map {
-                            if (it.sending && !it.finished) it.copy(finished = true, done = it.total) else it
-                        },
-                    )
-                }
-                val endpoint = activeEndpoint
-                scope.launch {
-                    delay(1500)
-                    if (endpoint != null) client.disconnectFromEndpoint(endpoint)
-                }
-            } else if (sending) {
+            if (sending && System.currentTimeMillis() - cancelAt >= 2500L) {
+                // Kısmi başarı, aktarımın tamamlandığı anlamına gelmez. Başarılı
+                // dosyalar finished kalır; ACK alınamayan dosyalar başarısız görünür.
                 val now = System.currentTimeMillis()
                 peerKeys.values.forEach { peerLastSeen[it] = now }
-                _state.update { it.copy(stage = Stage.Discovering, outgoingCode = null, transfers = emptyList()) }
+                _state.update { it.copy(stage = Stage.Discovering, outgoingCode = null) }
                 if (now - lastItemCancelAt >= 2000L) {
                     fail(app.getString(R.string.core_err_wifi_interrupted, e.message.orEmpty()))
                 }
@@ -1411,15 +1400,21 @@ class KShareEngine(context: Context, var deviceName: String) {
                     if (f.id in cancelledItems) throw ItemCancelledException()
                     updateItem(f.id) { it.copy(done = f.size) }
                     out.flush()
-                    activeItemSockets.remove(f.id)
-                    currentItemId = null
+
+                    // TCP write tamamlanması alıcının dosyayı kaydettiği anlamına gelmez.
+                    // Alıcı MediaStore kaydını bitirince dosya-bazlı ACK gönderir.
+                    val fileAck = inp.readInt()
+                    if (fileAck != 1) throw IOException("Alıcı dosya kaydını onaylamadı: ${f.name}")
+
                     updateItem(f.id) { it.copy(done = f.size, finished = true) }
                     sentCounter.incrementAndGet()
+                    activeItemSockets.remove(f.id)
+                    currentItemId = null
                 }
 
                 out.writeLong(0L)
                 out.flush()
-                inp.readInt()
+                if (inp.readInt() != 1) throw IOException("Alıcı aktarım sonunu onaylamadı")
                 return
             } catch (_: ItemCancelledException) {
                 currentItemId?.let { activeItemSockets.remove(it) }
