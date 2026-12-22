@@ -81,6 +81,8 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -555,6 +557,7 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
     val scheme = MaterialTheme.colorScheme
     val pendingInstall by PackageInstallBus.pending.collectAsStateWithLifecycle()
     val viewingText by PhoneTextViewerBus.pending.collectAsStateWithLifecycle()
+    val pullState = rememberPullToRefreshState()
 
     Box(Modifier.fillMaxSize()) {
         Scaffold(
@@ -651,6 +654,14 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                 PullToRefreshBox(
                     isRefreshing = refreshing,
                     onRefresh = { refresh() },
+                    state = pullState,
+                    indicator = {
+                        PullToRefreshDefaults.LoadingIndicator(
+                            state = pullState,
+                            isRefreshing = refreshing,
+                            modifier = Modifier.align(Alignment.TopCenter),
+                        )
+                    },
                     modifier = Modifier.fillMaxSize(),
                 ) {
                     AnimatedContent(
