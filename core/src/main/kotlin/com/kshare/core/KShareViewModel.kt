@@ -99,6 +99,11 @@ class KShareViewModel(app: Application) : AndroidViewModel(app) {
     fun declineOutgoing() = engine.declineOutgoing()
     fun stop() = engine.stopAll()
 
+    /** Süren aktarımı duraklatır / devam ettirir (iki tarafta da eşzamanlı). */
+    fun pause() = engine.pauseTransfer()
+    fun resume() = engine.resumeTransfer()
+    fun togglePause() = engine.togglePause()
+
     /** Süren aktarımı tamamen iptal eder (iki tarafta da durur). */
     fun cancel() = engine.cancelTransfer()
 
