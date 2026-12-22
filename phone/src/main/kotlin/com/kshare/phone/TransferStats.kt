@@ -11,6 +11,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -145,7 +146,6 @@ class TransferStatsStore(context: Context) {
         val prevDay = nextDaily[dayKey] ?: StatsBucket()
         nextDaily[dayKey] = mergeBucket(prevDay, safeBytes, safeDur, safePeak, success)
 
-        // En fazla son 14 günü tut
         val trimmedDaily = nextDaily.entries
             .sortedByDescending { it.key }
             .take(MAX_DAYS)
@@ -308,7 +308,6 @@ fun TrackTransferStats(
                     }
                 }
 
-                // Alıcı tarafında biten her dosyayı anında kaydet
                 val finishedIncoming = state.transfers.filter { !it.sending && it.finished }
                 for (item in finishedIncoming) {
                     val key = "${item.id}|${item.name}|${item.uri.orEmpty()}"
@@ -404,7 +403,6 @@ fun TransferStatsSheet(
                 .padding(horizontal = 20.dp)
                 .padding(top = 4.dp, bottom = 20.dp),
         ) {
-            // Başlık + Genel / Günlük kapsül seçici
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -433,7 +431,7 @@ fun TransferStatsSheet(
                     )
                 }
 
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(10.dp))
 
                 ExpressiveScopePill(
                     selected = scopeTab,
@@ -459,7 +457,6 @@ fun TransferStatsSheet(
                         .verticalScroll(scrollState),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    // 1) Bento Özet Kartları: Toplam Veri + Aktarım Süresi
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -491,19 +488,16 @@ fun TransferStatsSheet(
                         )
                     }
 
-                    // 2) Hız Grafiği Kartı (Ortalama & Maksimum Hız)
                     SpeedBarsCard(
                         avgBps = activeBucket.avgSpeedBps,
                         maxBps = activeBucket.maxSpeedBps,
                     )
 
-                    // 3) Başarı Oranı Donut Grafiği (Başarılı / Başarısız)
                     SuccessRatioCard(
                         successCount = activeBucket.successCount,
                         failedCount = activeBucket.failedCount,
                     )
 
-                    // 4) Son 7 Gün Sütun Grafiği (Dokunarak gün seçilebilir)
                     WeeklyBarChartCard(
                         days = days,
                         selectedIndex = selectedDayIndex,
@@ -520,7 +514,6 @@ fun TransferStatsSheet(
 
             Spacer(Modifier.height(14.dp))
 
-            // Alt butonlar: Sıfırla & Kapat
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -577,10 +570,12 @@ private fun ExpressiveScopePill(
     Surface(
         shape = CircleShape,
         color = scheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.45f)),
     ) {
         Row(
-            modifier = Modifier.padding(4.dp),
+            modifier = Modifier.padding(3.dp),
             horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             listOf(
                 StatsScope.Overall to statTr("Genel", "All"),
@@ -589,25 +584,33 @@ private fun ExpressiveScopePill(
                 val active = selected == tab
                 val bg by animateColorAsState(
                     if (active) scheme.primary else Color.Transparent,
-                    tween(200),
+                    tween(180),
                     label = "scopeBg",
                 )
                 val fg by animateColorAsState(
                     if (active) scheme.onPrimary else scheme.onSurfaceVariant,
-                    tween(200),
+                    tween(180),
                     label = "scopeFg",
                 )
-                Surface(
-                    onClick = { onSelect(tab) },
-                    shape = CircleShape,
-                    color = bg,
+                Box(
+                    modifier = Modifier
+                        .height(30.dp)
+                        .clip(CircleShape)
+                        .background(bg)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = { onSelect(tab) },
+                        )
+                        .padding(horizontal = 13.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         text = label,
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = fg,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                        maxLines = 1,
                     )
                 }
             }
@@ -651,7 +654,6 @@ private fun HeroMetricCard(
                     Canvas(Modifier.size(16.dp)) {
                         val sw = 2.dp.toPx()
                         if (glyph == HeroGlyph.Data) {
-                            // Çift yönlü aktarım okları
                             drawLine(
                                 color = contentColor,
                                 start = Offset(size.width * 0.25f, size.height * 0.78f),
@@ -669,7 +671,6 @@ private fun HeroMetricCard(
                             drawCircle(contentColor, radius = 2.dp.toPx(), center = Offset(size.width * 0.25f, size.height * 0.22f))
                             drawCircle(contentColor, radius = 2.dp.toPx(), center = Offset(size.width * 0.75f, size.height * 0.78f))
                         } else {
-                            // Minimal saat ikonu
                             drawCircle(
                                 color = contentColor,
                                 radius = size.minDimension * 0.44f,
@@ -1130,3 +1131,5 @@ private fun formatDuration(ms: Long): String {
         else -> statTr("$s sn", "${s}s")
     }
 }
+
+
