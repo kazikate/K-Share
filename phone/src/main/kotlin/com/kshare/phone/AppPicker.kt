@@ -83,7 +83,6 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -132,7 +131,7 @@ fun AppPicker(
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
     val hazeState = remember { HazeState() }
-    val barColor = if (scheme.background.luminance() < 0.5f) Color.Black else scheme.background
+    val barColor = scheme.background
 
     var query by remember { mutableStateOf("") }
     var selected by remember { mutableStateOf(setOf<String>()) }
