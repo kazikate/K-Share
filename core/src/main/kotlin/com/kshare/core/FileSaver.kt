@@ -29,7 +29,8 @@ internal class FileSaver(private val context: Context) {
             val values = ContentValues().apply {
                 put(MediaStore.Downloads.IS_PENDING, 0)
             }
-            context.contentResolver.update(uri, values, null, null)
+            val updated = context.contentResolver.update(uri, values, null, null)
+            if (updated <= 0) error("Dosya MediaStore'da yayımlanamadı")
         }
     }
 

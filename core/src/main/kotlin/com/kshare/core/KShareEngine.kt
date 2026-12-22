@@ -1076,6 +1076,7 @@ class KShareEngine(context: Context, var deviceName: String) {
                 activeWorkers.incrementAndGet()
                 val job = launch(Dispatchers.IO) {
                     var currentFileId: Long? = null
+                    var isV2Stream = false
                     try {
                         socket.tcpNoDelay = true
                         socket.receiveBufferSize = 1 shl 20
@@ -1085,9 +1086,10 @@ class KShareEngine(context: Context, var deviceName: String) {
                         if (rawIn.readUTF() != token) return@launch
 
                         val header = rawIn.readInt()
+                        isV2Stream = header == V2_STREAM_MAGIC || header == V2E_STREAM_MAGIC
                         _state.update { it.copy(linkQuality = 3) }
 
-                        if (header != V2_STREAM_MAGIC && header != V2E_STREAM_MAGIC) {
+                        if (!isV2Stream) {
                             repeat(header) {
                                 val name = FileSaver.sanitizeFileName(rawIn.readUTF())
                                 val size = rawIn.readLong()
@@ -1171,13 +1173,11 @@ class KShareEngine(context: Context, var deviceName: String) {
                                         received = listOf(ReceivedFile(name, uri.toString(), System.currentTimeMillis())) + s.received,
                                     )
                                 }
-                                // Dosya MediaStore'a yazılıp yayımlandı. Gönderici ancak bu
-                                // onayı aldıktan sonra ilgili dosyayı tamamlandı saymalıdır.
-                                rawOut.writeInt(1)
-                                rawOut.flush()
                             }
                         }
-                        rawOut.writeInt(1)
+                        // V2 ACK is sent only after the end marker was received and every
+                        // file has been fully written, closed and published by FileSaver.
+                        rawOut.writeInt(V2_ACK_OK)
                         rawOut.flush()
                     } catch (e: Exception) {
                         val cid = currentFileId
@@ -1187,8 +1187,17 @@ class KShareEngine(context: Context, var deviceName: String) {
                                 _state.update { s -> s.copy(transfers = s.transfers.filterNot { it.id == cid }) }
                             }
                         } else if (!fastDone && System.currentTimeMillis() - cancelAt >= 2500) {
-                            android.util.Log.w("KShare", "Wi-Fi alma istisnası: ${e.javaClass.simpleName}: ${e.message}")
-                            fail(app.getString(R.string.core_err_wifi_interrupted, e.message.orEmpty()))
+                            // Tell the sender that the receiver failed instead of silently
+                            // closing the socket and making the sender report a blank EOF.
+                            runCatching {
+                                DataOutputStream(socket.getOutputStream()).apply {
+                                    // Legacy V1 expects 1 on success; V2 uses explicit magic ACKs.
+                                    writeInt(if (isV2Stream) V2_ACK_ERROR else 0)
+                                    flush()
+                                }
+                            }
+                            android.util.Log.e("KShare", "Wi-Fi receive failed: ${e.javaClass.simpleName}: ${e.message}", e)
+                            fail(app.getString(R.string.core_err_wifi_interrupted, "Alıcı: ${e.javaClass.simpleName}: ${e.message.orEmpty()}"))
                         }
                     } finally {
                         currentFileId?.let { activeItemSockets.remove(it) }
@@ -1279,12 +1288,15 @@ class KShareEngine(context: Context, var deviceName: String) {
             }
 
             if (completedCount > 0) {
-                // Her dosya, alıcıdan gelen dosya-bazlı ACK sonrasında sayaca eklenir.
-                // ACK almayan dosyalar burada tamamlandı olarak işaretlenmez.
+                // Tüm işçiler hatasız döndü: iptal edilmeyen her dosya karşıya ulaştı.
+                // Arayüzde %98-99'da asılı kalan satır bırakma.
                 _state.update { s ->
                     s.copy(
                         stage = Stage.Done,
                         sentCount = completedCount,
+                        transfers = s.transfers.map {
+                            if (it.sending && !it.finished) it.copy(finished = true, done = it.total) else it
+                        },
                     )
                 }
                 val endpoint = activeEndpoint
@@ -1302,14 +1314,22 @@ class KShareEngine(context: Context, var deviceName: String) {
                 "KShare",
                 "Wi-Fi gönderim istisnası (tamamlanan=$completedCount): ${e.javaClass.simpleName}: ${e.message}",
             )
-            if (sending && System.currentTimeMillis() - cancelAt >= 2500L) {
-                // Kısmi başarı, aktarımın tamamlandığı anlamına gelmez. Başarılı
-                // dosyalar finished kalır; ACK alınamayan dosyalar başarısız görünür.
+            if (completedCount > 0) {
+                // Some sockets may have received a valid ACK before another socket failed.
+                // Preserve only those confirmed files; never turn unacknowledged rows green.
+                _state.update { s -> s.copy(stage = Stage.Done, sentCount = completedCount) }
+                fail(app.getString(R.string.core_err_wifi_interrupted, e.message ?: e.javaClass.simpleName))
+                val endpoint = activeEndpoint
+                scope.launch {
+                    delay(1500)
+                    if (endpoint != null) client.disconnectFromEndpoint(endpoint)
+                }
+            } else if (sending) {
                 val now = System.currentTimeMillis()
                 peerKeys.values.forEach { peerLastSeen[it] = now }
-                _state.update { it.copy(stage = Stage.Discovering, outgoingCode = null) }
+                _state.update { it.copy(stage = Stage.Discovering, outgoingCode = null, transfers = emptyList()) }
                 if (now - lastItemCancelAt >= 2000L) {
-                    fail(app.getString(R.string.core_err_wifi_interrupted, e.message.orEmpty()))
+                    fail(app.getString(R.string.core_err_wifi_interrupted, e.message ?: e.javaClass.simpleName))
                 }
                 startDiscoveryRefresh()
             }
@@ -1332,6 +1352,8 @@ class KShareEngine(context: Context, var deviceName: String) {
     ) {
         var reusableSocket = initialSocket
         val buf = ByteArray(64 * 1024)
+        // Keep files provisional until the receiver confirms the whole stream.
+        val completedOnThisSocket = ArrayList<QueuedFile>()
 
         while (sending) {
             if (queue.isEmpty() && reusableSocket == null) break
@@ -1347,7 +1369,8 @@ class KShareEngine(context: Context, var deviceName: String) {
             try {
                 socket.tcpNoDelay = true
                 socket.sendBufferSize = 1 shl 20
-                socket.soTimeout = 30_000
+                // Saving/publishing a large file on the watch can take longer than 30s.
+                socket.soTimeout = 120_000
                 val rawOut = DataOutputStream(BufferedOutputStream(socket.getOutputStream(), 1 shl 16))
                 val inp = DataInputStream(socket.getInputStream())
                 rawIn = inp
@@ -1400,24 +1423,38 @@ class KShareEngine(context: Context, var deviceName: String) {
                     if (f.id in cancelledItems) throw ItemCancelledException()
                     updateItem(f.id) { it.copy(done = f.size) }
                     out.flush()
-
-                    // TCP write tamamlanması alıcının dosyayı kaydettiği anlamına gelmez.
-                    // Alıcı MediaStore kaydını bitirince dosya-bazlı ACK gönderir.
-                    val fileAck = inp.readInt()
-                    if (fileAck != 1) throw IOException("Alıcı dosya kaydını onaylamadı: ${f.name}")
-
-                    updateItem(f.id) { it.copy(done = f.size, finished = true) }
-                    sentCounter.incrementAndGet()
                     activeItemSockets.remove(f.id)
                     currentItemId = null
+                    completedOnThisSocket += f
                 }
 
+                // End marker is part of the V2 (possibly encrypted) stream. The ACK is
+                // deliberately read from the raw socket because the receiver sends it
+                // outside the encrypted stream, after MediaStore publication.
                 out.writeLong(0L)
                 out.flush()
-                if (inp.readInt() != 1) throw IOException("Alıcı aktarım sonunu onaylamadı")
+                val ack = try {
+                    inp.readInt()
+                } catch (e: EOFException) {
+                    throw IOException("Alıcı bağlantıyı tamamlanma onayı göndermeden kapattı", e)
+                } catch (e: SocketTimeoutException) {
+                    throw IOException("Alıcının dosyaları kaydetme onayı zaman aşımına uğradı", e)
+                }
+                if (ack != V2_ACK_OK) {
+                    if (ack == V2_ACK_ERROR) {
+                        throw IOException("Alıcı dosyayı kaydedemedi; alıcı günlüklerini kontrol edin")
+                    }
+                    throw IOException("Geçersiz alıcı onayı: $ack")
+                }
+                completedOnThisSocket.forEach { f ->
+                    updateItem(f.id) { it.copy(done = f.size, finished = true) }
+                    sentCounter.incrementAndGet()
+                }
+                completedOnThisSocket.clear()
                 return
             } catch (_: ItemCancelledException) {
                 currentItemId?.let { activeItemSockets.remove(it) }
+                completedOnThisSocket.clear()
                 fastSockets.remove(socket)
                 runCatching { socket.close() }
                 continue
@@ -1492,7 +1529,8 @@ class KShareEngine(context: Context, var deviceName: String) {
                 updateItem(f.id) { it.copy(done = f.size, finished = true) }
             }
             out.flush()
-            inp.readInt()
+            val ack = inp.readInt()
+            if (ack != 1) throw IOException("Alıcı dosyaları kaydedemedi (V1 ACK=$ack)")
 
             _state.update { it.copy(stage = Stage.Done, sentCount = files.size) }
             val endpoint = activeEndpoint
@@ -1663,6 +1701,8 @@ class KShareEngine(context: Context, var deviceName: String) {
         const val AUTH_TIMEOUT_MS = 6_000L
         const val V2_STREAM_MAGIC = -2
         const val V2E_STREAM_MAGIC = -3
+        const val V2_ACK_OK = 0x4B534143 // "KSAC"
+        const val V2_ACK_ERROR = 0x4B534552 // "KSER"
         const val V2_CANCEL_BYTE = 0x58
         const val MAX_PARALLEL_STREAMS = 3
         const val LARGE_FILE_BYTES = 100L * 1024L * 1024L
