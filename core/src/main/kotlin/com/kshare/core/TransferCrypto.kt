@@ -63,6 +63,10 @@ internal object TransferCrypto {
         chunkSize: Int = DEFAULT_CHUNK_BYTES,
     ) : OutputStream() {
 
+        init {
+            require(salt.size == SALT_BYTES) { "Geçersiz salt boyutu: ${salt.size}" }
+        }
+
         private val dataOut = DataOutputStream(rawOut)
         private val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         private val buffer = ByteArray(chunkSize.coerceIn(4096, MAX_CHUNK_BYTES))
@@ -119,9 +123,14 @@ internal object TransferCrypto {
         salt: ByteArray,
     ) : InputStream() {
 
+        init {
+            require(salt.size == SALT_BYTES) { "Geçersiz salt boyutu: ${salt.size}" }
+        }
+
         private val dataIn = DataInputStream(rawIn)
         private val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         private val iv = ByteArray(IV_BYTES).also { System.arraycopy(salt, 0, it, 0, SALT_BYTES) }
+        private val headerBuf = ByteArray(4)
         private var cipherBuf = ByteArray(DEFAULT_CHUNK_BYTES + GCM_TAG_BYTES)
         private var plain = ByteArray(DEFAULT_CHUNK_BYTES)
         private var pos = 0
@@ -131,12 +140,24 @@ internal object TransferCrypto {
 
         private fun readNextChunk(): Boolean {
             if (eof) return false
-            val cipherLen = try {
-                dataIn.readInt()
-            } catch (_: EOFException) {
+            val firstByte = dataIn.read()
+            if (firstByte == -1) {
+                // Çerçeve sınırında temiz akış sonu
                 eof = true
                 return false
             }
+            headerBuf[0] = firstByte.toByte()
+            try {
+                dataIn.readFully(headerBuf, 1, 3)
+            } catch (e: EOFException) {
+                throw EOFException("Şifreli çerçeve başlığı yarım kaldı").apply { initCause(e) }
+            }
+
+            val cipherLen = ((headerBuf[0].toInt() and 0xFF) shl 24) or
+                ((headerBuf[1].toInt() and 0xFF) shl 16) or
+                ((headerBuf[2].toInt() and 0xFF) shl 8) or
+                (headerBuf[3].toInt() and 0xFF)
+
             if (cipherLen <= GCM_TAG_BYTES || cipherLen > MAX_CHUNK_BYTES + GCM_TAG_BYTES) {
                 throw IOException("Geçersiz şifreli çerçeve boyutu: $cipherLen")
             }
