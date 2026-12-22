@@ -21,6 +21,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -44,6 +45,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
@@ -310,127 +312,132 @@ fun WebShareSheet(
                 val fingerprint = state.certFingerprint?.takeIf { it.isNotBlank() }
                 val showShaCard = showHttpsDetails && fingerprint != null
 
-                val qrBoxSize by animateDpAsState(
-                    targetValue = if (showShaCard) 168.dp else 196.dp,
-                    animationSpec = spring(dampingRatio = 0.78f, stiffness = 380f),
-                    label = "qrBoxSize",
-                )
-                val qrCorner by animateDpAsState(
-                    targetValue = if (showShaCard) 24.dp else 28.dp,
-                    animationSpec = spring(dampingRatio = 0.78f, stiffness = 380f),
-                    label = "qrCorner",
-                )
+                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                    val gap = 10.dp
+                    val pairSize = ((maxWidth - gap) / 2f).coerceIn(150.dp, 224.dp)
+                    val singleSize = (pairSize + 20.dp).coerceAtMost(216.dp)
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(qrCorner),
-                        color = Color.White,
-                        shadowElevation = 4.dp,
-                        modifier = Modifier.size(qrBoxSize),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(11.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            StyledQrCode(
-                                content = qrContent,
-                                size = qrBoxSize - 22.dp,
-                                dotColor = Color(0xFF141218),
-                                finderColor = Color(0xFF1E1B26),
-                            )
-                        }
-                    }
+                    val qrBoxSize by animateDpAsState(
+                        targetValue = if (showShaCard) pairSize else singleSize,
+                        animationSpec = spring(dampingRatio = 0.78f, stiffness = 380f),
+                        label = "qrBoxSize",
+                    )
+                    val qrCorner by animateDpAsState(
+                        targetValue = if (showShaCard) 24.dp else 28.dp,
+                        animationSpec = spring(dampingRatio = 0.78f, stiffness = 380f),
+                        label = "qrCorner",
+                    )
 
-                    AnimatedVisibility(
-                        visible = showShaCard,
-                        enter = expandHorizontally(
-                            animationSpec = spring(dampingRatio = 0.80f, stiffness = 380f),
-                            expandFrom = Alignment.Start,
-                        ) + fadeIn(tween(200)),
-                        exit = shrinkHorizontally(
-                            animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
-                            shrinkTowards = Alignment.Start,
-                        ) + fadeOut(tween(140)),
-                        modifier = Modifier.weight(1f, fill = false),
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        val fpText = fingerprint.orEmpty()
                         Surface(
-                            shape = RoundedCornerShape(24.dp),
-                            color = scheme.surfaceContainerHigh,
-                            modifier = Modifier
-                                .padding(start = 10.dp)
-                                .fillMaxWidth()
-                                .height(qrBoxSize),
+                            shape = RoundedCornerShape(qrCorner),
+                            color = Color.White,
+                            shadowElevation = 4.dp,
+                            modifier = Modifier.size(qrBoxSize),
                         ) {
-                            Column(
+                            Box(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .padding(12.dp),
-                                verticalArrangement = Arrangement.SpaceBetween,
+                                    .padding(10.dp),
+                                contentAlignment = Alignment.Center,
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Lock,
-                                        contentDescription = null,
-                                        tint = scheme.primary,
-                                        modifier = Modifier.size(14.dp),
-                                    )
-                                    Text(
-                                        text = "SHA-256",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = scheme.primary,
-                                    )
-                                }
-
-                                Text(
-                                    text = fpText,
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 10.sp,
-                                        lineHeight = 13.sp,
-                                    ),
-                                    color = scheme.onSurface,
-                                    maxLines = 6,
-                                    overflow = TextOverflow.Ellipsis,
+                                StyledQrCode(
+                                    content = qrContent,
+                                    size = qrBoxSize - 20.dp,
+                                    dotColor = Color(0xFF141218),
+                                    finderColor = Color(0xFF1E1B26),
                                 )
+                            }
+                        }
 
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = scheme.primaryContainer,
-                                    contentColor = scheme.onPrimaryContainer,
+                        AnimatedVisibility(
+                            visible = showShaCard,
+                            enter = expandHorizontally(
+                                animationSpec = spring(dampingRatio = 0.80f, stiffness = 380f),
+                                expandFrom = Alignment.Start,
+                            ) + fadeIn(tween(200)),
+                            exit = shrinkHorizontally(
+                                animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
+                                shrinkTowards = Alignment.Start,
+                            ) + fadeOut(tween(140)),
+                        ) {
+                            val fpText = fingerprint.orEmpty()
+                            Surface(
+                                shape = RoundedCornerShape(24.dp),
+                                color = scheme.surfaceContainerHigh,
+                                modifier = Modifier
+                                    .padding(start = gap)
+                                    .size(pairSize),
+                            ) {
+                                Column(
                                     modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(34.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .clickable {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            copyText(ctx, fpText)
-                                            Toast.makeText(
-                                                ctx,
-                                                wsTr("Sertifika parmak izi kopyalandı", "Certificate fingerprint copied"),
-                                                Toast.LENGTH_SHORT,
-                                            ).show()
-                                        },
+                                        .fillMaxSize()
+                                        .padding(12.dp),
+                                    verticalArrangement = Arrangement.SpaceBetween,
                                 ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Text(
-                                            text = wsTr("Parmak izini kopyala", "Copy fingerprint"),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.padding(horizontal = 8.dp),
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Lock,
+                                            contentDescription = null,
+                                            tint = scheme.primary,
+                                            modifier = Modifier.size(14.dp),
                                         )
+                                        Text(
+                                            text = "SHA-256",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = scheme.primary,
+                                        )
+                                    }
+
+                                    Text(
+                                        text = fpText,
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 11.5.sp,
+                                            lineHeight = 14.5.sp,
+                                            fontWeight = FontWeight.Medium,
+                                        ),
+                                        color = scheme.onSurface,
+                                        maxLines = 6,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = scheme.primaryContainer,
+                                        contentColor = scheme.onPrimaryContainer,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(34.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .clickable {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                copyText(ctx, fpText)
+                                                Toast.makeText(
+                                                    ctx,
+                                                    wsTr("Sertifika parmak izi kopyalandı", "Certificate fingerprint copied"),
+                                                    Toast.LENGTH_SHORT,
+                                                ).show()
+                                            },
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(
+                                                text = wsTr("Parmak izini kopyala", "Copy fingerprint"),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.padding(horizontal = 8.dp),
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -477,7 +484,7 @@ fun WebShareSheet(
                 AnimatedVisibility(visible = showHttpsDetails) {
                     Surface(
                         shape = RoundedCornerShape(18.dp),
-                        color = scheme.surfaceContainerHigh,
+                        color = scheme.errorContainer,
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(top = 8.dp),
@@ -488,10 +495,10 @@ fun WebShareSheet(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.Lock,
+                                imageVector = Icons.Filled.Warning,
                                 contentDescription = null,
-                                tint = scheme.primary,
-                                modifier = Modifier.size(16.dp),
+                                tint = scheme.onErrorContainer,
+                                modifier = Modifier.size(18.dp),
                             )
                             Text(
                                 text = wsTr(
@@ -499,7 +506,7 @@ fun WebShareSheet(
                                     "Local HTTPS certificate is generated on this device. Compare the browser's SHA-256 fingerprint with the value above before proceeding.",
                                 ),
                                 style = MaterialTheme.typography.bodySmall,
-                                color = scheme.onSurfaceVariant,
+                                color = scheme.onErrorContainer,
                                 textAlign = TextAlign.Start,
                             )
                         }
