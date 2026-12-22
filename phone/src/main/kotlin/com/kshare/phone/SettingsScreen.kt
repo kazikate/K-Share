@@ -114,7 +114,6 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
@@ -1162,7 +1161,7 @@ private fun SettingsCollapsingTopBar(
     val titleSize = lerp(34.sp, 22.sp, fraction)
     val titleStart = lerp(20.dp, 64.dp, fraction)
     val titleTop = lerp(expandedHeight - collapsedHeight, 0.dp, fraction)
-    val barColor = if (scheme.background.luminance() < 0.5f) Color.Black else scheme.background
+    val barColor = scheme.background
 
     Column(
         modifier = Modifier
