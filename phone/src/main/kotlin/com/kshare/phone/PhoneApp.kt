@@ -839,23 +839,17 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
             val rawFabExpandedW = remember(cancelText, cancelStyle, density) {
                 with(density) { textMeasurer.measure(cancelText, cancelStyle).size.width.toDp() } + 78.dp
             }
-            val maxFabW = if (toolbarW > 0.dp) {
-                (maxWidth - 32.dp - toolbarW - 12.dp).coerceAtLeast(66.dp)
-            } else {
-                rawFabExpandedW
-            }
+            val measuredToolbarW = if (toolbarW > 0.dp) toolbarW else 210.dp
+            val maxFabW = (maxWidth - 32.dp - measuredToolbarW - 12.dp).coerceAtLeast(66.dp)
             val fabExpandedW = minOf(rawFabExpandedW, maxFabW)
+
+            val collapsedGroupW = measuredToolbarW + 12.dp + 66.dp
+            val expandedGroupW = measuredToolbarW + 12.dp + fabExpandedW
+            val centeredStart = (maxWidth - collapsedGroupW) / 2f
+            val fitExpandedStart = maxWidth - 16.dp - expandedGroupW
+            val startPad = minOf(centeredStart, fitExpandedStart).coerceAtLeast(16.dp)
+            val menuEndPad = (maxWidth - (startPad + expandedGroupW)).coerceAtLeast(16.dp)
             val fabExpanded = cancelVisible || fabMenuOpen
-            val currentRowW = if (toolbarW > 0.dp) {
-                toolbarW + 12.dp + if (fabExpanded) fabExpandedW else 66.dp
-            } else {
-                0.dp
-            }
-            val menuEndPad = if (currentRowW > 0.dp) {
-                ((maxWidth - currentRowW) / 2f).coerceAtLeast(16.dp)
-            } else {
-                16.dp
-            }
 
             if (!cancelVisible) {
                 Box(
@@ -909,9 +903,8 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
 
             Row(
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(horizontal = 16.dp)
-                    .padding(bottom = 14.dp),
+                    .align(Alignment.BottomStart)
+                    .padding(start = startPad, bottom = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
