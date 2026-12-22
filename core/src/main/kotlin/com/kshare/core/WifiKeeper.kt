@@ -11,6 +11,7 @@ import android.os.PowerManager
 /** Aktarım modundayken Wi-Fi'nin uykuya geçmesini engeller (Wear OS dahil). */
 internal class WifiKeeper(private val ctx: Context) {
     private var wifiLock: WifiManager.WifiLock? = null
+    private var multicastLock: WifiManager.MulticastLock? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var callback: ConnectivityManager.NetworkCallback? = null
     private var started = false
@@ -24,6 +25,14 @@ internal class WifiKeeper(private val ctx: Context) {
         try {
             val wm = ctx.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
             wifiLock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "kshare:wifi").apply {
+                setReferenceCounted(false)
+                acquire()
+            }
+        } catch (_: Exception) {
+        }
+        try {
+            val wm = ctx.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+            multicastLock = wm.createMulticastLock("kshare:mdns").apply {
                 setReferenceCounted(false)
                 acquire()
             }
@@ -63,6 +72,8 @@ internal class WifiKeeper(private val ctx: Context) {
         started = false
         try { wifiLock?.takeIf { it.isHeld }?.release() } catch (_: Exception) {}
         wifiLock = null
+        try { multicastLock?.takeIf { it.isHeld }?.release() } catch (_: Exception) {}
+        multicastLock = null
         try { wakeLock?.takeIf { it.isHeld }?.release() } catch (_: Exception) {}
         wakeLock = null
         try { cm?.bindProcessToNetwork(null) } catch (_: Exception) {}
