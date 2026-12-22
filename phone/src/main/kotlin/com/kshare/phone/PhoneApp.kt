@@ -187,7 +187,6 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
         onDispose { webServer.stop() }
     }
 
-    // İsteğe bağlı aktarım istatistikleri (ayarlarda kapalıysa hiçbir veri toplamaz)
     TrackTransferStats(state = state, settings = settings, store = statsStore)
 
     LaunchedEffect(Unit) {
@@ -1811,6 +1810,49 @@ private fun SendingQueueRow(
 ) {
     val scheme = MaterialTheme.colorScheme
     val p by animateFloatAsState(targetValue = t.fraction, animationSpec = tween(260), label = "qProg")
+
+    var lastBytes by remember(t.id) { mutableLongStateOf(0L) }
+    var lastTime by remember(t.id) { mutableLongStateOf(0L) }
+    var smoothedBps by remember(t.id) { mutableDoubleStateOf(0.0) }
+
+    LaunchedEffect(t.done, t.finished, paused) {
+        if (t.finished || t.done <= 0L || paused) {
+            smoothedBps = 0.0
+            lastBytes = t.done
+            lastTime = System.currentTimeMillis()
+            return@LaunchedEffect
+        }
+        val now = System.currentTimeMillis()
+        if (lastTime > 0L && t.done >= lastBytes) {
+            val dt = now - lastTime
+            if (dt >= 350L) {
+                val inst = ((t.done - lastBytes) * 1000.0) / dt.toDouble()
+                smoothedBps = if (smoothedBps <= 0.0) inst else (smoothedBps * 0.6 + inst * 0.4)
+                lastBytes = t.done
+                lastTime = now
+            }
+        } else {
+            lastBytes = t.done
+            lastTime = now
+        }
+    }
+
+    val speedMeta = remember(smoothedBps, t.done, t.total, t.finished, paused) {
+        if (t.finished || paused || smoothedBps < 1024.0) {
+            ""
+        } else {
+            val speedStr = "${FileStore.sizeText(smoothedBps.toLong())}/s"
+            val rem = (t.total - t.done).coerceAtLeast(0L)
+            val etaSec = if (rem > 0L) (rem / smoothedBps).toLong() else 0L
+            val etaStr = when {
+                etaSec <= 0L -> ""
+                etaSec < 60L -> " · ~${etaSec}${homeTr(" sn", "s")}"
+                else -> " · ~${etaSec / 60}${homeTr(" dk ", "m ")}${etaSec % 60}${homeTr(" sn", "s")}"
+            }
+            " · $speedStr$etaStr"
+        }
+    }
+
     val topR = when (pos) {
         TransferSegPos.Single, TransferSegPos.Top -> 24.dp
         TransferSegPos.Middle, TransferSegPos.Bottom -> 6.dp
@@ -1886,7 +1928,7 @@ private fun SendingQueueRow(
                             t.finished -> "${homeTr("Gönderildi", "Sent")} · ${FileStore.sizeText(t.total)}"
                             isQueued -> "${homeTr("Sırada", "Queued")} · ${FileStore.sizeText(t.total)}"
                             paused -> "${homeTr("Duraklatıldı", "Paused")} · %${(t.fraction * 100).toInt()}"
-                            else -> "${FileStore.sizeText(t.done)} / ${FileStore.sizeText(t.total)} · %${(t.fraction * 100).toInt()}"
+                            else -> "${FileStore.sizeText(t.done)} / ${FileStore.sizeText(t.total)} · %${(t.fraction * 100).toInt()}$speedMeta"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = if (paused && !t.finished && !isQueued) scheme.primary else scheme.onSurfaceVariant,
