@@ -180,11 +180,15 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
     val hazeState = remember { HazeState() }
 
     val historyStore = remember { TransferHistoryStore(ctx.applicationContext) }
+    val statsStore = remember { TransferStatsStore(ctx.applicationContext) }
     val webServer = remember { LocalWebServer(ctx.applicationContext) }
     val webState by webServer.state.collectAsStateWithLifecycle()
     DisposableEffect(Unit) {
         onDispose { webServer.stop() }
     }
+
+    // İsteğe bağlı aktarım istatistikleri (ayarlarda kapalıysa hiçbir veri toplamaz)
+    TrackTransferStats(state = state, settings = settings, store = statsStore)
 
     LaunchedEffect(Unit) {
         delay(1_500)
@@ -381,10 +385,10 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
             } else {
                 (s.overall * 100f).roundToInt().coerceIn(0, 100)
             }
-            val title = if (active.sending) {
-                homeTr("K-Share · Gönderiliyor", "K-Share · Sending")
-            } else {
-                homeTr("K-Share · Alınıyor", "K-Share · Receiving")
+            val title = when {
+                s.paused -> homeTr("K-Share · Duraklatıldı", "K-Share · Paused")
+                active.sending -> homeTr("K-Share · Gönderiliyor", "K-Share · Sending")
+                else -> homeTr("K-Share · Alınıyor", "K-Share · Receiving")
             }
             TransferForegroundService.update(
                 ctx = ctx.applicationContext,
@@ -484,7 +488,6 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
     LaunchedEffect(granted, tab) {
         if (granted) {
             if (!engineWarm[0]) {
-                // İlk kareler çizilsin; radyo/Nearby IPC'leri ana iş parçacığını açılışta tıkamasın
                 delay(350)
                 engineWarm[0] = true
             }
@@ -740,6 +743,11 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                                         if (showSendQueue) {
                                             sendingQueueItems(
                                                 transfers = state.transfers,
+                                                paused = state.paused,
+                                                onTogglePause = {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    vm.togglePause()
+                                                },
                                                 onCancelItem = { id ->
                                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                     vm.cancelItem(id)
@@ -753,6 +761,10 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                                         receiveItems(
                                             state = state,
                                             deviceName = deviceName,
+                                            onTogglePause = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                vm.togglePause()
+                                            },
                                             onCancelItem = { id ->
                                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                 vm.cancelItem(id)
@@ -1061,6 +1073,7 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
             ) {
                 SettingsScreen(
                     settings = settings,
+                    statsStore = statsStore,
                     deviceName = deviceName,
                     permissionsGranted = granted,
                     onEditName = { showName = true },
@@ -1235,6 +1248,85 @@ internal fun BottomFadeScrim(modifier: Modifier = Modifier, height: Dp = 120.dp)
         topToBottom = false,
         maxAlpha = 0.95f,
     )
+}
+
+@Composable
+private fun ExpressivePausePill(
+    paused: Boolean,
+    onClick: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.92f else 1f,
+        animationSpec = spring(dampingRatio = 0.46f, stiffness = 460f),
+        label = "pausePillScale",
+    )
+    val bg by animateColorAsState(
+        targetValue = if (paused) scheme.primary else scheme.secondaryContainer,
+        animationSpec = tween(180),
+        label = "pausePillBg",
+    )
+    val fg by animateColorAsState(
+        targetValue = if (paused) scheme.onPrimary else scheme.onSecondaryContainer,
+        animationSpec = tween(180),
+        label = "pausePillFg",
+    )
+
+    Surface(
+        onClick = onClick,
+        interactionSource = interaction,
+        shape = CircleShape,
+        color = bg,
+        contentColor = fg,
+        modifier = Modifier.graphicsLayer { scaleX = scale; scaleY = scale },
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (paused) {
+                PlayGlyph(14.dp, fg)
+            } else {
+                PauseGlyph(14.dp, fg)
+            }
+            Text(
+                text = if (paused) homeTr("Devam Et", "Resume") else homeTr("Duraklat", "Pause"),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+    }
+}
+
+@Composable
+private fun PauseGlyph(size: Dp, color: Color) {
+    Canvas(Modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val barW = w * 0.26f
+        val r = CornerRadius(barW / 2f, barW / 2f)
+        drawRoundRect(color, Offset(w * 0.16f, h * 0.14f), Size(barW, h * 0.72f), r)
+        drawRoundRect(color, Offset(w * 0.58f, h * 0.14f), Size(barW, h * 0.72f), r)
+    }
+}
+
+@Composable
+private fun PlayGlyph(size: Dp, color: Color) {
+    Canvas(Modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val p = Path().apply {
+            moveTo(w * 0.24f, h * 0.14f)
+            lineTo(w * 0.84f, h * 0.50f)
+            lineTo(w * 0.24f, h * 0.86f)
+            close()
+        }
+        drawPath(p, color)
+    }
 }
 
 @Composable
@@ -1653,28 +1745,39 @@ private fun pickedUris(data: Intent): List<Uri> {
 
 private fun LazyListScope.sendingQueueItems(
     transfers: List<TransferItem>,
+    paused: Boolean,
+    onTogglePause: () -> Unit,
     onCancelItem: (Long) -> Unit,
 ) {
     val doneCount = transfers.count { it.finished }
+    val hasActive = transfers.any { !it.finished }
     item(key = "sending_queue_header") {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 2.dp),
+                .padding(horizontal = 8.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Text(
-                text = homeTr("Aktarım Kuyruğu", "Transfer Queue"),
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.primary,
-            )
-            Text(
-                text = "$doneCount / ${transfers.size}",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = homeTr("Aktarım Kuyruğu", "Transfer Queue"),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Text(
+                    text = "$doneCount / ${transfers.size}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (hasActive) {
+                ExpressivePausePill(paused = paused, onClick = onTogglePause)
+            }
         }
     }
     item(key = "sending_queue_group") {
@@ -1690,6 +1793,7 @@ private fun LazyListScope.sendingQueueItems(
                     SendingQueueRow(
                         t = t,
                         pos = pos,
+                        paused = paused,
                         onCancel = { onCancelItem(t.id) },
                     )
                 }
@@ -1702,6 +1806,7 @@ private fun LazyListScope.sendingQueueItems(
 private fun SendingQueueRow(
     t: TransferItem,
     pos: TransferSegPos,
+    paused: Boolean,
     onCancel: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -1780,10 +1885,11 @@ private fun SendingQueueRow(
                         text = when {
                             t.finished -> "${homeTr("Gönderildi", "Sent")} · ${FileStore.sizeText(t.total)}"
                             isQueued -> "${homeTr("Sırada", "Queued")} · ${FileStore.sizeText(t.total)}"
+                            paused -> "${homeTr("Duraklatıldı", "Paused")} · %${(t.fraction * 100).toInt()}"
                             else -> "${FileStore.sizeText(t.done)} / ${FileStore.sizeText(t.total)} · %${(t.fraction * 100).toInt()}"
                         },
                         style = MaterialTheme.typography.bodySmall,
-                        color = scheme.onSurfaceVariant,
+                        color = if (paused && !t.finished && !isQueued) scheme.primary else scheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -1811,6 +1917,7 @@ private fun SendingQueueRow(
 private fun LazyListScope.receiveItems(
     state: ShareState,
     deviceName: String,
+    onTogglePause: () -> Unit,
     onCancelItem: (Long) -> Unit,
 ) {
     item {
@@ -1826,14 +1933,25 @@ private fun LazyListScope.receiveItems(
     }
     if (state.isSlow && state.transfers.any { !it.finished }) item { SlowHint() }
     if (state.transfers.isNotEmpty()) {
+        val hasActive = state.stage == Stage.Transferring && state.transfers.any { !it.finished }
         item {
-            Text(
-                text = stringResource(R.string.section_received),
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(start = 12.dp, top = 4.dp),
-            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = stringResource(R.string.section_received),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                if (hasActive) {
+                    ExpressivePausePill(paused = state.paused, onClick = onTogglePause)
+                }
+            }
         }
         item(key = "received_group") {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -1848,6 +1966,7 @@ private fun LazyListScope.receiveItems(
                         TransferRow(
                             t = t,
                             pos = pos,
+                            paused = state.paused,
                             onCancel = { onCancelItem(t.id) },
                         )
                     }
@@ -1863,6 +1982,7 @@ private val UrlPattern = Regex("https?://[^\\s]+", RegexOption.IGNORE_CASE)
 private fun TransferRow(
     t: TransferItem,
     pos: TransferSegPos,
+    paused: Boolean,
     onCancel: () -> Unit,
 ) {
     val ctx = LocalContext.current
@@ -1893,9 +2013,11 @@ private fun TransferRow(
     var lastTime by remember(t.id) { mutableLongStateOf(0L) }
     var smoothedBps by remember(t.id) { mutableDoubleStateOf(0.0) }
 
-    LaunchedEffect(t.done, t.finished) {
-        if (t.finished || t.done <= 0L) {
+    LaunchedEffect(t.done, t.finished, paused) {
+        if (t.finished || t.done <= 0L || paused) {
             smoothedBps = 0.0
+            lastBytes = t.done
+            lastTime = System.currentTimeMillis()
             return@LaunchedEffect
         }
         val now = System.currentTimeMillis()
@@ -1913,8 +2035,8 @@ private fun TransferRow(
         }
     }
 
-    val speedMeta = remember(smoothedBps, t.done, t.total, t.finished) {
-        if (t.finished || smoothedBps < 1024.0) {
+    val speedMeta = remember(smoothedBps, t.done, t.total, t.finished, paused) {
+        if (t.finished || paused || smoothedBps < 1024.0) {
             ""
         } else {
             val speedStr = "${FileStore.sizeText(smoothedBps.toLong())}/s"
@@ -2036,6 +2158,7 @@ private fun TransferRow(
                         text = when {
                             t.total <= 0 -> stringResource(R.string.transfer_waiting)
                             canOpen -> stringResource(R.string.transfer_done_open, FileStore.sizeText(t.total))
+                            paused && !t.finished -> "${homeTr("Duraklatıldı", "Paused")} · %${(t.fraction * 100).toInt()}"
                             else -> stringResource(
                                 R.string.transfer_progress,
                                 FileStore.sizeText(if (t.finished) t.total else t.done),
@@ -2044,7 +2167,7 @@ private fun TransferRow(
                             ) + speedMeta
                         },
                         style = MaterialTheme.typography.bodySmall,
-                        color = scheme.onSurfaceVariant,
+                        color = if (paused && !t.finished) scheme.primary else scheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
