@@ -119,6 +119,8 @@ class KShareEngine(context: Context, var deviceName: String) {
     private var startJob: Job? = null
     /** Wi-Fi (TCP) aktarımı sürerken true. Nearby bağlantısı kopsa bile aktarım bozulmasın. */
     @Volatile private var fastActive = false
+    /** Devam eden dosya kaydı sayısı: kayıt bitmeden radyo sıfırlanmasın. */
+    private val savingCount = java.util.concurrent.atomic.AtomicInteger(0)
     @Volatile private var deferredDisconnect: String? = null
     /** Her reset()te artar; eski başlatma denemelerinin geç gelen callback'leri yok sayılır. */
     @Volatile private var startGen = 0
@@ -811,6 +813,13 @@ class KShareEngine(context: Context, var deviceName: String) {
     private fun restartAfterDisconnect(endpointId: String, receiver: Boolean) {
         scope.launch {
             delay(DISCONNECT_SETTLE_MS)
+            // Alınan dosya hâlâ kaydediliyorsa (saatte yavaş olabiliyor) bitmesini bekle:
+            // reset() Nearby'yi durdurup kaydı ve satırın "bitti" olmasını bozabiliyordu
+            var waited = 0L
+            while (savingCount.get() > 0 && waited < SAVE_WAIT_MAX_MS) {
+                delay(200)
+                waited += 200
+            }
             // Bu arada başka bir uç noktayla yeni bağlantı kurulduysa radyoya dokunma
             val other = activeEndpoint
             if (other != null && other != endpointId) return@launch
@@ -1173,6 +1182,7 @@ class KShareEngine(context: Context, var deviceName: String) {
                                 _state.update { s -> s.copy(transfers = s.transfers.filterNot { it.id == cid }) }
                             }
                         } else if (!fastDone && System.currentTimeMillis() - cancelAt >= 2500) {
+                            android.util.Log.w("KShare", "Wi-Fi alma istisnası: ${e.javaClass.simpleName}: ${e.message}")
                             fail(app.getString(R.string.core_err_wifi_interrupted, e.message.orEmpty()))
                         }
                     } finally {
@@ -1590,11 +1600,16 @@ class KShareEngine(context: Context, var deviceName: String) {
         val payload = incomingFiles.remove(pid) ?: return
         val name = FileSaver.sanitizeFileName(names.remove(pid) ?: "kshare_$pid")
         val pfd = payload.asFile()?.asParcelFileDescriptor() ?: return
+        savingCount.incrementAndGet()
         scope.launch {
-            val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    ParcelFileDescriptor.AutoCloseInputStream(pfd).use { saver.save(name, it) }
+            val result = try {
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        ParcelFileDescriptor.AutoCloseInputStream(pfd).use { saver.save(name, it) }
+                    }
                 }
+            } finally {
+                savingCount.decrementAndGet()
             }
             result
                 .onSuccess { uri ->
@@ -1621,7 +1636,10 @@ class KShareEngine(context: Context, var deviceName: String) {
                         )
                     }
                 }
-                .onFailure { fail(app.getString(R.string.core_err_save_failed, it.message.orEmpty())) }
+                .onFailure {
+                    android.util.Log.w("KShare", "Alınan dosya kaydedilemedi ($name): ${it.javaClass.simpleName}: ${it.message}")
+                    fail(app.getString(R.string.core_err_save_failed, it.message.orEmpty()))
+                }
         }
     }
 
@@ -1658,6 +1676,7 @@ class KShareEngine(context: Context, var deviceName: String) {
         const val RADIO_REFRESH_GAP_MS = 450L
         const val RADIO_RETRY_BACKOFF_MS = 700L
         const val DISCONNECT_SETTLE_MS = 1_200L
+        const val SAVE_WAIT_MAX_MS = 60_000L
         const val MAX_RADIO_RETRIES = 3
         const val PEER_STALE_MS = 12_000L
         const val ERROR_DISPLAY_MS = 5_000L
