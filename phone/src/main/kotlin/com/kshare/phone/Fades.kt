@@ -17,7 +17,8 @@ import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.hazeEffect
 
-private val ProgressiveFadeEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+// Üst kısımda blur'u güçlü tutar, alt kenara inerken yatay teğetle sıfıra eritir (sınır çizgisi bırakmaz).
+private val ProgressiveFadeEasing = CubicBezierEasing(0.55f, 0f, 0.75f, 1f)
 
 internal fun Modifier.frostedBar(
     hazeState: HazeState,
@@ -52,10 +53,10 @@ internal fun Modifier.frostedBar(
             if (progressive) {
                 Brush.verticalGradient(
                     0.00f to color.copy(alpha = effectiveAlpha),
-                    0.35f to color.copy(alpha = effectiveAlpha * 0.78f),
-                    0.62f to color.copy(alpha = effectiveAlpha * 0.40f),
-                    0.80f to color.copy(alpha = effectiveAlpha * 0.14f),
-                    0.92f to color.copy(alpha = effectiveAlpha * 0.03f),
+                    0.45f to color.copy(alpha = effectiveAlpha * 0.92f),
+                    0.68f to color.copy(alpha = effectiveAlpha * 0.62f),
+                    0.84f to color.copy(alpha = effectiveAlpha * 0.24f),
+                    0.94f to color.copy(alpha = effectiveAlpha * 0.05f),
                     1.00f to color.copy(alpha = 0f),
                 )
             } else {
