@@ -99,8 +99,8 @@ private class ItemCancelledException : Exception()
  * Cihaz keşfi hem Google Nearby Connections hem de yerel ağ (mDNS + UDP Broadcast) üzerinden yapılır;
  * aynı cihaz [myDeviceId] üzerinden tekilleştirilir. Bağlantıda öncelikle doğrudan LAN (ECDH + AES-256-GCM)
  * denenir, başarısız olursa otomatik olarak Nearby Connections yoluna geçilir.
- * V3E protokolü ile parçalı (512 KB) aktarım, kesilen aktarımı kaldığı yerden devam ettirme (Transfer Resume)
- * ve uçtan uca SHA-256 bütünlük doğrulaması destekler.
+ * V3E protokolü ile parçalı (512 KB) aktarım, kesilen aktarımı kaldığı yerden devam ettirme (Transfer Resume),
+ * canlı Duraklat/Devam Et ve uçtan uca SHA-256 bütünlük doğrulaması destekler.
  */
 class KShareEngine(context: Context, var deviceName: String) {
 
@@ -139,6 +139,7 @@ class KShareEngine(context: Context, var deviceName: String) {
 
     @Volatile private var sending = false
     @Volatile private var receiving = false
+    @Volatile private var transferPaused = false
     private var pendingUris: List<Uri> = emptyList()
     private var activeEndpoint: String? = null
     private var outgoingTotal = 0
@@ -178,10 +179,11 @@ class KShareEngine(context: Context, var deviceName: String) {
     private var authTimeoutJob: Job? = null
     private var outgoingAuthGate: CompletableDeferred<Boolean>? = null
 
-    // Doğrudan LAN kontrol kanalı (mDNS/UDP -> TCP ECDH el sıkışması)
+    // Doğrudan LAN kontrol kanalı (mDNS/UDP -> TCP ECDH el sıkışması + heartbeat)
     private var lanServerJob: Job? = null
     @Volatile private var lanControlServer: ServerSocket? = null
     private var lanSessionJob: Job? = null
+    private var lanPingJob: Job? = null
     @Volatile private var lanControlSocket: Socket? = null
     @Volatile private var lanControlOut: DataOutputStream? = null
     private val lanControlWriteLock = Any()
@@ -343,7 +345,38 @@ class KShareEngine(context: Context, var deviceName: String) {
     fun clearTransfers() {
         errorClearJob?.cancel()
         errorClearJob = null
-        _state.update { it.copy(transfers = emptyList(), error = null) }
+        transferPaused = false
+        _state.update { it.copy(transfers = emptyList(), error = null, paused = false) }
+    }
+
+    fun pauseTransfer() {
+        if (_state.value.stage != Stage.Transferring || transferPaused) return
+        transferPaused = true
+        _state.update { it.copy(paused = true) }
+        sendControlMessage(PAUSE_MSG)
+    }
+
+    fun resumeTransfer() {
+        if (_state.value.stage != Stage.Transferring || !transferPaused) return
+        transferPaused = false
+        _state.update { it.copy(paused = false) }
+        sendControlMessage(RESUME_MSG)
+    }
+
+    fun togglePause() {
+        if (transferPaused) resumeTransfer() else pauseTransfer()
+    }
+
+    private fun onRemotePause() {
+        if (_state.value.stage != Stage.Transferring) return
+        transferPaused = true
+        _state.update { it.copy(paused = true) }
+    }
+
+    private fun onRemoteResume() {
+        if (_state.value.stage != Stage.Transferring) return
+        transferPaused = false
+        _state.update { it.copy(paused = false) }
     }
 
     fun startReceiving() {
@@ -460,9 +493,18 @@ class KShareEngine(context: Context, var deviceName: String) {
         clearRetry()
         cancelledItems.clear()
         lastItemCancelAt = 0L
+        transferPaused = false
         pendingUris = uris
         fastAddr = CompletableDeferred()
-        _state.update { it.copy(stage = Stage.Connecting, outgoingCode = null, transfers = emptyList(), error = null) }
+        _state.update {
+            it.copy(
+                stage = Stage.Connecting,
+                outgoingCode = null,
+                transfers = emptyList(),
+                error = null,
+                paused = false,
+            )
+        }
 
         val lanPeer = lanPeers[peerId]
         val nearbyInfo = nearbyPeers[peerId]
@@ -608,7 +650,7 @@ class KShareEngine(context: Context, var deviceName: String) {
             if (outgoing.isEmpty()) {
                 val doneCount = _state.value.transfers.count { it.finished }
                 if (doneCount > 0) {
-                    _state.update { it.copy(stage = Stage.Done, sentCount = doneCount) }
+                    _state.update { it.copy(stage = Stage.Done, sentCount = doneCount, paused = false) }
                     val ep = activeEndpoint
                     scope.launch {
                         delay(1500)
@@ -676,6 +718,7 @@ class KShareEngine(context: Context, var deviceName: String) {
 
     private fun endTransfer(endpoint: String?, remote: Boolean) {
         cancelAt = System.currentTimeMillis()
+        transferPaused = false
         val wasSending = sending
         runCatching { outgoing.toList().forEach { client.cancelPayload(it) } }
         runCatching { incomingFiles.keys.toList().forEach { client.cancelPayload(it) } }
@@ -695,7 +738,16 @@ class KShareEngine(context: Context, var deviceName: String) {
         outgoingTotal = 0
         activeEndpoint = null
         clearTransfers()
-        _state.update { it.copy(stage = Stage.Idle, incoming = null, outgoingCode = null, linkQuality = 0, error = null) }
+        _state.update {
+            it.copy(
+                stage = Stage.Idle,
+                incoming = null,
+                outgoingCode = null,
+                linkQuality = 0,
+                error = null,
+                paused = false,
+            )
+        }
         scope.launch {
             if (!remote) delay(350)
             if (endpoint != null) runCatching { client.disconnectFromEndpoint(endpoint) }
@@ -712,6 +764,7 @@ class KShareEngine(context: Context, var deviceName: String) {
     private fun reset() {
         startGen++
         deferredDisconnect = null
+        transferPaused = false
         startJob?.cancel()
         startJob = null
         discoveryRefreshJob?.cancel()
@@ -920,6 +973,7 @@ class KShareEngine(context: Context, var deviceName: String) {
             val dataServer = runCatching { ServerSocket(0, 16, InetAddress.getByName(bindIp)) }.getOrNull() ?: return
             fastServer = dataServer
             fastDone = false
+            transferPaused = false
             val token = secureToken(16)
             val advertisedStreams = if (myType == "W" || !parallelEnabled) 1 else MAX_PARALLEL_STREAMS
 
@@ -936,6 +990,7 @@ class KShareEngine(context: Context, var deviceName: String) {
                         error = null,
                         transfers = emptyList(),
                         linkQuality = 3,
+                        paused = false,
                     )
                 }
             }
@@ -949,13 +1004,16 @@ class KShareEngine(context: Context, var deviceName: String) {
             }
 
             startedTransfer = true
-            socket.soTimeout = 0
+            socket.soTimeout = LAN_PING_TIMEOUT_MS
             val controlReader = scope.launch(Dispatchers.IO) { readLanControlLoop(inp) }
+            lanPingJob = startLanPingLoop()
             fastActive = true
             try {
                 receiveViaWifi(dataServer, token, sessionKey)
             } finally {
                 fastActive = false
+                lanPingJob?.cancel()
+                lanPingJob = null
                 controlReader.cancel()
             }
         } catch (_: Exception) {
@@ -1031,7 +1089,7 @@ class KShareEngine(context: Context, var deviceName: String) {
                     }
 
                     val peerEcdhPub = inp.readUTF()
-                    inp.readUTF() // peerIdentityPub
+                    inp.readUTF()
                     val authNonce = inp.readUTF()
 
                     val (sessionKey, authDigits) = deriveLanSecrets(myEcdh, peerEcdhPub)
@@ -1093,6 +1151,7 @@ class KShareEngine(context: Context, var deviceName: String) {
 
             client.stopDiscovery()
             lanDiscovery.stopDiscovery()
+            transferPaused = false
             _state.update {
                 it.copy(
                     stage = Stage.Transferring,
@@ -1101,22 +1160,27 @@ class KShareEngine(context: Context, var deviceName: String) {
                     peers = emptyList(),
                     error = null,
                     linkQuality = 3,
+                    paused = false,
                 )
             }
 
             val reader = controlInp?.let { inp ->
-                connectResult.soTimeout = 0
+                connectResult.soTimeout = LAN_PING_TIMEOUT_MS
                 scope.launch(Dispatchers.IO) { readLanControlLoop(inp) }
             }
+            lanPingJob = startLanPingLoop()
 
             val ok = sendViaWifi(fastAddress!!)
+            lanPingJob?.cancel()
+            lanPingJob = null
             reader?.cancel()
+
             if (!ok && sending) {
                 closeLanSession()
                 if (fallbackNearbyId != null) {
                     requestPeerConnection(fallbackNearbyId, peer.deviceId, allowRetry = true)
                 } else {
-                    _state.update { it.copy(stage = Stage.Discovering, outgoingCode = null) }
+                    _state.update { it.copy(stage = Stage.Discovering, outgoingCode = null, paused = false) }
                     publishPeers()
                     setError(app.getString(R.string.core_err_connection_failed))
                     startDiscoveryRefresh()
@@ -1130,13 +1194,31 @@ class KShareEngine(context: Context, var deviceName: String) {
         }
     }
 
+    private fun startLanPingLoop(): Job = scope.launch(Dispatchers.IO) {
+        while (lanSessionActive) {
+            delay(LAN_PING_INTERVAL_MS)
+            val out = lanControlOut ?: break
+            val ok = runCatching {
+                synchronized(lanControlWriteLock) {
+                    out.writeUTF(LAN_PING_MSG)
+                    out.flush()
+                }
+                true
+            }.getOrDefault(false)
+            if (!ok) break
+        }
+    }
+
     private suspend fun readLanControlLoop(inp: DataInputStream) {
         try {
             while (lanSessionActive) {
                 val msg = inp.readUTF()
+                if (msg == LAN_PING_MSG) continue
                 withContext(Dispatchers.Main.immediate) {
                     when {
                         msg == CANCEL_MSG -> onRemoteCancel()
+                        msg == PAUSE_MSG -> onRemotePause()
+                        msg == RESUME_MSG -> onRemoteResume()
                         msg == FAST_DONE_MSG -> {
                             fastDone = true
                             runCatching { fastServer?.close() }
@@ -1149,7 +1231,19 @@ class KShareEngine(context: Context, var deviceName: String) {
                 }
             }
         } catch (_: Exception) {
+            if (lanSessionActive && !fastDone && _state.value.stage == Stage.Transferring) {
+                withContext(Dispatchers.Main.immediate) {
+                    onLanLinkLost()
+                }
+            }
         }
+    }
+
+    private fun onLanLinkLost() {
+        if (!lanSessionActive || fastDone) return
+        // Veri soketlerini anında kapat ki alıcı/gönderici takılı kalmasın ve .part korunsun
+        fastSockets.toList().forEach { runCatching { it.close() } }
+        runCatching { fastServer?.close() }
     }
 
     private fun closeLanServer() {
@@ -1162,6 +1256,8 @@ class KShareEngine(context: Context, var deviceName: String) {
 
     private fun closeLanSession() {
         lanSessionActive = false
+        lanPingJob?.cancel()
+        lanPingJob = null
         lanSessionJob?.cancel()
         lanSessionJob = null
         lanAcceptDeferred?.complete(false)
@@ -1244,6 +1340,7 @@ class KShareEngine(context: Context, var deviceName: String) {
                 clearAuthState()
                 cancelledItems.clear()
                 lastItemCancelAt = 0L
+                transferPaused = false
                 client.stopDiscovery()
                 client.stopAdvertising()
                 lanDiscovery.stopAll()
@@ -1258,6 +1355,7 @@ class KShareEngine(context: Context, var deviceName: String) {
                         outgoingCode = null,
                         peers = emptyList(),
                         error = null,
+                        paused = false,
                         transfers = if (sending) it.transfers else emptyList(),
                     )
                 }
@@ -1392,6 +1490,8 @@ class KShareEngine(context: Context, var deviceName: String) {
                     val s = String(bytes)
                     when {
                         s == CANCEL_MSG -> onRemoteCancel()
+                        s == PAUSE_MSG -> onRemotePause()
+                        s == RESUME_MSG -> onRemoteResume()
                         s == FAST_DONE_MSG -> {
                             fastDone = true
                             runCatching { fastServer?.close() }
@@ -1581,7 +1681,7 @@ class KShareEngine(context: Context, var deviceName: String) {
         val activeWorkers = AtomicInteger(0)
         val workerJobs = ArrayList<Job>()
         try {
-            server.soTimeout = 20_000
+            server.soTimeout = 15_000
             while (!server.isClosed && !fastDone && receiving) {
                 val socket = try {
                     server.accept()
@@ -1600,7 +1700,7 @@ class KShareEngine(context: Context, var deviceName: String) {
                     try {
                         socket.tcpNoDelay = true
                         socket.receiveBufferSize = 1 shl 20
-                        socket.soTimeout = 120_000
+                        socket.soTimeout = DATA_READ_TIMEOUT_MS
                         val rawIn = DataInputStream(BufferedInputStream(socket.getInputStream(), 256 * 1024))
                         val rawOut = DataOutputStream(BufferedOutputStream(socket.getOutputStream(), 64 * 1024))
                         if (rawIn.readUTF() != token) return@launch
@@ -1715,16 +1815,19 @@ class KShareEngine(context: Context, var deviceName: String) {
                     } catch (e: Exception) {
                         val cid = currentFileId
                         val res = currentResume
-                        val isItemCancel = waitIfItemCancelled(cid)
-                        if (isItemCancel) {
+                        val explicitItemCancel = cid != null && cid in cancelledItems
+                        if (explicitItemCancel) {
                             if (res != null) resumeStore.discard(res)
-                            if (cid != null) {
-                                _state.update { s -> s.copy(transfers = s.transfers.filterNot { it.id == cid }) }
-                            }
+                            _state.update { s -> s.copy(transfers = s.transfers.filterNot { it.id == cid }) }
                         } else {
-                            // Bağlantı kopmasında yarım kalan dosyayı silme: bir sonraki aktarımda devam etsin
+                            // Bağlantı kopmasında veya genel iptalde .part dosyasını koru ki sonraki aktarımda devam etsin
                             if (res != null) resumeStore.releaseKeepPartial(res)
-                            if (!fastDone && System.currentTimeMillis() - cancelAt >= 2500) {
+                            val isAnyCancel = waitIfItemCancelled(cid)
+                            if (isAnyCancel) {
+                                if (cid != null) {
+                                    _state.update { s -> s.copy(transfers = s.transfers.filterNot { it.id == cid }) }
+                                }
+                            } else if (!fastDone && System.currentTimeMillis() - cancelAt >= 2500) {
                                 if (isV2Stream) {
                                     runCatching {
                                         DataOutputStream(socket.getOutputStream()).apply {
@@ -1735,6 +1838,7 @@ class KShareEngine(context: Context, var deviceName: String) {
                                 }
                                 android.util.Log.e("KShare", "Wi-Fi receive failed: ${e.javaClass.simpleName}: ${e.message}", e)
                                 fail(app.getString(R.string.core_err_wifi_interrupted, "Alıcı: ${e.javaClass.simpleName}: ${e.message.orEmpty()}"))
+                                runCatching { server.close() }
                             }
                         }
                     } finally {
@@ -1753,7 +1857,7 @@ class KShareEngine(context: Context, var deviceName: String) {
         }
     }
 
-    /** V3E Alıcı: 512 KB parçalı, her parça SHA-256 doğrulamalı, kesilirse kaldığı yerden devam eden akış. */
+    /** V3E Alıcı: 512 KB parçalı, her parça SHA-256 doğrulamalı, duraklatılabilir ve kesilirse devam edebilen akış. */
     private suspend fun receiveViaWifiV3(
         socket: Socket,
         rawIn: DataInputStream,
@@ -1776,6 +1880,7 @@ class KShareEngine(context: Context, var deviceName: String) {
         val expectedFullHash = ByteArray(32)
 
         while (!fastDone && receiving) {
+            socket.soTimeout = DATA_READ_TIMEOUT_MS
             val id = encIn.readLong()
             if (id == 0L) break
 
@@ -1814,7 +1919,6 @@ class KShareEngine(context: Context, var deviceName: String) {
                 }
             }
 
-            // Göndericiye kaldığımız bayt konumunu bildir (0 ise baştan, >0 ise devam)
             encOut.writeLong(session.resumeOffset)
             encOut.flush()
 
@@ -1827,6 +1931,7 @@ class KShareEngine(context: Context, var deviceName: String) {
                 while (written < size) {
                     if (id in cancelledItems) throw ItemCancelledException()
                     val chunkOff = encIn.readLong()
+                    if (chunkOff == V3_KEEPALIVE_OFFSET) continue
                     val chunkLen = encIn.readInt()
                     if (chunkOff != written || chunkLen <= 0 || chunkLen > chunkBuf.size || written + chunkLen > size) {
                         throw IOException("Geçersiz parça başlığı (off=$chunkOff, len=$chunkLen)")
@@ -1854,7 +1959,8 @@ class KShareEngine(context: Context, var deviceName: String) {
                 raf.fd.sync()
             }
 
-            // Tüm dosya SHA-256 bütünlük doğrulaması
+            // Son hash hesaplaması ve MediaStore kaydı büyük dosyalarda birkaç saniye sürebilir
+            socket.soTimeout = FINALIZE_TIMEOUT_MS
             encIn.readFully(expectedFullHash)
             val actualFullHash = fullDigest?.digest() ?: resumeStore.computeFileSha256(session.partFile)
             if (!MessageDigest.isEqual(actualFullHash, expectedFullHash)) {
@@ -1865,7 +1971,6 @@ class KShareEngine(context: Context, var deviceName: String) {
                 throw IOException("Dosya SHA-256 bütünlük doğrulaması başarısız ($name)")
             }
 
-            // Doğrulanan dosyayı MediaStore'a (Download/K-Share) yayımla ve geçici dosyayı temizle
             val savedUri = FileInputStream(session.partFile).use { fis ->
                 saver.save(name, fis)
             }
@@ -1895,7 +2000,7 @@ class KShareEngine(context: Context, var deviceName: String) {
     private suspend fun waitIfItemCancelled(cid: Long?): Boolean {
         if (cid != null && cid in cancelledItems) return true
         if (System.currentTimeMillis() - lastItemCancelAt < 2000L) return true
-        repeat(30) {
+        repeat(20) {
             delay(50)
             if (cid != null && cid in cancelledItems) return true
             if (System.currentTimeMillis() - lastItemCancelAt < 2000L) return true
@@ -1967,10 +2072,12 @@ class KShareEngine(context: Context, var deviceName: String) {
             sendControlMessage(FAST_DONE_MSG)
 
             if (completedCount > 0) {
+                transferPaused = false
                 _state.update { s ->
                     s.copy(
                         stage = Stage.Done,
                         sentCount = completedCount,
+                        paused = false,
                         transfers = s.transfers.map {
                             if (it.sending && !it.finished) it.copy(finished = true, done = it.total) else it
                         },
@@ -1986,13 +2093,14 @@ class KShareEngine(context: Context, var deviceName: String) {
             }
         } catch (e: Exception) {
             runCatching { probe.close() }
+            transferPaused = false
             val completedCount = sentCounter.get()
             android.util.Log.w(
                 "KShare",
                 "Wi-Fi gönderim istisnası (tamamlanan=$completedCount): ${e.javaClass.simpleName}: ${e.message}",
             )
             if (completedCount > 0) {
-                _state.update { s -> s.copy(stage = Stage.Done, sentCount = completedCount) }
+                _state.update { s -> s.copy(stage = Stage.Done, sentCount = completedCount, paused = false) }
                 fail(app.getString(R.string.core_err_wifi_interrupted, e.message ?: e.javaClass.simpleName))
                 val endpoint = activeEndpoint
                 scope.launch {
@@ -2002,7 +2110,7 @@ class KShareEngine(context: Context, var deviceName: String) {
             } else if (sending) {
                 val now = System.currentTimeMillis()
                 nearbyPeers.keys.forEach { peerLastSeen[it] = now }
-                _state.update { it.copy(stage = Stage.Discovering, outgoingCode = null, transfers = emptyList()) }
+                _state.update { it.copy(stage = Stage.Discovering, outgoingCode = null, transfers = emptyList(), paused = false) }
                 publishPeers()
                 if (now - lastItemCancelAt >= 2000L) {
                     fail(app.getString(R.string.core_err_wifi_interrupted, e.message ?: e.javaClass.simpleName))
@@ -2020,7 +2128,7 @@ class KShareEngine(context: Context, var deviceName: String) {
         return minOf(target, peerMaxStreams, files.size)
     }
 
-    /** V3E Gönderici: parmak izi gönderir, alıcının kaldığı ofsetten 512 KB parçalarla devam eder ve SHA-256 doğrular. */
+    /** V3E Gönderici: parmak izi gönderir, alıcının kaldığı ofsetten 512 KB parçalarla devam eder, duraklatmayı destekler. */
     private suspend fun runSendWorkerV3(
         addr: FastAddr,
         queue: ConcurrentLinkedQueue<QueuedFile>,
@@ -2045,7 +2153,7 @@ class KShareEngine(context: Context, var deviceName: String) {
             try {
                 socket.tcpNoDelay = true
                 socket.sendBufferSize = 1 shl 20
-                socket.soTimeout = 120_000
+                socket.soTimeout = DATA_READ_TIMEOUT_MS
 
                 val rawOut = DataOutputStream(BufferedOutputStream(socket.getOutputStream(), 256 * 1024))
                 val rawIn = DataInputStream(BufferedInputStream(socket.getInputStream(), 64 * 1024))
@@ -2068,6 +2176,7 @@ class KShareEngine(context: Context, var deviceName: String) {
 
                     currentItemId = f.id
                     activeItemSockets[f.id] = socket
+                    socket.soTimeout = DATA_READ_TIMEOUT_MS
 
                     val quickHash = resumeStore.computeQuickFingerprint(f.uri, f.size)
                     encOut.writeLong(f.id)
@@ -2093,6 +2202,7 @@ class KShareEngine(context: Context, var deviceName: String) {
 
                     val fullDigest = if (startOffset == 0L) MessageDigest.getInstance("SHA-256") else null
                     var sent = startOffset
+                    var chunksSinceFlush = 0
                     var lastUi = 0L
 
                     (app.contentResolver.openInputStream(f.uri) ?: throw EOFException()).use { ins ->
@@ -2100,7 +2210,14 @@ class KShareEngine(context: Context, var deviceName: String) {
                             skipFullyStream(ins, startOffset)
                         }
                         while (sent < f.size) {
+                            while (transferPaused && sending && f.id !in cancelledItems) {
+                                encOut.writeLong(V3_KEEPALIVE_OFFSET)
+                                encOut.flush()
+                                delay(1_500L)
+                            }
+                            if (!sending) return
                             if (f.id in cancelledItems) throw ItemCancelledException()
+
                             val targetLen = minOf(RESUME_CHUNK_BYTES.toLong(), f.size - sent).toInt()
                             val n = readFullyChunk(ins, chunkBuf, targetLen)
                             if (n <= 0) throw EOFException()
@@ -2114,6 +2231,10 @@ class KShareEngine(context: Context, var deviceName: String) {
                             encOut.writeInt(n)
                             encOut.write(chunkHash)
                             encOut.write(chunkBuf, 0, n)
+                            if (++chunksSinceFlush >= 2) {
+                                encOut.flush()
+                                chunksSinceFlush = 0
+                            }
 
                             sent += n
                             val now = System.nanoTime()
@@ -2125,6 +2246,7 @@ class KShareEngine(context: Context, var deviceName: String) {
                     }
 
                     if (f.id in cancelledItems) throw ItemCancelledException()
+                    socket.soTimeout = FINALIZE_TIMEOUT_MS
                     val fullHash = fullDigest?.digest() ?: resumeStore.computeUriSha256(f.uri, f.size)
                     encOut.write(fullHash)
                     encOut.flush()
@@ -2143,6 +2265,7 @@ class KShareEngine(context: Context, var deviceName: String) {
                     currentItemId = null
                 }
 
+                socket.soTimeout = FINALIZE_TIMEOUT_MS
                 encOut.writeLong(0L)
                 encOut.flush()
                 val ack = try {
@@ -2243,7 +2366,7 @@ class KShareEngine(context: Context, var deviceName: String) {
             try {
                 socket.tcpNoDelay = true
                 socket.sendBufferSize = 1 shl 20
-                socket.soTimeout = 120_000
+                socket.soTimeout = FINALIZE_TIMEOUT_MS
                 val rawOut = DataOutputStream(BufferedOutputStream(socket.getOutputStream(), 256 * 1024))
                 val inp = DataInputStream(socket.getInputStream())
                 rawIn = inp
@@ -2275,6 +2398,9 @@ class KShareEngine(context: Context, var deviceName: String) {
                     var lastUi = 0L
                     (app.contentResolver.openInputStream(f.uri) ?: throw EOFException()).use { ins ->
                         while (sent < f.size) {
+                            while (transferPaused && sending && f.id !in cancelledItems) {
+                                delay(250L)
+                            }
                             if (f.id in cancelledItems) throw ItemCancelledException()
                             if (runCatching { inp.available() > 0 }.getOrDefault(false)) {
                                 cancelledItems.add(f.id)
@@ -2402,7 +2528,7 @@ class KShareEngine(context: Context, var deviceName: String) {
             val ack = inp.readInt()
             if (ack != 1) throw IOException("Alıcı dosyaları kaydedemedi (V1 ACK=$ack)")
 
-            _state.update { it.copy(stage = Stage.Done, sentCount = files.size) }
+            _state.update { it.copy(stage = Stage.Done, sentCount = files.size, paused = false) }
             val endpoint = activeEndpoint
             scope.launch {
                 delay(1500)
@@ -2490,7 +2616,7 @@ class KShareEngine(context: Context, var deviceName: String) {
         updateItem(pid) { it.copy(finished = true, done = if (it.total > 0) it.total else it.done) }
         outgoing.remove(pid)
         if (outgoing.isEmpty()) {
-            _state.update { it.copy(stage = Stage.Done, sentCount = outgoingTotal) }
+            _state.update { it.copy(stage = Stage.Done, sentCount = outgoingTotal, paused = false) }
             val id = activeEndpoint
             scope.launch {
                 delay(1500)
@@ -2565,7 +2691,14 @@ class KShareEngine(context: Context, var deviceName: String) {
         const val LAN_STATUS_ACCEPT = 1
         const val LAN_STATUS_REJECT = 0
         const val LAN_CONNECT_TIMEOUT_MS = 2_500
+        const val LAN_PING_MSG = "KSHARE_PING"
+        const val LAN_PING_INTERVAL_MS = 2_500L
+        const val LAN_PING_TIMEOUT_MS = 8_000
+        const val DATA_READ_TIMEOUT_MS = 10_000
+        const val FINALIZE_TIMEOUT_MS = 120_000
         const val CANCEL_MSG = "KSHARE_CANCEL"
+        const val PAUSE_MSG = "KSHARE_PAUSE"
+        const val RESUME_MSG = "KSHARE_RESUME"
         const val CANCEL_ITEM_PREFIX = "KSHARE_CANCEL_ITEM|"
         const val FAST_DONE_MSG = "KSHARE_FAST_DONE"
         const val RECEIVED_ACK_PREFIX = "KSHARE_RECEIVED|"
@@ -2576,6 +2709,7 @@ class KShareEngine(context: Context, var deviceName: String) {
         const val V2_STREAM_MAGIC = -2
         const val V2E_STREAM_MAGIC = -3
         const val V3E_STREAM_MAGIC = -4
+        const val V3_KEEPALIVE_OFFSET = -2L
         const val RESUME_CHUNK_BYTES = 512 * 1024
         const val V3_FILE_OK = 1
         const val V3_FILE_HASH_MISMATCH = 2
