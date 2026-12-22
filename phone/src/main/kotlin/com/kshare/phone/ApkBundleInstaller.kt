@@ -88,13 +88,11 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import com.kshare.core.FileActions
 import com.kshare.core.FileStore
-import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStream
 import java.util.Locale
-import java.util.zip.ZipInputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -477,45 +475,30 @@ private fun openRequestStream(ctx: Context, req: InstallRequest): InputStream? {
 private fun extractApksToTemp(ctx: Context, req: InstallRequest): ExtractedApks? {
     if (!ApkBundleInstaller.isBundle(req.displayName)) {
         if (req.file != null && req.file.exists()) {
+            if (req.file.length() > ZipSafety.MAX_TOTAL_BYTES) return null
             return ExtractedApks(listOf(req.file), null)
         }
         val tmpDir = File(ctx.cacheDir, "kshare_inst_${System.nanoTime()}").apply { mkdirs() }
         val dst = File(tmpDir, "base.apk")
         val raw = openRequestStream(ctx, req) ?: run { tmpDir.deleteRecursively(); return null }
-        raw.use { ins -> FileOutputStream(dst).use { out -> ins.copyTo(out) } }
-        return ExtractedApks(listOf(dst), tmpDir)
+        return try {
+            raw.use { ins ->
+                FileOutputStream(dst).use { out ->
+                    ZipSafety.copyWithLimit(ins, out, ZipSafety.MAX_SINGLE_FILE_BYTES)
+                }
+            }
+            ExtractedApks(listOf(dst), tmpDir)
+        } catch (_: Exception) {
+            tmpDir.deleteRecursively()
+            null
+        }
     }
 
     val tmpDir = File(ctx.cacheDir, "kshare_inst_${System.nanoTime()}").apply { mkdirs() }
     val raw = openRequestStream(ctx, req) ?: run { tmpDir.deleteRecursively(); return null }
-    val extracted = ArrayList<File>()
-    val buf = ByteArray(65_536)
 
     return try {
-        ZipInputStream(BufferedInputStream(raw, 65_536)).use { zis ->
-            var idx = 0
-            while (true) {
-                val entry = zis.nextEntry ?: break
-                val name = entry.name
-                if (!entry.isDirectory &&
-                    !name.startsWith("__MACOSX") &&
-                    name.lowercase(Locale.ROOT).endsWith(".apk")
-                ) {
-                    val clean = name.substringAfterLast('/').replace(Regex("[^a-zA-Z0-9._-]"), "_")
-                    val outFile = File(tmpDir, "${idx}_$clean")
-                    FileOutputStream(outFile).use { out ->
-                        while (true) {
-                            val n = zis.read(buf)
-                            if (n <= 0) break
-                            out.write(buf, 0, n)
-                        }
-                    }
-                    extracted += outFile
-                    idx++
-                }
-                zis.closeEntry()
-            }
-        }
+        val extracted = raw.use { ZipSafety.extractApkBundle(it, tmpDir) }
         if (extracted.isEmpty()) {
             tmpDir.deleteRecursively()
             null
