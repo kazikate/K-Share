@@ -61,11 +61,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -89,7 +87,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableDoubleStateOf
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -110,9 +107,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -145,7 +140,6 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -838,45 +832,43 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                 .navigationBarsPadding(),
         ) {
             val density = LocalDensity.current
-            var toolbarW by remember { mutableStateOf(210.dp) }
-            var boxRightWin by remember { mutableFloatStateOf(0f) }
-            var menuShiftPx by remember { mutableFloatStateOf(0f) }
+            var toolbarW by remember { mutableStateOf(0.dp) }
             val textMeasurer = rememberTextMeasurer()
             val cancelText = stringResource(R.string.action_cancel)
             val cancelStyle = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
-            val fabExpandedW = remember(cancelText, cancelStyle, density) {
+            val rawFabExpandedW = remember(cancelText, cancelStyle, density) {
                 with(density) { textMeasurer.measure(cancelText, cancelStyle).size.width.toDp() } + 78.dp
             }
-            val groupW = toolbarW + 12.dp + fabExpandedW
-            val centeredStart = (maxWidth - (toolbarW + 12.dp + 66.dp)) / 2
-            val fitStart = maxWidth - 16.dp - groupW
-            val startPad = minOf(centeredStart, fitStart).coerceAtLeast(16.dp)
+            val maxFabW = if (toolbarW > 0.dp) {
+                (maxWidth - 32.dp - toolbarW - 12.dp).coerceAtLeast(66.dp)
+            } else {
+                rawFabExpandedW
+            }
+            val fabExpandedW = minOf(rawFabExpandedW, maxFabW)
+            val fabExpanded = cancelVisible || fabMenuOpen
+            val currentRowW = if (toolbarW > 0.dp) {
+                toolbarW + 12.dp + if (fabExpanded) fabExpandedW else 66.dp
+            } else {
+                0.dp
+            }
+            val menuEndPad = if (currentRowW > 0.dp) {
+                ((maxWidth - currentRowW) / 2f).coerceAtLeast(16.dp)
+            } else {
+                16.dp
+            }
 
             if (!cancelVisible) {
                 Box(
                     modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(start = startPad, bottom = 14.dp)
-                        .widthIn(min = groupW)
-                        .onGloballyPositioned { c ->
-                            boxRightWin = c.positionInWindow().x + c.size.width
-                        },
+                        .align(Alignment.BottomEnd)
+                        .padding(end = menuEndPad, bottom = 14.dp),
                 ) {
                     FloatingActionButtonMenu(
                         expanded = fabMenuOpen,
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .offset { IntOffset(menuShiftPx.roundToInt(), 0) },
+                        modifier = Modifier.align(Alignment.BottomEnd),
                         button = { Spacer(Modifier.size(66.dp)) },
                     ) {
                         FloatingActionButtonMenuItem(
-                            modifier = Modifier.onGloballyPositioned { c ->
-                                if (fabMenuOpen && c.size.width > 0 && boxRightWin > 0f) {
-                                    val right = c.positionInWindow().x + c.size.width
-                                    val d = boxRightWin - right
-                                    if (abs(d) > 0.5f) menuShiftPx += d
-                                }
-                            },
                             onClick = {
                                 fabMenuOpen = false
                                 pendingPeer = null
@@ -917,8 +909,9 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
 
             Row(
                 modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(start = startPad, bottom = 14.dp),
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -933,7 +926,7 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                     modifier = Modifier.onSizeChanged { toolbarW = with(density) { it.width.toDp() } },
                 )
                 ExtendedActionFab(
-                    expanded = cancelVisible || fabMenuOpen,
+                    expanded = fabExpanded,
                     expandedWidth = fabExpandedW,
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
