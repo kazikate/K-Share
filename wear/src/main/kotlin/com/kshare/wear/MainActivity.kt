@@ -89,8 +89,11 @@ class MainActivity : ComponentActivity() {
         installKShareSplash(splashGate)
         super.onCreate(savedInstanceState)
         lifecycle.addObserver(ambientObserver)
-        // GMS Data Layer çağrısı açılışı bekletmesin
-        kotlin.concurrent.thread(name = "kshare-version-sync") { WearVersionSync.publish(applicationContext) }
+        // GMS Data Layer çağrısı ilk kare animasyonlarıyla yarışmasın
+        kotlin.concurrent.thread(isDaemon = true, name = "kshare-version-sync") {
+            runCatching { Thread.sleep(2_500L) }
+            WearVersionSync.publish(applicationContext)
+        }
         handleViewIntent(intent)
 
         if (Build.VERSION.SDK_INT >= 33 &&
@@ -101,7 +104,7 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            val scheme = dynamicColorScheme(this@MainActivity) ?: ColorScheme()
+            val scheme = remember { dynamicColorScheme(this@MainActivity) ?: ColorScheme() }
             MaterialTheme(colorScheme = scheme) {
                 val state by vm.state.collectAsStateWithLifecycle()
                 val deviceName by vm.deviceNameFlow.collectAsStateWithLifecycle()
@@ -109,10 +112,13 @@ class MainActivity : ComponentActivity() {
                 val serviceStatus = remember(state.stage, state.incoming, state.transfers, deviceName) {
                     activeServiceStatus(this@MainActivity, state, deviceName)
                 }
+                var serviceStarted by remember { mutableStateOf(false) }
                 LaunchedEffect(serviceStatus) {
                     if (serviceStatus != null) {
+                        serviceStarted = true
                         KShareService.start(this@MainActivity, serviceStatus)
-                    } else {
+                    } else if (serviceStarted) {
+                        serviceStarted = false
                         KShareService.stop(this@MainActivity)
                     }
                 }
