@@ -1,5 +1,6 @@
 package com.kshare.phone
 
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -15,6 +16,8 @@ import dev.chrisbanes.haze.HazeProgressive
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.hazeEffect
+
+private val ProgressiveFadeEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
 
 internal fun Modifier.frostedBar(
     hazeState: HazeState,
@@ -39,6 +42,7 @@ internal fun Modifier.frostedBar(
         .hazeEffect(state = hazeState, style = style) {
             if (progressive) {
                 this.progressive = HazeProgressive.verticalGradient(
+                    easing = ProgressiveFadeEasing,
                     startIntensity = 1f,
                     endIntensity = 0f,
                 )
@@ -47,8 +51,12 @@ internal fun Modifier.frostedBar(
         .background(
             if (progressive) {
                 Brush.verticalGradient(
-                    0f to color.copy(alpha = effectiveAlpha),
-                    1f to color.copy(alpha = 0f),
+                    0.00f to color.copy(alpha = effectiveAlpha),
+                    0.35f to color.copy(alpha = effectiveAlpha * 0.78f),
+                    0.62f to color.copy(alpha = effectiveAlpha * 0.40f),
+                    0.80f to color.copy(alpha = effectiveAlpha * 0.14f),
+                    0.92f to color.copy(alpha = effectiveAlpha * 0.03f),
+                    1.00f to color.copy(alpha = 0f),
                 )
             } else {
                 Brush.verticalGradient(
@@ -70,12 +78,29 @@ internal fun SmoothVerticalScrim(
     maxAlpha: Float = 0.92f,
 ) {
     val resolvedColor = if (color == Color.Unspecified) MaterialTheme.colorScheme.background else color
-    val top = resolvedColor.copy(alpha = if (topToBottom) maxAlpha else 0f)
-    val bottom = resolvedColor.copy(alpha = if (topToBottom) 0f else maxAlpha)
+    val brush = if (topToBottom) {
+        Brush.verticalGradient(
+            0.00f to resolvedColor.copy(alpha = maxAlpha),
+            0.35f to resolvedColor.copy(alpha = maxAlpha * 0.76f),
+            0.64f to resolvedColor.copy(alpha = maxAlpha * 0.36f),
+            0.84f to resolvedColor.copy(alpha = maxAlpha * 0.11f),
+            0.94f to resolvedColor.copy(alpha = maxAlpha * 0.02f),
+            1.00f to resolvedColor.copy(alpha = 0f),
+        )
+    } else {
+        Brush.verticalGradient(
+            0.00f to resolvedColor.copy(alpha = 0f),
+            0.06f to resolvedColor.copy(alpha = maxAlpha * 0.02f),
+            0.16f to resolvedColor.copy(alpha = maxAlpha * 0.11f),
+            0.36f to resolvedColor.copy(alpha = maxAlpha * 0.36f),
+            0.65f to resolvedColor.copy(alpha = maxAlpha * 0.76f),
+            1.00f to resolvedColor.copy(alpha = maxAlpha),
+        )
+    }
     Box(
         modifier = modifier
             .fillMaxWidth()
             .height(height)
-            .background(Brush.verticalGradient(listOf(top, bottom))),
+            .background(brush),
     )
 }
