@@ -15,6 +15,7 @@ import javax.crypto.spec.SecretKeySpec
 /**
  * Wi-Fi doğrudan TCP aktarımı için AES-256-GCM blok şifreleme yardımcısı.
  * Her akış 8 bayt rastgele salt + 4 bayt blok sayacı (12 bayt GCM nonce) kullanır.
+ * 256 KB blok boyutu ve yeniden kullanılan tamponlarla GC duraklamalarını en aza indirir.
  */
 internal object TransferCrypto {
 
@@ -23,7 +24,7 @@ internal object TransferCrypto {
     private const val IV_BYTES = 12
     private const val GCM_TAG_BITS = 128
     private const val GCM_TAG_BYTES = GCM_TAG_BITS / 8
-    private const val DEFAULT_CHUNK_BYTES = 64 * 1024
+    private const val DEFAULT_CHUNK_BYTES = 256 * 1024
     private const val MAX_CHUNK_BYTES = 256 * 1024
 
     private val random = SecureRandom()
@@ -48,26 +49,25 @@ internal object TransferCrypto {
 
     fun randomSalt(): ByteArray = ByteArray(SALT_BYTES).also { random.nextBytes(it) }
 
-    private fun buildIv(salt: ByteArray, chunkIndex: Int): ByteArray {
-        val iv = ByteArray(IV_BYTES)
-        System.arraycopy(salt, 0, iv, 0, SALT_BYTES)
+    private fun writeCounter(iv: ByteArray, chunkIndex: Int) {
         iv[8] = (chunkIndex ushr 24).toByte()
         iv[9] = (chunkIndex ushr 16).toByte()
         iv[10] = (chunkIndex ushr 8).toByte()
         iv[11] = chunkIndex.toByte()
-        return iv
     }
 
     class ChunkedGcmOutputStream(
         private val rawOut: OutputStream,
         private val key: SecretKeySpec,
-        private val salt: ByteArray,
+        salt: ByteArray,
         chunkSize: Int = DEFAULT_CHUNK_BYTES,
     ) : OutputStream() {
 
         private val dataOut = DataOutputStream(rawOut)
         private val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         private val buffer = ByteArray(chunkSize.coerceIn(4096, MAX_CHUNK_BYTES))
+        private val encryptedBuf = ByteArray(buffer.size + GCM_TAG_BYTES)
+        private val iv = ByteArray(IV_BYTES).also { System.arraycopy(salt, 0, it, 0, SALT_BYTES) }
         private var pos = 0
         private var chunkIndex = 0
 
@@ -94,12 +94,12 @@ internal object TransferCrypto {
         private fun flushChunk() {
             if (pos == 0) return
             if (chunkIndex == Int.MAX_VALUE) throw IOException("Şifreli akış blok sınırı aşıldı")
-            val iv = buildIv(salt, chunkIndex++)
+            writeCounter(iv, chunkIndex++)
             cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
             cipher.updateAAD(iv)
-            val encrypted = cipher.doFinal(buffer, 0, pos)
-            dataOut.writeInt(encrypted.size)
-            dataOut.write(encrypted)
+            val written = cipher.doFinal(buffer, 0, pos, encryptedBuf, 0)
+            dataOut.writeInt(written)
+            dataOut.write(encryptedBuf, 0, written)
             pos = 0
         }
 
@@ -116,12 +116,14 @@ internal object TransferCrypto {
     class ChunkedGcmInputStream(
         rawIn: InputStream,
         private val key: SecretKeySpec,
-        private val salt: ByteArray,
+        salt: ByteArray,
     ) : InputStream() {
 
         private val dataIn = DataInputStream(rawIn)
         private val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        private var plain: ByteArray = ByteArray(0)
+        private val iv = ByteArray(IV_BYTES).also { System.arraycopy(salt, 0, it, 0, SALT_BYTES) }
+        private var cipherBuf = ByteArray(DEFAULT_CHUNK_BYTES + GCM_TAG_BYTES)
+        private var plain = ByteArray(DEFAULT_CHUNK_BYTES)
         private var pos = 0
         private var len = 0
         private var chunkIndex = 0
@@ -140,15 +142,21 @@ internal object TransferCrypto {
             }
             if (chunkIndex == Int.MAX_VALUE) throw IOException("Şifreli akış blok sınırı aşıldı")
 
-            val cipherBytes = ByteArray(cipherLen)
-            dataIn.readFully(cipherBytes)
+            if (cipherBuf.size < cipherLen) {
+                cipherBuf = ByteArray(cipherLen)
+            }
+            val expectedPlain = cipherLen - GCM_TAG_BYTES
+            if (plain.size < expectedPlain) {
+                plain = ByteArray(expectedPlain)
+            }
 
-            val iv = buildIv(salt, chunkIndex++)
+            dataIn.readFully(cipherBuf, 0, cipherLen)
+
+            writeCounter(iv, chunkIndex++)
             cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
             cipher.updateAAD(iv)
-            plain = cipher.doFinal(cipherBytes)
+            len = cipher.doFinal(cipherBuf, 0, cipherLen, plain, 0)
             pos = 0
-            len = plain.size
             return len > 0
         }
 
