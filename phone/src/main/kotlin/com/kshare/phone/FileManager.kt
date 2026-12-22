@@ -116,7 +116,6 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -258,7 +257,7 @@ fun FileManager(
     val root = remember { FileBrowser.root }
     val cookie = MaterialShapes.Cookie9Sided.toShape()
     val hazeState = remember { HazeState() }
-    val barColor = if (scheme.background.luminance() < 0.5f) Color.Black else scheme.background
+    val barColor = scheme.background
     val prefs = remember {
         ctx.applicationContext.getSharedPreferences("kshare_file_manager", Context.MODE_PRIVATE)
     }
