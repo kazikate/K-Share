@@ -7,6 +7,12 @@ android {
     namespace = "com.kshare.core"
     compileSdk = 37
     defaultConfig { minSdk = 29 }
+
+    sourceSets {
+        getByName("main") {
+            assets.srcDir(rootProject.file("web"))
+        }
+    }
 }
 
 kotlin { jvmToolchain(17) }
