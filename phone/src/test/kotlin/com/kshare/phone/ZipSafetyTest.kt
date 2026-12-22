@@ -1,0 +1,117 @@
+package com.kshare.phone
+
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+class ZipSafetyTest {
+
+    @Rule
+    @JvmField
+    val tempFolder = TemporaryFolder()
+
+    private fun buildZipBytes(entries: List<Pair<String, ByteArray>>): ByteArray {
+        val out = ByteArrayOutputStream()
+        ZipOutputStream(out).use { zos ->
+            for ((name, data) in entries) {
+                zos.putNextEntry(ZipEntry(name))
+                zos.write(data)
+                zos.closeEntry()
+            }
+        }
+        return out.toByteArray()
+    }
+
+    @Test
+    fun extractZipHereExtractsValidFiles() {
+        val zipFile = File(tempFolder.root, "sample.zip")
+        val bytes = buildZipBytes(
+            listOf(
+                "docs/hello.txt" to "merhaba".toByteArray(),
+                "root.txt" to "kshare".toByteArray(),
+            ),
+        )
+        FileOutputStream(zipFile).use { it.write(bytes) }
+
+        val outDir = ZipSafety.extractZipHere(zipFile)
+        assertNotNull(outDir)
+        assertEquals("merhaba", File(outDir, "docs/hello.txt").readText())
+        assertEquals("kshare", File(outDir, "root.txt").readText())
+    }
+
+    @Test
+    fun extractZipHereBlocksZipSlip() {
+        val sub = tempFolder.newFolder("work")
+        val zipFile = File(sub, "evil.zip")
+        val bytes = buildZipBytes(listOf("../escaped.txt" to "pwned".toByteArray()))
+        FileOutputStream(zipFile).use { it.write(bytes) }
+
+        val outDir = ZipSafety.extractZipHere(zipFile)
+        assertNull(outDir)
+        assertFalse(File(tempFolder.root, "escaped.txt").exists())
+        assertFalse(File(sub, "escaped.txt").exists())
+    }
+
+    @Test
+    fun extractApkBundleExtractsOnlyApks() {
+        val bytes = buildZipBytes(
+            listOf(
+                "base.apk" to "apk1".toByteArray(),
+                "splits/config.arm64_v8a.apk" to "apk2".toByteArray(),
+                "icon.png" to "png".toByteArray(),
+                "__MACOSX/._base.apk" to "junk".toByteArray(),
+            ),
+        )
+        val dest = tempFolder.newFolder("bundle")
+        val extracted = ZipSafety.extractApkBundle(ByteArrayInputStream(bytes), dest)
+
+        assertEquals(2, extracted.size)
+        assertTrue(extracted.all { it.name.endsWith(".apk") && it.exists() })
+    }
+
+    @Test
+    fun extractApkBundleBlocksPathTraversal() {
+        val bytes = buildZipBytes(listOf("../../evil.apk" to "apk".toByteArray()))
+        val dest = tempFolder.newFolder("bundle_slip")
+
+        assertThrows(IOException::class.java) {
+            ZipSafety.extractApkBundle(ByteArrayInputStream(bytes), dest)
+        }
+    }
+
+    @Test
+    fun extractApkBundleEnforcesMaxApkLimit() {
+        val entries = (0..ZipSafety.MAX_BUNDLE_APKS).map { idx ->
+            "split_$idx.apk" to byteArrayOf(1, 2, 3)
+        }
+        val bytes = buildZipBytes(entries)
+        val dest = tempFolder.newFolder("bundle_limit")
+
+        assertThrows(IOException::class.java) {
+            ZipSafety.extractApkBundle(ByteArrayInputStream(bytes), dest)
+        }
+    }
+
+    @Test
+    fun copyWithLimitRejectsOversizedStream() {
+        val data = ByteArray(2048) { 7 }
+        val out = ByteArrayOutputStream()
+
+        assertThrows(IOException::class.java) {
+            ZipSafety.copyWithLimit(ByteArrayInputStream(data), out, maxBytes = 1024L)
+        }
+    }
+}
