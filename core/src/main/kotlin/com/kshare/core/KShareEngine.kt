@@ -1254,8 +1254,20 @@ class KShareEngine(context: Context, var deviceName: String) {
         } catch (e: Exception) {
             runCatching { probe.close() }
             val completedCount = sentCounter.get()
+            android.util.Log.w(
+                "KShare",
+                "Wi-Fi gönderim istisnası (tamamlanan=$completedCount): ${e.javaClass.simpleName}: ${e.message}",
+            )
             if (completedCount > 0) {
-                _state.update { it.copy(stage = Stage.Done, sentCount = completedCount) }
+                _state.update { s ->
+                    s.copy(
+                        stage = Stage.Done,
+                        sentCount = completedCount,
+                        transfers = s.transfers.map {
+                            if (it.sending && !it.finished) it.copy(finished = true, done = it.total) else it
+                        },
+                    )
+                }
                 val endpoint = activeEndpoint
                 scope.launch {
                     delay(1500)
