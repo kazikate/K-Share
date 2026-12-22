@@ -1,45 +1,45 @@
-# K-Share v2.1.0 — Security & Web Access Update
+# K-Share v2.5.0 — LAN Discovery, Resumable Transfers & Watch QR Share
 
-**v2.1.0** is a major security-focused release introducing end-to-end encrypted local Wi-Fi transfers, cryptographic trusted device verification, a browser access approval gate, and mandatory update integrity checks.
+**v2.5.0** is the biggest architectural and performance update since v2.0. It introduces direct **LAN Discovery** (mDNS + UDP Broadcast), **V3E resumable transfers with Pause/Resume**, **Web / QR Share on Wear OS**, a built-in **QR scanner with smart app/browser routing**, **Transfer Statistics**, and **R8 + Baseline Profile** optimizations for significantly smaller APKs and faster startup.
 
 > [!WARNING]
-> **Security Advisory for Earlier Versions (`v2.0.x` and below)**
-> Versions prior to `v2.1.0` lacked encrypted local Wi-Fi transfers, cryptographic trusted device authentication, web share access approval, and mandatory update integrity checks. All users are strongly advised to update to **v2.1.0**.
->
-> *Note: Due to the new security and signature verification architecture, a clean install may be required when upgrading from earlier versions.*
+> **Security Advisory for `v2.0.x` and Earlier**
+> If you are upgrading from `v2.0.x` or below, a clean install may be required due to the cryptographic identity and signature verification architecture introduced in `v2.1.0`.
 
 ---
 
-## 🔒 Security & Encryption
+## ⚡ Transfer Engine & Networking
 
-### Device-to-Device Transfer & Authentication
-* **End-to-End Encrypted Wi-Fi Transfers (AES-256-GCM):** Direct TCP transfers over the local network are now encrypted using a random per-session AES-256 key and unique per-chunk nonces, with GCM authentication tags ensuring data integrity in transit.
-* **Cryptographic Trusted Devices:** Trusted devices are no longer identified solely by device name or UID. Devices now use `AndroidKeyStore`-backed EC (P-256) public key pinning and perform cryptographic `challenge-response` verification on every connection.
-* **Two-Way Verification Code:** During initial pairing, the verification code is now displayed on both the receiver and the sender (Phone and Wear OS).
-
-### Web / QR Share Security & Access Control
-* **Access Approval Gate (New):** Shared files are no longer immediately exposed when opened in a browser. Incoming browser sessions now send an approval request showing the client's device/browser info and IP address to the QR screen; downloads and uploads remain blocked until accepted. You can optionally disable *"Require approval"* for direct access.
-* **Access Records & Rate Limiting:**
-  * Approved clients are capped at **100 entries / 30-minute TTL**, and denied clients at **100 entries / 5-minute TTL**, with automatic cleanup of expired records.
-  * Web access requests are rate-limited to **5 requests per minute per IP**, returning `HTTP 429` when exceeded.
-  * The rate-limit IP tracking table is capped at **256 entries** with an eviction policy that preserves active lockouts.
-* **Local HTTPS (TLS 1.2 / TLS 1.3):** Key pairs are generated inside `AndroidKeyStore`, and the certificate's SHA-256 fingerprint is displayed on the QR screen. If HTTPS fails to start, the server no longer falls back silently to unencrypted HTTP and explicitly alerts the user.
-* **PIN Protection Hardening:** Removed PIN authentication via URL query parameters (`?pin=`). PINs are now verified exclusively via `POST` using constant-time comparison and stored in `HttpOnly` cookies (with `Secure` enabled under HTTPS). Five failed attempts lock out the offending IP for **30 seconds**.
-* **Server Resource & Upload Safeguards:**
-  * The local web server now binds strictly to the active local Wi-Fi/Hotspot IP address instead of all network interfaces.
-  * Added strict limits for concurrent clients, thread pool size, HTTP header size/line count, maximum upload size, and socket timeouts.
-  * Uploaded files now verify actual received bytes against `Content-Length`; incomplete uploads are rejected and automatically removed from `MediaStore`.
-
-### Updater & Package Security
-* **Mandatory SHA-256 & Signature Verification:** The in-app updater now requires both `SHA256SUMS.txt` (or GitHub asset digest) verification and an exact developer signing certificate match against the installed app before installing Phone or Wear OS APKs.
-* **ZIP Extraction Hardening:** Added ZIP-Slip (canonical path) protection, limits on file count, extracted size, and compression ratio, plus automatic temporary folder cleanup after failed extractions.
+* **Direct LAN Discovery (`mDNS` + `UDP Broadcast`):** Devices on the same Wi-Fi network now discover each other directly over LAN using mDNS/DNS-SD with an automatic UDP Broadcast fallback for routers that block multicast, paired with an **ECDH-encrypted LAN control channel**.
+* **V3E Protocol — Pause & Resume:** Active transfers can now be paused and resumed on demand. Interrupted transfers are tracked by `ResumeStore` using session fingerprints so large files pick up where they left off instead of restarting from scratch.
+* **Faster Local Throughput:** Increased the default encrypted transfer chunk size to **256 KB** (`TransferCrypto`) for noticeably higher sustained Wi-Fi speeds.
+* **Smarter Radio & Connection Recovery:** Added generation-based advertising/discovery, automatic retry logic on Bluetooth/Wi-Fi radio errors, Wi-Fi multicast locking, and cleaner socket/session teardown (`savingCount` & deferred disconnect handling).
 
 ---
 
-## ✨ UI & Performance
-* **Wear OS Send Screen:** Updated the verification code display to match the clean, integrated transition used in Receive mode.
+## 🌐 Smart QR & Wear OS Web Share
+
+* **Web / QR Share on Wear OS:** Moved `LocalWebServer` into `:core` so your **watch can now host local Web / QR sessions directly** via the new `WearQrScreen` and QR FAB, complete with Wi-Fi keep-alive.
+* **Built-In QR Scanner & Smart Routing:** Phone now includes a native **CameraX QR scanner** and `JoinQrSession` intent handling—scanning a K-Share QR code opens natively in the app when installed, or falls back seamlessly to the browser.
+* **Redesigned Material 3 Expressive Web UI:** Extracted and rebuilt the local browser interface (`WebShareUi`) with expressive cookie-badge branding, cleaner layouts, and improved `WebShareSheet` animations and SHA-256 fingerprint presentation.
 
 ---
 
-## 📝 Notes
-* Because Local HTTPS uses a self-signed certificate generated on your device, browsers will display a security warning on first visit. You can verify the connection using the SHA-256 fingerprint shown on the QR screen.
+## 📊 Transfer Statistics & Phone UI Polish
+
+* **Transfer Statistics (Optional):** Enable in Settings to track total data volume, transfer counts, live speed, ETA, and success charts (`TransferStats`).
+* **Expressive Home & Navigation Polish:**
+  * Added **Pull-to-Refresh** on the home screen.
+  * Rebuilt `HomeBottomDock` with expressive spring/motion animations and modularized home UI components (`TransferListUi`, `HomeSheets`, `HomeGlyphs`).
+  * Upgraded top/bottom edge transitions with progressive frosted glass blur (`Fades.kt`) and smoother `SheetScrollFadeBox` easing.
+  * Reorganized **Settings** into 5 clear groups (*Appearance, Transfer & Performance, Security & Web Sharing, Device Identity, Updates & About*).
+
+---
+
+## 🚀 Performance, APK Size & Fixes
+
+* **R8 Minification & Resource Shrinking:** Enabled code and resource shrinking with tailored ProGuard rules on both Phone and Watch release builds, drastically reducing APK size.
+* **Baseline Profiles (`baseline-prof.txt`):** Added Profile Installer and baseline profiles to both `:phone` and `:wear` for faster cold starts and smoother scrolling right after install.
+* **Faster Startup:** Lazy-initialized `KShareEngine`, `LocalWebServer`, and cached `DeviceIdentity` key lookups; moved shortcut registration and Wear version sync to background threads.
+* **Watch Updater & State Fixes:** `WearVersionSync` now publishes sanitized watch device names alongside version info (fixing garbled names in the Dual-Card Updater), and Wear OS transfer completion states are handled more reliably.
+* **CI Improvements:** Updated build workflows to upload Phone and Watch APKs separately.
