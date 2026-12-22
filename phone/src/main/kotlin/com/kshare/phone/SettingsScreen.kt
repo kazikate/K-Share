@@ -295,7 +295,7 @@ fun SettingsScreen(
                 ),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                // ---------- Appearance ----------
+                // ---------- 1. Görünüm ----------
                 item { SectionTitle(stringResource(R.string.settings_section_appearance)) }
                 item {
                     val labels = listOf(
@@ -354,77 +354,11 @@ fun SettingsScreen(
                     )
                 }
 
-                // ---------- Transfer & Kurulum ----------
-                item { SectionTitle(stringResource(R.string.settings_section_transfer)) }
+                // ---------- 2. Aktarım ve Performans ----------
+                item { SectionTitle(setTr("Aktarım ve Performans", "Transfer & Performance")) }
                 item {
-                    SettingRow(
+                    SwitchRow(
                         pos = SegmentPos.Top,
-                        icon = Icons.Filled.Edit,
-                        iconContainer = scheme.primaryContainer,
-                        iconContent = scheme.onPrimaryContainer,
-                        title = stringResource(R.string.settings_device_name),
-                        summary = deviceName,
-                        onClick = onEditName,
-                    )
-                }
-                item {
-                    SettingRow(
-                        pos = SegmentPos.Middle,
-                        icon = Icons.Filled.Build,
-                        iconContainer = scheme.secondaryContainer,
-                        iconContent = scheme.onSecondaryContainer,
-                        title = setTr("Paket Yükleyici", "Package Installer"),
-                        summary = installerModeLabel(settings.installerMode),
-                        onClick = { showInstallerSheet = true },
-                    )
-                }
-                item {
-                    val bypassSummary = when (settings.bypassBackend) {
-                        AppSettings.BYPASS_ROOT -> setTr("Root (su) · Sistem penceresi atlanır", "Root (su) · Bypass system dialog")
-                        AppSettings.BYPASS_SHIZUKU -> setTr("Shizuku · Sistem penceresi atlanır", "Shizuku · Bypass system dialog")
-                        else -> setTr("Kapalı · Root veya Shizuku yetkisi ver", "Off · Grant Root or Shizuku access")
-                    }
-                    SettingRow(
-                        pos = SegmentPos.Middle,
-                        icon = Icons.Filled.Lock,
-                        iconContainer = scheme.tertiaryContainer,
-                        iconContent = scheme.onTertiaryContainer,
-                        title = setTr("Sessiz Kurulum Yetkisi (Root / Shizuku)", "Silent Install Access (Root / Shizuku)"),
-                        summary = bypassSummary,
-                        onClick = { showPrivilegeSheet = true },
-                    )
-                }
-                item {
-                    SwitchRow(
-                        pos = SegmentPos.Middle,
-                        icon = Icons.Filled.CheckCircle,
-                        iconContainer = scheme.secondaryContainer,
-                        iconContent = scheme.onSecondaryContainer,
-                        title = stringResource(R.string.settings_auto_accept),
-                        summary = stringResource(R.string.settings_auto_accept_summary),
-                        checked = settings.autoAccept,
-                        onChange = settings::updateAutoAccept,
-                    )
-                }
-                item {
-                    val count = settings.trustedDevices.size
-                    SettingRow(
-                        pos = SegmentPos.Middle,
-                        icon = Icons.Filled.Lock,
-                        iconContainer = scheme.primaryContainer,
-                        iconContent = scheme.onPrimaryContainer,
-                        title = setTr("Güvenilir Cihazlar", "Trusted Devices"),
-                        summary = if (count == 0) {
-                            setTr("Onaysız kabul edilen cihaz yok", "No trusted devices yet")
-                        } else {
-                            setTr("$count cihaz onaysız kabul edilir", "$count device(s) auto-accepted")
-                        },
-                        onClick = { showTrustedSheet = true },
-                    )
-                }
-                item {
-                    SwitchRow(
-                        pos = SegmentPos.Middle,
                         iconContainer = scheme.tertiaryContainer,
                         iconContent = scheme.onTertiaryContainer,
                         customGlyph = { color -> LightbulbGlyph(20.dp, color) },
@@ -500,20 +434,6 @@ fun SettingsScreen(
                     )
                 }
                 item {
-                    SettingRow(
-                        pos = SegmentPos.Middle,
-                        icon = if (permissionsGranted) Icons.Filled.CheckCircle else Icons.Filled.Warning,
-                        iconContainer = if (permissionsGranted) scheme.secondaryContainer else scheme.errorContainer,
-                        iconContent = if (permissionsGranted) scheme.onSecondaryContainer else scheme.onErrorContainer,
-                        title = stringResource(R.string.settings_permissions),
-                        summary = stringResource(
-                            if (permissionsGranted) R.string.settings_permissions_granted
-                            else R.string.settings_permissions_missing,
-                        ),
-                        onClick = { openAppDetails(ctx) },
-                    )
-                }
-                item {
                     val cacheSummary = when {
                         cacheBytes < 0L -> setTr("Hesaplanıyor…", "Calculating…")
                         cacheBytes == 0L -> setTr("Önbellek temiz · 24 saatte bir otomatik temizlenir", "Cache is clean · Auto-cleaned every 24h")
@@ -554,8 +474,94 @@ fun SettingsScreen(
                     )
                 }
 
-                // ---------- About ----------
-                item { SectionTitle(stringResource(R.string.settings_section_about)) }
+                // ---------- 3. Güvenlik ve Web Paylaşımı ----------
+                item { SectionTitle(setTr("Güvenlik ve Web Paylaşımı", "Security & Web Sharing")) }
+                item {
+                    SwitchRow(
+                        pos = SegmentPos.Top,
+                        icon = Icons.Filled.CheckCircle,
+                        iconContainer = scheme.secondaryContainer,
+                        iconContent = scheme.onSecondaryContainer,
+                        title = stringResource(R.string.settings_auto_accept),
+                        summary = stringResource(R.string.settings_auto_accept_summary),
+                        checked = settings.autoAccept,
+                        onChange = settings::updateAutoAccept,
+                    )
+                }
+                item {
+                    val count = settings.trustedDevices.size
+                    SettingRow(
+                        pos = SegmentPos.Middle,
+                        icon = Icons.Filled.Lock,
+                        iconContainer = scheme.primaryContainer,
+                        iconContent = scheme.onPrimaryContainer,
+                        title = setTr("Güvenilir Cihazlar", "Trusted Devices"),
+                        summary = if (count == 0) {
+                            setTr("Onaysız kabul edilen cihaz yok", "No trusted devices yet")
+                        } else {
+                            setTr("$count cihaz onaysız kabul edilir", "$count device(s) auto-accepted")
+                        },
+                        onClick = { showTrustedSheet = true },
+                    )
+                }
+                item {
+                    SettingRow(
+                        pos = SegmentPos.Middle,
+                        icon = Icons.Filled.Build,
+                        iconContainer = scheme.secondaryContainer,
+                        iconContent = scheme.onSecondaryContainer,
+                        title = setTr("Paket Yükleyici", "Package Installer"),
+                        summary = installerModeLabel(settings.installerMode),
+                        onClick = { showInstallerSheet = true },
+                    )
+                }
+                item {
+                    val bypassSummary = when (settings.bypassBackend) {
+                        AppSettings.BYPASS_ROOT -> setTr("Root (su) · Sistem penceresi atlanır", "Root (su) · Bypass system dialog")
+                        AppSettings.BYPASS_SHIZUKU -> setTr("Shizuku · Sistem penceresi atlanır", "Shizuku · Bypass system dialog")
+                        else -> setTr("Kapalı · Root veya Shizuku yetkisi ver", "Off · Grant Root or Shizuku access")
+                    }
+                    SettingRow(
+                        pos = SegmentPos.Middle,
+                        icon = Icons.Filled.Lock,
+                        iconContainer = scheme.tertiaryContainer,
+                        iconContent = scheme.onTertiaryContainer,
+                        title = setTr("Sessiz Kurulum Yetkisi (Root / Shizuku)", "Silent Install Access (Root / Shizuku)"),
+                        summary = bypassSummary,
+                        onClick = { showPrivilegeSheet = true },
+                    )
+                }
+                item {
+                    SettingRow(
+                        pos = SegmentPos.Bottom,
+                        icon = if (permissionsGranted) Icons.Filled.CheckCircle else Icons.Filled.Warning,
+                        iconContainer = if (permissionsGranted) scheme.secondaryContainer else scheme.errorContainer,
+                        iconContent = if (permissionsGranted) scheme.onSecondaryContainer else scheme.onErrorContainer,
+                        title = stringResource(R.string.settings_permissions),
+                        summary = stringResource(
+                            if (permissionsGranted) R.string.settings_permissions_granted
+                            else R.string.settings_permissions_missing,
+                        ),
+                        onClick = { openAppDetails(ctx) },
+                    )
+                }
+
+                // ---------- 4. Cihaz Kimliği ----------
+                item { SectionTitle(setTr("Cihaz Kimliği", "Device Identity")) }
+                item {
+                    SettingRow(
+                        pos = SegmentPos.Single,
+                        icon = Icons.Filled.Edit,
+                        iconContainer = scheme.primaryContainer,
+                        iconContent = scheme.onPrimaryContainer,
+                        title = stringResource(R.string.settings_device_name),
+                        summary = deviceName,
+                        onClick = onEditName,
+                    )
+                }
+
+                // ---------- 5. Güncelleme ve Hakkında ----------
+                item { SectionTitle(setTr("Güncelleme ve Hakkında", "Updates & About")) }
                 item {
                     AboutHeroCard(versionName = versionName, versionCode = versionCode)
                     Spacer(Modifier.height(10.dp))
