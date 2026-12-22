@@ -549,7 +549,7 @@ fun FileManager(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState())
-                        .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 10.dp),
+                        .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -574,7 +574,7 @@ fun FileManager(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 16.dp, end = 16.dp, bottom = 6.dp),
+                            .padding(start = 16.dp, end = 16.dp, bottom = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -607,7 +607,7 @@ fun FileManager(
                         color = scheme.primaryContainer,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+                            .padding(start = 16.dp, end = 16.dp, bottom = 6.dp),
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
@@ -631,6 +631,9 @@ fun FileManager(
                         }
                     }
                 }
+
+                // Progressive blur kuyruğunu chip'lerin altına uzatır; sort/filter chip'lerinin arkası blur'lu kalır.
+                Spacer(Modifier.height(22.dp))
             }
         },
     ) { pad ->
@@ -743,7 +746,7 @@ fun FileManager(
                     contentPadding = PaddingValues(
                         start = 16.dp,
                         end = 16.dp,
-                        top = pad.calculateTopPadding() + 8.dp,
+                        top = (pad.calculateTopPadding() - 14.dp).coerceAtLeast(0.dp),
                         bottom = pad.calculateBottomPadding() + if (selection.isNotEmpty()) 176.dp else 112.dp,
                     ),
                 ) {
