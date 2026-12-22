@@ -9,6 +9,13 @@ import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -17,6 +24,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -127,613 +135,710 @@ fun WebShareSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
-                .padding(bottom = 20.dp),
+                .padding(start = 20.dp, end = 20.dp, top = 2.dp, bottom = 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f, fill = false)
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 24.dp, vertical = 4.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text(
-                    text = wsTr("Tarayıcıdan Paylaş (QR)", "Web Share (QR)"),
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = scheme.onSurface,
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = if (state.sharedCount > 0) {
-                        wsTr(
-                            "${state.sharedCount} dosya paylaşıma açık · Aynı Wi-Fi'daki cihazdan okut",
-                            "${state.sharedCount} file(s) ready · Scan from a device on the same Wi-Fi",
-                        )
-                    } else {
-                        wsTr(
-                            "PC veya başka cihazdan kamerayla okutup telefona dosya at",
-                            "Scan from PC or another device to send files to this phone",
-                        )
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = scheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                )
+            Text(
+                text = wsTr("Tarayıcıdan Paylaş (QR)", "Web Share (QR)"),
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = scheme.onSurface,
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = if (state.sharedCount > 0) {
+                    wsTr(
+                        "${state.sharedCount} dosya paylaşıma açık · Aynı Wi-Fi'daki cihazdan okut",
+                        "${state.sharedCount} file(s) ready · Scan from a device on the same Wi-Fi",
+                    )
+                } else {
+                    wsTr(
+                        "PC veya başka cihazdan kamerayla okutup telefona dosya at",
+                        "Scan from PC or another device to send files to this phone",
+                    )
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
 
-                if (state.running && state.remainingSeconds > 0) {
-                    Spacer(Modifier.height(10.dp))
-                    val mins = state.remainingSeconds / 60
-                    val secs = state.remainingSeconds % 60
-                    val timeText = String.format(Locale.US, "%02d:%02d", mins, secs)
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Surface(shape = CircleShape, color = scheme.primaryContainer) {
+            if (state.running && state.remainingSeconds > 0) {
+                Spacer(Modifier.height(8.dp))
+                val mins = state.remainingSeconds / 60
+                val secs = state.remainingSeconds % 60
+                val timeText = String.format(Locale.US, "%02d:%02d", mins, secs)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Surface(shape = CircleShape, color = scheme.primaryContainer) {
+                        Text(
+                            text = wsTr("Kalan: $timeText", "Left: $timeText"),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = scheme.onPrimaryContainer,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                        )
+                    }
+                    if (state.activeDownload != null) {
+                        Surface(shape = CircleShape, color = scheme.secondaryContainer) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                LoadingIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    color = scheme.onSecondaryContainer,
+                                )
+                                Text(
+                                    text = state.activeDownload.orEmpty(),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = scheme.onSecondaryContainer,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    } else if (state.downloadCount > 0) {
+                        Surface(shape = CircleShape, color = scheme.secondaryContainer) {
                             Text(
-                                text = wsTr("Kalan: $timeText", "Left: $timeText"),
+                                text = wsTr("${state.downloadCount} indirme", "${state.downloadCount} download(s)"),
                                 style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = scheme.onPrimaryContainer,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                                color = scheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
                             )
                         }
-                        if (state.activeDownload != null) {
-                            Surface(shape = CircleShape, color = scheme.tertiaryContainer) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    LoadingIndicator(
-                                        modifier = Modifier.size(16.dp),
-                                        color = scheme.onTertiaryContainer,
+                    }
+                }
+            }
+
+            AnimatedVisibility(visible = state.pendingRequests.isNotEmpty()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = wsTr("Erişim İstekleri", "Access Requests"),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = scheme.primary,
+                        modifier = Modifier.padding(start = 6.dp),
+                    )
+                    state.pendingRequests.forEach { req ->
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = scheme.primaryContainer,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        text = req.clientLabel,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = scheme.onPrimaryContainer,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                     Text(
-                                        text = state.activeDownload.orEmpty(),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = scheme.onTertiaryContainer,
+                                        text = wsTr(
+                                            "${req.ip} · Dosyalara erişmek istiyor",
+                                            "${req.ip} · Wants to access files",
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = scheme.onPrimaryContainer.copy(alpha = 0.82f),
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                 }
-                            }
-                        } else if (state.downloadCount > 0) {
-                            Surface(shape = CircleShape, color = scheme.secondaryContainer) {
-                                Text(
-                                    text = wsTr("${state.downloadCount} indirme", "${state.downloadCount} download(s)"),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = scheme.onSecondaryContainer,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-                                )
-                            }
-                        }
-                    }
-                }
-
-                AnimatedVisibility(visible = state.pendingRequests.isNotEmpty()) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Text(
-                            text = wsTr("Erişim İstekleri", "Access Requests"),
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            color = scheme.primary,
-                            modifier = Modifier.padding(start = 6.dp),
-                        )
-                        state.pendingRequests.forEach { req ->
-                            Surface(
-                                shape = RoundedCornerShape(20.dp),
-                                color = scheme.primaryContainer,
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                FilledTonalIconButton(
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        server.denyRequest(req.id)
+                                    },
+                                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                        containerColor = scheme.errorContainer,
+                                        contentColor = scheme.onErrorContainer,
+                                    ),
+                                    modifier = Modifier.size(38.dp),
                                 ) {
-                                    Column(Modifier.weight(1f)) {
-                                        Text(
-                                            text = req.clientLabel,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = scheme.onPrimaryContainer,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        Text(
-                                            text = wsTr(
-                                                "${req.ip} · Dosyalara erişmek istiyor",
-                                                "${req.ip} · Wants to access files",
-                                            ),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = scheme.onPrimaryContainer.copy(alpha = 0.82f),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                    FilledTonalIconButton(
-                                        onClick = {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            server.denyRequest(req.id)
-                                        },
-                                        colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                            containerColor = scheme.errorContainer,
-                                            contentColor = scheme.onErrorContainer,
-                                        ),
-                                        modifier = Modifier.size(38.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Close,
-                                            contentDescription = wsTr("Reddet", "Decline"),
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                    }
-                                    FilledIconButton(
-                                        onClick = {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            server.approveRequest(req.id)
-                                        },
-                                        colors = IconButtonDefaults.filledIconButtonColors(
-                                            containerColor = scheme.primary,
-                                            contentColor = scheme.onPrimary,
-                                        ),
-                                        modifier = Modifier.size(38.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Check,
-                                            contentDescription = wsTr("Kabul et", "Accept"),
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                    }
+                                    Icon(
+                                        imageVector = Icons.Filled.Close,
+                                        contentDescription = wsTr("Reddet", "Decline"),
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                                FilledIconButton(
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        server.approveRequest(req.id)
+                                    },
+                                    colors = IconButtonDefaults.filledIconButtonColors(
+                                        containerColor = scheme.primary,
+                                        contentColor = scheme.onPrimary,
+                                    ),
+                                    modifier = Modifier.size(38.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Check,
+                                        contentDescription = wsTr("Kabul et", "Accept"),
+                                        modifier = Modifier.size(18.dp),
+                                    )
                                 }
                             }
                         }
                     }
                 }
+            }
 
-                Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(10.dp))
 
-                val url = state.url
-                val qrContent = state.qrUrl ?: url
-                if (url != null && qrContent != null) {
+            val url = state.url
+            val qrContent = state.qrUrl ?: url
+            if (url != null && qrContent != null) {
+                val showHttpsDetails = state.httpsEnabled && url.startsWith("https://", ignoreCase = true)
+                val fingerprint = state.certFingerprint?.takeIf { it.isNotBlank() }
+                val showShaCard = showHttpsDetails && fingerprint != null
+
+                val qrBoxSize by animateDpAsState(
+                    targetValue = if (showShaCard) 168.dp else 196.dp,
+                    animationSpec = spring(dampingRatio = 0.78f, stiffness = 380f),
+                    label = "qrBoxSize",
+                )
+                val qrCorner by animateDpAsState(
+                    targetValue = if (showShaCard) 24.dp else 28.dp,
+                    animationSpec = spring(dampingRatio = 0.78f, stiffness = 380f),
+                    label = "qrCorner",
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Surface(
-                        shape = RoundedCornerShape(28.dp),
+                        shape = RoundedCornerShape(qrCorner),
                         color = Color.White,
                         shadowElevation = 4.dp,
+                        modifier = Modifier.size(qrBoxSize),
                     ) {
-                        StyledQrCode(
-                            content = qrContent,
-                            size = 200.dp,
-                            dotColor = Color(0xFF141218),
-                            finderColor = Color(0xFF1E1B26),
-                            modifier = Modifier.padding(14.dp),
-                        )
-                    }
-
-                    Spacer(Modifier.height(12.dp))
-
-                    Surface(
-                        shape = CircleShape,
-                        color = scheme.secondaryContainer,
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .clickable {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                copyText(ctx, url)
-                                Toast.makeText(ctx, wsTr("Adres kopyalandı", "Address copied"), Toast.LENGTH_SHORT).show()
-                            },
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(11.dp),
+                            contentAlignment = Alignment.Center,
                         ) {
-                            if (url.startsWith("https://", ignoreCase = true)) {
-                                Icon(
-                                    imageVector = Icons.Filled.Lock,
-                                    contentDescription = null,
-                                    tint = scheme.primary,
-                                    modifier = Modifier.size(15.dp),
-                                )
-                            }
-                            Text(
-                                text = url,
-                                style = MaterialTheme.typography.labelLarge.copy(fontFamily = FontFamily.Monospace),
-                                color = scheme.onSecondaryContainer,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                            StyledQrCode(
+                                content = qrContent,
+                                size = qrBoxSize - 22.dp,
+                                dotColor = Color(0xFF141218),
+                                finderColor = Color(0xFF1E1B26),
                             )
                         }
                     }
 
-                    AnimatedVisibility(visible = state.httpsEnabled && url.startsWith("https://", ignoreCase = true)) {
+                    AnimatedVisibility(
+                        visible = showShaCard,
+                        enter = expandHorizontally(
+                            animationSpec = spring(dampingRatio = 0.80f, stiffness = 380f),
+                            expandFrom = Alignment.Start,
+                        ) + fadeIn(tween(200)),
+                        exit = shrinkHorizontally(
+                            animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
+                            shrinkTowards = Alignment.Start,
+                        ) + fadeOut(tween(140)),
+                        modifier = Modifier.weight(1f, fill = false),
+                    ) {
+                        val fpText = fingerprint.orEmpty()
                         Surface(
-                            shape = RoundedCornerShape(18.dp),
-                            color = scheme.tertiaryContainer.copy(alpha = 0.72f),
+                            shape = RoundedCornerShape(24.dp),
+                            color = scheme.surfaceContainerHigh,
                             modifier = Modifier
+                                .padding(start = 10.dp)
                                 .fillMaxWidth()
-                                .padding(top = 10.dp),
+                                .height(qrBoxSize),
                         ) {
                             Column(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.SpaceBetween,
                             ) {
-                                Text(
-                                    text = wsTr(
-                                        "Yerel HTTPS sertifikası bu cihazda üretilir. Devam etmeden önce tarayıcıdaki sertifika SHA-256 parmak izini aşağıdaki değerle karşılaştır.",
-                                        "The local HTTPS certificate is generated on this device. Before proceeding, compare the browser certificate's SHA-256 fingerprint with the value below.",
-                                    ),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = scheme.onTertiaryContainer,
-                                    textAlign = TextAlign.Start,
-                                )
-                                state.certFingerprint?.let { fp ->
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Lock,
+                                        contentDescription = null,
+                                        tint = scheme.primary,
+                                        modifier = Modifier.size(14.dp),
+                                    )
                                     Text(
                                         text = "SHA-256",
                                         style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = scheme.onTertiaryContainer,
+                                        fontWeight = FontWeight.Bold,
+                                        color = scheme.primary,
                                     )
-                                    Text(
-                                        text = fp,
-                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                                        color = scheme.onTertiaryContainer.copy(alpha = 0.9f),
-                                    )
-                                    AssistChip(
-                                        onClick = {
-                                            copyText(ctx, fp)
-                                            Toast.makeText(ctx, wsTr("Sertifika parmak izi kopyalandı", "Certificate fingerprint copied"), Toast.LENGTH_SHORT).show()
+                                }
+
+                                Text(
+                                    text = fpText,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 10.sp,
+                                        lineHeight = 13.sp,
+                                    ),
+                                    color = scheme.onSurface,
+                                    maxLines = 6,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = scheme.primaryContainer,
+                                    contentColor = scheme.onPrimaryContainer,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(34.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            copyText(ctx, fpText)
+                                            Toast.makeText(
+                                                ctx,
+                                                wsTr("Sertifika parmak izi kopyalandı", "Certificate fingerprint copied"),
+                                                Toast.LENGTH_SHORT,
+                                            ).show()
                                         },
-                                        label = { Text(wsTr("Parmak izini kopyala", "Copy fingerprint")) },
-                                    )
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            text = wsTr("Parmak izini kopyala", "Copy fingerprint"),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(horizontal = 8.dp),
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
-                } else {
-                    Surface(
-                        shape = RoundedCornerShape(24.dp),
-                        color = scheme.errorContainer,
-                        modifier = Modifier.fillMaxWidth(),
+                }
+
+                Spacer(Modifier.height(10.dp))
+
+                Surface(
+                    shape = CircleShape,
+                    color = scheme.secondaryContainer,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            copyText(ctx, url)
+                            Toast.makeText(ctx, wsTr("Adres kopyalandı", "Address copied"), Toast.LENGTH_SHORT).show()
+                        },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
+                        if (url.startsWith("https://", ignoreCase = true)) {
+                            Icon(
+                                imageVector = Icons.Filled.Lock,
+                                contentDescription = null,
+                                tint = scheme.primary,
+                                modifier = Modifier.size(15.dp),
+                            )
+                        }
                         Text(
-                            text = state.error ?: wsTr("Sunucu durduruldu veya süre doldu.", "Server stopped or expired."),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = scheme.onErrorContainer,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.padding(20.dp),
+                            text = url,
+                            style = MaterialTheme.typography.labelLarge.copy(fontFamily = FontFamily.Monospace),
+                            color = scheme.onSecondaryContainer,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
 
-                Spacer(Modifier.height(14.dp))
-
-                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    val topShape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 6.dp, bottomEnd = 6.dp)
-                    val midShape = RoundedCornerShape(6.dp)
-                    val botShape = RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomStart = 22.dp, bottomEnd = 22.dp)
-
+                AnimatedVisibility(visible = showHttpsDetails) {
                     Surface(
-                        shape = topShape,
+                        shape = RoundedCornerShape(18.dp),
                         color = scheme.surfaceContainerHigh,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(topShape)
-                            .clickable {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                server.setRequireApproval(!state.requireApproval)
-                            },
+                            .padding(top = 8.dp),
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
                             verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    text = wsTr("Erişim onayı iste", "Require approval"),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = scheme.onSurface,
-                                )
-                                Text(
-                                    text = if (state.requireApproval) {
-                                        wsTr("Kabul etmedikçe dosyalar görünmez", "Files stay hidden until you accept")
-                                    } else {
-                                        wsTr("İstek göndermeden doğrudan erişim açık", "Direct access without approval")
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (state.requireApproval) scheme.primary else scheme.onSurfaceVariant,
-                                )
-                            }
-                            Switch(
-                                checked = state.requireApproval,
-                                onCheckedChange = null,
-                                thumbContent = {
-                                    Icon(
-                                        imageVector = if (state.requireApproval) Icons.Filled.Check else Icons.Filled.Close,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(SwitchDefaults.IconSize),
-                                    )
-                                },
+                            Icon(
+                                imageVector = Icons.Filled.Lock,
+                                contentDescription = null,
+                                tint = scheme.primary,
+                                modifier = Modifier.size(16.dp),
                             )
-                        }
-                    }
-
-                    Surface(
-                        shape = midShape,
-                        color = scheme.surfaceContainerHigh,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(midShape)
-                            .clickable {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                server.setAllowUpload(!state.allowUpload)
-                            },
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    text = wsTr("Tarayıcıdan yüklemeye izin ver", "Allow browser uploads"),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = scheme.onSurface,
-                                )
-                                Text(
-                                    text = wsTr("Download/K-Share klasörüne kaydedilir", "Saved to Download/K-Share"),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = scheme.onSurfaceVariant,
-                                )
-                            }
-                            Switch(
-                                checked = state.allowUpload,
-                                onCheckedChange = null,
-                                thumbContent = {
-                                    Icon(
-                                        imageVector = if (state.allowUpload) Icons.Filled.Check else Icons.Filled.Close,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(SwitchDefaults.IconSize),
-                                    )
-                                },
-                            )
-                        }
-                    }
-
-                    Surface(
-                        shape = midShape,
-                        color = scheme.surfaceContainerHigh,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(midShape)
-                            .clickable {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                server.setPinEnabled(!state.pinEnabled)
-                            },
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    text = wsTr("PIN koruması", "PIN protection"),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = scheme.onSurface,
-                                )
-                                Text(
-                                    text = if (state.pinEnabled && state.pinCode != null) {
-                                        wsTr("4 haneli PIN: ${state.pinCode}", "4-digit PIN: ${state.pinCode}")
-                                    } else {
-                                        wsTr("Ortak Wi-Fi ağları için 4 haneli şifre", "4-digit code for shared Wi-Fi")
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (state.pinEnabled) scheme.primary else scheme.onSurfaceVariant,
-                                    fontWeight = if (state.pinEnabled) FontWeight.SemiBold else FontWeight.Normal,
-                                    letterSpacing = if (state.pinEnabled) 1.sp else 0.sp,
-                                )
-                            }
-                            Switch(
-                                checked = state.pinEnabled,
-                                onCheckedChange = null,
-                                thumbContent = {
-                                    Icon(
-                                        imageVector = if (state.pinEnabled) Icons.Filled.Check else Icons.Filled.Close,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(SwitchDefaults.IconSize),
-                                    )
-                                },
-                            )
-                        }
-                    }
-
-                    Surface(
-                        shape = midShape,
-                        color = scheme.surfaceContainerHigh,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(midShape)
-                            .clickable {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                server.setOneTime(!state.oneTime)
-                            },
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    text = wsTr("Tek seferlik paylaşım", "One-time share"),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = scheme.onSurface,
-                                )
-                                Text(
-                                    text = wsTr("İlk indirmeden sonra sunucu otomatik kapanır", "Auto-stop server after first download"),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = scheme.onSurfaceVariant,
-                                )
-                            }
-                            Switch(
-                                checked = state.oneTime,
-                                onCheckedChange = null,
-                                thumbContent = {
-                                    Icon(
-                                        imageVector = if (state.oneTime) Icons.Filled.Check else Icons.Filled.Close,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(SwitchDefaults.IconSize),
-                                    )
-                                },
-                            )
-                        }
-                    }
-
-                    Surface(
-                        shape = botShape,
-                        color = scheme.surfaceContainerHigh,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(botShape)
-                            .clickable {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                server.setHttpsEnabled(!state.httpsEnabled)
-                            },
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    text = wsTr("HTTPS şifreleme", "HTTPS encryption"),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = scheme.onSurface,
-                                )
-                                Text(
-                                    text = wsTr("Ağ içi trafiği TLS ile şifreler", "Encrypts local Wi-Fi traffic with TLS"),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = scheme.onSurfaceVariant,
-                                )
-                            }
-                            Switch(
-                                checked = state.httpsEnabled,
-                                onCheckedChange = null,
-                                thumbContent = {
-                                    Icon(
-                                        imageVector = if (state.httpsEnabled) Icons.Filled.Check else Icons.Filled.Close,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(SwitchDefaults.IconSize),
-                                    )
-                                },
+                            Text(
+                                text = wsTr(
+                                    "Yerel HTTPS sertifikası bu cihazda üretilir. Devam etmeden önce tarayıcıdaki SHA-256 parmak izini yukarıdaki değerle karşılaştır.",
+                                    "Local HTTPS certificate is generated on this device. Compare the browser's SHA-256 fingerprint with the value above before proceeding.",
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = scheme.onSurfaceVariant,
+                                textAlign = TextAlign.Start,
                             )
                         }
                     }
                 }
+            } else {
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = scheme.errorContainer,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = state.error ?: wsTr("Sunucu durduruldu veya süre doldu.", "Server stopped or expired."),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = scheme.onErrorContainer,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(20.dp),
+                    )
+                }
+            }
 
-                if (state.received.isNotEmpty()) {
-                    Spacer(Modifier.height(10.dp))
-                    val receivedListState = rememberLazyListState()
-                    SheetScrollFadeBox(
-                        listState = receivedListState,
-                        fadeColor = scheme.surfaceContainerLow,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 180.dp),
+            Spacer(Modifier.height(10.dp))
+
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                val topShape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 6.dp, bottomEnd = 6.dp)
+                val midShape = RoundedCornerShape(6.dp)
+                val botShape = RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomStart = 22.dp, bottomEnd = 22.dp)
+
+                Surface(
+                    shape = topShape,
+                    color = scheme.surfaceContainerHigh,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(topShape)
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            server.setRequireApproval(!state.requireApproval)
+                        },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        LazyColumn(
-                            state = receivedListState,
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            items(state.received, key = { it.id }) { item ->
-                                val textVal = item.text
-                                val itemUri = item.uri
-                                val urlInText = remember(textVal) { textVal?.let { WebUrlPattern.find(it)?.value } }
-                                Surface(
-                                    shape = RoundedCornerShape(18.dp),
-                                    color = scheme.surfaceContainerHigh,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(18.dp))
-                                        .clickable {
-                                            if (textVal != null) {
-                                                copyText(ctx, textVal)
-                                                Toast.makeText(ctx, wsTr("Panoya kopyalandı", "Copied to clipboard"), Toast.LENGTH_SHORT).show()
-                                            } else if (itemUri != null) {
-                                                FileActions.openUri(ctx, itemUri, item.name)?.let {
-                                                    Toast.makeText(ctx, it, Toast.LENGTH_LONG).show()
-                                                }
-                                            }
-                                        },
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(34.dp)
-                                                    .clip(RoundedCornerShape(10.dp))
-                                                    .background(scheme.primaryContainer),
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Filled.Check,
-                                                    contentDescription = null,
-                                                    tint = scheme.onPrimaryContainer,
-                                                    modifier = Modifier.size(18.dp),
-                                                )
-                                            }
-                                            Spacer(Modifier.width(12.dp))
-                                            Column(Modifier.weight(1f)) {
-                                                Text(
-                                                    text = textVal ?: item.name,
-                                                    style = MaterialTheme.typography.bodyMedium,
-                                                    fontWeight = FontWeight.Medium,
-                                                    maxLines = if (textVal != null) 3 else 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                )
-                                                if (textVal == null) {
-                                                    Text(
-                                                        text = FileStore.sizeText(item.size),
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = scheme.onSurfaceVariant,
-                                                    )
-                                                }
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = wsTr("Erişim onayı iste", "Require approval"),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = scheme.onSurface,
+                            )
+                            Text(
+                                text = if (state.requireApproval) {
+                                    wsTr("Kabul etmedikçe dosyalar görünmez", "Files stay hidden until you accept")
+                                } else {
+                                    wsTr("İstek göndermeden doğrudan erişim açık", "Direct access without approval")
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (state.requireApproval) scheme.primary else scheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = state.requireApproval,
+                            onCheckedChange = null,
+                            thumbContent = {
+                                Icon(
+                                    imageVector = if (state.requireApproval) Icons.Filled.Check else Icons.Filled.Close,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(SwitchDefaults.IconSize),
+                                )
+                            },
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = midShape,
+                    color = scheme.surfaceContainerHigh,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(midShape)
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            server.setAllowUpload(!state.allowUpload)
+                        },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = wsTr("Tarayıcıdan yüklemeye izin ver", "Allow browser uploads"),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = scheme.onSurface,
+                            )
+                            Text(
+                                text = wsTr("Download/K-Share klasörüne kaydedilir", "Saved to Download/K-Share"),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = scheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = state.allowUpload,
+                            onCheckedChange = null,
+                            thumbContent = {
+                                Icon(
+                                    imageVector = if (state.allowUpload) Icons.Filled.Check else Icons.Filled.Close,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(SwitchDefaults.IconSize),
+                                )
+                            },
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = midShape,
+                    color = scheme.surfaceContainerHigh,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(midShape)
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            server.setPinEnabled(!state.pinEnabled)
+                        },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = wsTr("PIN koruması", "PIN protection"),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = scheme.onSurface,
+                            )
+                            Text(
+                                text = if (state.pinEnabled && state.pinCode != null) {
+                                    wsTr("4 haneli PIN: ${state.pinCode}", "4-digit PIN: ${state.pinCode}")
+                                } else {
+                                    wsTr("Ortak Wi-Fi ağları için 4 haneli şifre", "4-digit code for shared Wi-Fi")
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (state.pinEnabled) scheme.primary else scheme.onSurfaceVariant,
+                                fontWeight = if (state.pinEnabled) FontWeight.SemiBold else FontWeight.Normal,
+                                letterSpacing = if (state.pinEnabled) 1.sp else 0.sp,
+                            )
+                        }
+                        Switch(
+                            checked = state.pinEnabled,
+                            onCheckedChange = null,
+                            thumbContent = {
+                                Icon(
+                                    imageVector = if (state.pinEnabled) Icons.Filled.Check else Icons.Filled.Close,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(SwitchDefaults.IconSize),
+                                )
+                            },
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = midShape,
+                    color = scheme.surfaceContainerHigh,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(midShape)
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            server.setOneTime(!state.oneTime)
+                        },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = wsTr("Tek seferlik paylaşım", "One-time share"),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = scheme.onSurface,
+                            )
+                            Text(
+                                text = wsTr("İlk indirmeden sonra sunucu otomatik kapanır", "Auto-stop server after first download"),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = scheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = state.oneTime,
+                            onCheckedChange = null,
+                            thumbContent = {
+                                Icon(
+                                    imageVector = if (state.oneTime) Icons.Filled.Check else Icons.Filled.Close,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(SwitchDefaults.IconSize),
+                                )
+                            },
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = botShape,
+                    color = scheme.surfaceContainerHigh,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(botShape)
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            server.setHttpsEnabled(!state.httpsEnabled)
+                        },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = wsTr("HTTPS şifreleme", "HTTPS encryption"),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = scheme.onSurface,
+                            )
+                            Text(
+                                text = wsTr("Ağ içi trafiği TLS ile şifreler", "Encrypts local Wi-Fi traffic with TLS"),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = scheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = state.httpsEnabled,
+                            onCheckedChange = null,
+                            thumbContent = {
+                                Icon(
+                                    imageVector = if (state.httpsEnabled) Icons.Filled.Check else Icons.Filled.Close,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(SwitchDefaults.IconSize),
+                                )
+                            },
+                        )
+                    }
+                }
+            }
+
+            if (state.received.isNotEmpty()) {
+                Spacer(Modifier.height(10.dp))
+                val receivedListState = rememberLazyListState()
+                SheetScrollFadeBox(
+                    listState = receivedListState,
+                    fadeColor = scheme.surfaceContainerLow,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 180.dp),
+                ) {
+                    LazyColumn(
+                        state = receivedListState,
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        items(state.received, key = { it.id }) { item ->
+                            val textVal = item.text
+                            val itemUri = item.uri
+                            val urlInText = remember(textVal) { textVal?.let { WebUrlPattern.find(it)?.value } }
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = scheme.surfaceContainerHigh,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .clickable {
+                                        if (textVal != null) {
+                                            copyText(ctx, textVal)
+                                            Toast.makeText(ctx, wsTr("Panoya kopyalandı", "Copied to clipboard"), Toast.LENGTH_SHORT).show()
+                                        } else if (itemUri != null) {
+                                            FileActions.openUri(ctx, itemUri, item.name)?.let {
+                                                Toast.makeText(ctx, it, Toast.LENGTH_LONG).show()
                                             }
                                         }
-                                        if (textVal != null) {
-                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    },
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(34.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(scheme.primaryContainer),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Check,
+                                                contentDescription = null,
+                                                tint = scheme.onPrimaryContainer,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
+                                        Spacer(Modifier.width(12.dp))
+                                        Column(Modifier.weight(1f)) {
+                                            Text(
+                                                text = textVal ?: item.name,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.Medium,
+                                                maxLines = if (textVal != null) 3 else 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            if (textVal == null) {
+                                                Text(
+                                                    text = FileStore.sizeText(item.size),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = scheme.onSurfaceVariant,
+                                                )
+                                            }
+                                        }
+                                    }
+                                    if (textVal != null) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            AssistChip(
+                                                onClick = {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    copyText(ctx, textVal)
+                                                    Toast.makeText(ctx, wsTr("Panoya kopyalandı", "Copied to clipboard"), Toast.LENGTH_SHORT).show()
+                                                },
+                                                label = { Text(wsTr("Kopyala", "Copy")) },
+                                            )
+                                            if (urlInText != null) {
                                                 AssistChip(
                                                     onClick = {
-                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                        copyText(ctx, textVal)
-                                                        Toast.makeText(ctx, wsTr("Panoya kopyalandı", "Copied to clipboard"), Toast.LENGTH_SHORT).show()
+                                                        runCatching {
+                                                            ctx.startActivity(
+                                                                Intent(Intent.ACTION_VIEW, Uri.parse(urlInText))
+                                                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                                            )
+                                                        }
                                                     },
-                                                    label = { Text(wsTr("Kopyala", "Copy")) },
+                                                    label = { Text(wsTr("Linki Aç", "Open Link")) },
                                                 )
-                                                if (urlInText != null) {
-                                                    AssistChip(
-                                                        onClick = {
-                                                            runCatching {
-                                                                ctx.startActivity(
-                                                                    Intent(Intent.ACTION_VIEW, Uri.parse(urlInText))
-                                                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                                                                )
-                                                            }
-                                                        },
-                                                        label = { Text(wsTr("Linki Aç", "Open Link")) },
-                                                    )
-                                                }
                                             }
                                         }
                                     }
@@ -758,8 +863,7 @@ fun WebShareSheet(
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp)
-                    .height(52.dp),
+                    .height(50.dp),
             ) {
                 Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
