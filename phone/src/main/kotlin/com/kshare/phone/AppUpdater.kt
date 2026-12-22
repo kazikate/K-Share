@@ -558,11 +558,19 @@ private fun UpdateTargetCard(
     }
 }
 
+private fun sanitizeWatchDisplayName(raw: String?): String {
+    val clean = raw?.trim().orEmpty()
+    if (clean.isEmpty()) return "Wear OS"
+    val looksEncoded = clean.length >= 24 && !clean.contains(' ') &&
+        clean.all { it.isLetterOrDigit() || it == '+' || it == '/' || it == '=' || it == '_' || it == '-' }
+    return if (looksEncoded) "Wear OS" else clean.take(28)
+}
+
 private suspend fun queryWatchVersion(ctx: Context): WatchQueryResult = withContext(Dispatchers.IO) {
     runCatching {
         val nodes = Tasks.await(Wearable.getNodeClient(ctx).connectedNodes, 3, TimeUnit.SECONDS)
         val node = nodes.firstOrNull() ?: return@runCatching WatchQueryResult.Disconnected
-        val watchName = node.displayName.ifBlank { "Wear OS" }
+        val fallbackName = sanitizeWatchDisplayName(node.displayName)
 
         val msgClient = Wearable.getMessageClient(ctx)
         val liveReply = withTimeoutOrNull(2500L) {
@@ -585,9 +593,11 @@ private suspend fun queryWatchVersion(ctx: Context): WatchQueryResult = withCont
                     }
             }
         }
-        val liveVer = liveReply?.substringBefore('|')?.trim()?.ifEmpty { null }
+        val replyParts = liveReply?.split('|')
+        val liveVer = replyParts?.getOrNull(0)?.trim()?.ifEmpty { null }
+        val liveName = replyParts?.getOrNull(2)?.trim()?.ifEmpty { null } ?: fallbackName
         if (liveVer != null) {
-            return@runCatching WatchQueryResult.Installed(watchName, liveVer)
+            return@runCatching WatchQueryResult.Installed(liveName, liveVer)
         }
 
         val buf = Tasks.await(
@@ -600,14 +610,15 @@ private suspend fun queryWatchVersion(ctx: Context): WatchQueryResult = withCont
                 val map = DataMapItem.fromDataItem(item).dataMap
                 val ver = map.getString("version_name")?.trim()
                 if (!ver.isNullOrEmpty()) {
-                    return@runCatching WatchQueryResult.Installed(watchName, ver)
+                    val mapName = map.getString("device_name")?.trim()?.ifEmpty { null } ?: fallbackName
+                    return@runCatching WatchQueryResult.Installed(mapName, ver)
                 }
             }
         } finally {
             buf.release()
         }
 
-        WatchQueryResult.Unknown(watchName)
+        WatchQueryResult.Unknown(fallbackName)
     }.getOrDefault(WatchQueryResult.Disconnected)
 }
 
