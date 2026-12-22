@@ -1,43 +1,56 @@
 package com.kshare.phone
 
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ScrollState
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.derivedStateOf
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /**
- * LazyColumn için üst/alt kenarları [fadeColor] rengine doğru yumuşatan sarmalayıcı.
- * Yalnızca ilgili yönde kaydırılacak içerik varken görünür.
+ * LazyColumn için üst/alt kenarları kaydırma mesafesine göre kesintisiz
+ * ve kademesiz yumuşatan sarmalayıcı (kaydırırken recomposition üretmez).
  */
 @Composable
 fun SheetScrollFadeBox(
     listState: LazyListState,
     modifier: Modifier = Modifier,
     fadeColor: Color = MaterialTheme.colorScheme.surfaceContainerLow,
-    fadeHeight: Dp = 28.dp,
+    fadeHeight: Dp = 36.dp,
     content: @Composable BoxScope.() -> Unit,
 ) {
-    val showTop by remember(listState) { derivedStateOf { listState.canScrollBackward } }
-    val showBottom by remember(listState) { derivedStateOf { listState.canScrollForward } }
     SheetScrollFadeBoxImpl(
-        showTop = showTop,
-        showBottom = showBottom,
+        topFraction = { rampPx ->
+            if (listState.firstVisibleItemIndex > 0) {
+                1f
+            } else {
+                (listState.firstVisibleItemScrollOffset / rampPx).coerceIn(0f, 1f)
+            }
+        },
+        bottomFraction = { rampPx ->
+            if (!listState.canScrollForward) {
+                0f
+            } else {
+                val info = listState.layoutInfo
+                val last = info.visibleItemsInfo.lastOrNull()
+                when {
+                    last == null -> 0f
+                    last.index < info.totalItemsCount - 1 -> 1f
+                    else -> {
+                        val remaining = (last.offset + last.size + info.afterContentPadding) - info.viewportEndOffset
+                        (remaining / rampPx).coerceIn(0f, 1f)
+                    }
+                }
+            }
+        },
         fadeColor = fadeColor,
         fadeHeight = fadeHeight,
         modifier = modifier,
@@ -53,14 +66,21 @@ fun SheetScrollFadeBox(
     scrollState: ScrollState,
     modifier: Modifier = Modifier,
     fadeColor: Color = MaterialTheme.colorScheme.surfaceContainerLow,
-    fadeHeight: Dp = 28.dp,
+    fadeHeight: Dp = 36.dp,
     content: @Composable BoxScope.() -> Unit,
 ) {
-    val showTop by remember(scrollState) { derivedStateOf { scrollState.canScrollBackward } }
-    val showBottom by remember(scrollState) { derivedStateOf { scrollState.canScrollForward } }
     SheetScrollFadeBoxImpl(
-        showTop = showTop,
-        showBottom = showBottom,
+        topFraction = { rampPx ->
+            (scrollState.value / rampPx).coerceIn(0f, 1f)
+        },
+        bottomFraction = { rampPx ->
+            val max = scrollState.maxValue
+            if (max <= 0 || max == Int.MAX_VALUE) {
+                0f
+            } else {
+                ((max - scrollState.value) / rampPx).coerceIn(0f, 1f)
+            }
+        },
         fadeColor = fadeColor,
         fadeHeight = fadeHeight,
         modifier = modifier,
@@ -70,49 +90,61 @@ fun SheetScrollFadeBox(
 
 @Composable
 private fun SheetScrollFadeBoxImpl(
-    showTop: Boolean,
-    showBottom: Boolean,
+    topFraction: (rampPx: Float) -> Float,
+    bottomFraction: (rampPx: Float) -> Float,
     fadeColor: Color,
     fadeHeight: Dp,
     modifier: Modifier,
     content: @Composable BoxScope.() -> Unit,
 ) {
-    val topAlpha by animateFloatAsState(if (showTop) 1f else 0f, tween(180), label = "sheetTopFade")
-    val bottomAlpha by animateFloatAsState(if (showBottom) 1f else 0f, tween(180), label = "sheetBotFade")
+    Box(
+        modifier = modifier.drawWithContent {
+            drawContent()
+            val h = fadeHeight.toPx().coerceAtMost(size.height * 0.45f)
+            if (h <= 1f) return@drawWithContent
+            val rampPx = (h * 1.25f).coerceAtLeast(1f)
 
-    Box(modifier = modifier) {
-        content()
-
-        if (topAlpha > 0.01f) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .height(fadeHeight)
-                    .background(
-                        Brush.verticalGradient(
-                            0.0f to fadeColor.copy(alpha = topAlpha),
-                            0.45f to fadeColor.copy(alpha = topAlpha * 0.65f),
-                            1.0f to Color.Transparent,
-                        ),
+            val topAlpha = topFraction(rampPx)
+            if (topAlpha > 0.005f) {
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        0.00f to fadeColor.copy(alpha = topAlpha),
+                        0.14f to fadeColor.copy(alpha = topAlpha * 0.84f),
+                        0.28f to fadeColor.copy(alpha = topAlpha * 0.62f),
+                        0.44f to fadeColor.copy(alpha = topAlpha * 0.40f),
+                        0.60f to fadeColor.copy(alpha = topAlpha * 0.22f),
+                        0.76f to fadeColor.copy(alpha = topAlpha * 0.09f),
+                        0.90f to fadeColor.copy(alpha = topAlpha * 0.02f),
+                        1.00f to Color.Transparent,
+                        startY = 0f,
+                        endY = h,
                     ),
-            )
-        }
+                    topLeft = Offset.Zero,
+                    size = Size(size.width, h),
+                )
+            }
 
-        if (bottomAlpha > 0.01f) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .height(fadeHeight)
-                    .background(
-                        Brush.verticalGradient(
-                            0.0f to Color.Transparent,
-                            0.55f to fadeColor.copy(alpha = bottomAlpha * 0.65f),
-                            1.0f to fadeColor.copy(alpha = bottomAlpha),
-                        ),
+            val bottomAlpha = bottomFraction(rampPx)
+            if (bottomAlpha > 0.005f) {
+                val topY = size.height - h
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        0.00f to Color.Transparent,
+                        0.10f to fadeColor.copy(alpha = bottomAlpha * 0.02f),
+                        0.24f to fadeColor.copy(alpha = bottomAlpha * 0.09f),
+                        0.40f to fadeColor.copy(alpha = bottomAlpha * 0.22f),
+                        0.56f to fadeColor.copy(alpha = bottomAlpha * 0.40f),
+                        0.72f to fadeColor.copy(alpha = bottomAlpha * 0.62f),
+                        0.86f to fadeColor.copy(alpha = bottomAlpha * 0.84f),
+                        1.00f to fadeColor.copy(alpha = bottomAlpha),
+                        startY = topY,
+                        endY = size.height,
                     ),
-            )
-        }
-    }
+                    topLeft = Offset(0f, topY),
+                    size = Size(size.width, h),
+                )
+            }
+        },
+        content = content,
+    )
 }
