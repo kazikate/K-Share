@@ -54,11 +54,16 @@ jobs:
           KSHARE_KEY_PASSWORD: ${{ secrets.KSHARE_KEY_PASSWORD }}
         run: gradle :phone:assembleRelease :wear:assembleRelease --stacktrace
 
-      - name: Upload Release APKs (Private Artifact)
+      - name: Upload Phone Release APK
         uses: actions/upload-artifact@v4
         with:
-          name: kshare-release-apks
+          name: kshare-phone-release
           retention-days: 14
-          path: |
-            phone/build/outputs/apk/release/*.apk
-            wear/build/outputs/apk/release/*.apk
+          path: phone/build/outputs/apk/release/*.apk
+
+      - name: Upload Wear Release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: kshare-wear-release
+          retention-days: 14
+          path: wear/build/outputs/apk/release/*.apk
