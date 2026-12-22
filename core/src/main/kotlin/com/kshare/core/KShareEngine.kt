@@ -34,11 +34,20 @@ import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketTimeoutException
+import java.nio.charset.StandardCharsets
+import java.security.KeyFactory
+import java.security.KeyPair
+import java.security.KeyPairGenerator
+import java.security.MessageDigest
 import java.security.SecureRandom
+import java.security.spec.ECGenParameterSpec
+import java.security.spec.X509EncodedKeySpec
 import java.util.Base64
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicInteger
+import javax.crypto.KeyAgreement
 import javax.crypto.spec.SecretKeySpec
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -73,12 +82,19 @@ private data class QueuedFile(
     val size: Long,
 )
 
+private data class NearbyPeerInfo(
+    val endpointId: String,
+    val name: String,
+    val isWatch: Boolean,
+)
+
 private class ItemCancelledException : Exception()
 
 /**
- * Quick Share tarzı aktarım.
- * Eşleşme ve adres alışverişi Nearby ile, güvenilir cihaz doğrulaması ECDSA challenge-response ile,
- * dosya akışı mümkünse aynı Wi-Fi ağı üzerinden AES-256-GCM şifreli paralel TCP (V2E) ile yapılır.
+ * Quick Share tarzı aktarım motoru.
+ * Cihaz keşfi hem Google Nearby Connections hem de yerel ağ (mDNS / DNS-SD) üzerinden yapılır;
+ * aynı cihaz [myDeviceId] üzerinden tekilleştirilir. Bağlantıda öncelikle doğrudan LAN (ECDH + AES-256-GCM)
+ * denenir, başarısız olursa otomatik olarak Nearby Connections yoluna geçilir.
  */
 class KShareEngine(context: Context, var deviceName: String) {
 
@@ -104,6 +120,13 @@ class KShareEngine(context: Context, var deviceName: String) {
 
     private val myDeviceId: String get() = "$myType:$myUid"
 
+    private val lanDiscovery = LanDiscovery(
+        context = app,
+        myDeviceId = myDeviceId,
+        onPeerFound = { peer -> scope.launch { onLanPeerFound(peer) } },
+        onPeerLost = { deviceId -> scope.launch { onLanPeerLost(deviceId) } },
+    )
+
     private val _state = MutableStateFlow(ShareState())
     val state: StateFlow<ShareState> = _state.asStateFlow()
 
@@ -115,13 +138,19 @@ class KShareEngine(context: Context, var deviceName: String) {
     private val names = HashMap<Long, String>()
     private val incomingFiles = HashMap<Long, Payload>()
     private val outgoing = HashSet<Long>()
-    private val peerKeys = HashMap<String, String>()
+
+    // Nearby + LAN birleşik cihaz tablosu (anahtar: deviceId)
+    private val peerOrder = LinkedHashSet<String>()
+    private val nearbyPeers = HashMap<String, NearbyPeerInfo>()
+    private val endpointToDeviceId = HashMap<String, String>()
     private val peerLastSeen = HashMap<String, Long>()
+    private val lanPeers = HashMap<String, LanPeer>()
+
     private var startJob: Job? = null
     /** Wi-Fi (TCP) aktarımı sürerken true. Nearby bağlantısı kopsa bile aktarım bozulmasın. */
     @Volatile private var fastActive = false
     /** Devam eden dosya kaydı sayısı: kayıt bitmeden radyo sıfırlanmasın. */
-    private val savingCount = java.util.concurrent.atomic.AtomicInteger(0)
+    private val savingCount = AtomicInteger(0)
     @Volatile private var deferredDisconnect: String? = null
     /** Her reset()te artar; eski başlatma denemelerinin geç gelen callback'leri yok sayılır. */
     @Volatile private var startGen = 0
@@ -132,7 +161,7 @@ class KShareEngine(context: Context, var deviceName: String) {
     private var retryTargetKey: String? = null
     private var retryOldPeerId: String? = null
 
-    // Kriptografik güvenilir cihaz doğrulama durumu
+    // Kriptografik güvenilir cihaz doğrulama durumu (Nearby)
     private val pendingAuthDigits = HashMap<String, String>()
     private val pendingPeerKeys = HashMap<String, String>()
     private val pendingPeerNames = HashMap<String, String>()
@@ -143,10 +172,20 @@ class KShareEngine(context: Context, var deviceName: String) {
     private var activeAuthNonce: String? = null
     private var activePinnedPubKey: String? = null
     private var authTimeoutJob: Job? = null
-    /** Gönderici tarafında, daha önce güvenilen alıcının kimliği doğrulanana kadar aktarımı bekletir. */
     private var outgoingAuthGate: CompletableDeferred<Boolean>? = null
 
-    // Wi-Fi (doğrudan şifreli paralel TCP) yolu
+    // Doğrudan LAN kontrol kanalı (mDNS -> TCP ECDH el sıkışması)
+    private var lanServerJob: Job? = null
+    @Volatile private var lanControlServer: ServerSocket? = null
+    private var lanSessionJob: Job? = null
+    @Volatile private var lanControlSocket: Socket? = null
+    @Volatile private var lanControlOut: DataOutputStream? = null
+    private val lanControlWriteLock = Any()
+    @Volatile private var lanSessionActive = false
+    private var lanAcceptDeferred: CompletableDeferred<Boolean>? = null
+    private var lanSessionSeq = 0L
+
+    // Wi-Fi (doğrudan şifreli paralel TCP) veri yolu
     private var fastAddr: CompletableDeferred<FastAddr>? = null
     private var fastJob: Job? = null
     @Volatile private var fastServer: ServerSocket? = null
@@ -192,6 +231,42 @@ class KShareEngine(context: Context, var deviceName: String) {
         return Triple(raw, false, "legacy:$raw")
     }
 
+    /** Nearby ve LAN'dan gelen cihazları [deviceId] bazında tekilleştirip UI listesini günceller. */
+    private fun publishPeers() {
+        val merged = peerOrder.mapNotNull { devId ->
+            val lan = lanPeers[devId]
+            val nb = nearbyPeers[devId]
+            when {
+                lan != null -> Peer(devId, lan.name, lan.isWatch)
+                nb != null -> Peer(devId, nb.name, nb.isWatch)
+                else -> null
+            }
+        }
+        _state.update { s -> s.copy(peers = merged) }
+    }
+
+    private fun onLanPeerFound(peer: LanPeer) {
+        if (!sending) return
+        lanPeers[peer.deviceId] = peer
+        peerOrder.add(peer.deviceId)
+        if (_state.value.stage == Stage.Discovering || _state.value.stage == Stage.Idle) {
+            if (_state.value.stage == Stage.Idle) {
+                _state.update { it.copy(stage = Stage.Discovering) }
+            }
+            publishPeers()
+        }
+    }
+
+    private fun onLanPeerLost(deviceId: String) {
+        lanPeers.remove(deviceId)
+        if (deviceId !in nearbyPeers) {
+            peerOrder.remove(deviceId)
+        }
+        if (_state.value.stage == Stage.Discovering) {
+            publishPeers()
+        }
+    }
+
     private fun setError(message: String?) {
         errorClearJob?.cancel()
         errorClearJob = null
@@ -226,7 +301,6 @@ class KShareEngine(context: Context, var deviceName: String) {
         activePeerName = null
     }
 
-    /** Ham "8007: STATUS_RADIO_ERROR" yerine ne yapılacağını söyleyen metin. */
     private fun describeNearbyError(e: Exception): String {
         val m = e.message.orEmpty()
         return if ("8007" in m || "STATUS_RADIO_ERROR" in m) {
@@ -245,6 +319,24 @@ class KShareEngine(context: Context, var deviceName: String) {
             "STATUS_ALREADY_" in m
     }
 
+    private fun sendControlMessage(msg: String) {
+        val lanOut = lanControlOut
+        if (lanSessionActive && lanOut != null) {
+            scope.launch(Dispatchers.IO) {
+                runCatching {
+                    synchronized(lanControlWriteLock) {
+                        lanOut.writeUTF(msg)
+                        lanOut.flush()
+                    }
+                }
+            }
+            return
+        }
+        activeEndpoint?.let { ep ->
+            runCatching { client.sendPayload(ep, Payload.fromBytes(msg.toByteArray())) }
+        }
+    }
+
     // ---------- genel API ----------
 
     fun clearTransfers() {
@@ -257,7 +349,9 @@ class KShareEngine(context: Context, var deviceName: String) {
         reset()
         receiving = true
         wifi.start()
-        startAdvertisingWithRetry(attempt = 0, gen = startGen)
+        val gen = startGen
+        startLanControlServer(gen)
+        startAdvertisingWithRetry(attempt = 0, gen = gen)
     }
 
     private fun startAdvertisingWithRetry(attempt: Int, gen: Int) {
@@ -283,10 +377,9 @@ class KShareEngine(context: Context, var deviceName: String) {
                 .addOnFailureListener { e ->
                     if (!receiving || gen != startGen) return@addOnFailureListener
                     if (isRetryableRadioError(e) && attempt < MAX_RADIO_RETRIES) {
-                        // stopAllEndpoints() burada yok: açık bir bağlantıyı koparıp 8007'yi büyütüyordu
                         client.stopAdvertising()
                         startAdvertisingWithRetry(attempt + 1, gen)
-                    } else {
+                    } else if (lanControlServer == null) {
                         fail(describeNearbyError(e))
                     }
                 }
@@ -297,7 +390,9 @@ class KShareEngine(context: Context, var deviceName: String) {
         reset()
         sending = true
         wifi.start()
-        startDiscoveryWithRetry(attempt = 0, gen = startGen)
+        val gen = startGen
+        lanDiscovery.startDiscovery()
+        startDiscoveryWithRetry(attempt = 0, gen = gen)
     }
 
     private fun startDiscoveryWithRetry(attempt: Int, gen: Int) {
@@ -323,8 +418,10 @@ class KShareEngine(context: Context, var deviceName: String) {
                     if (isRetryableRadioError(e) && attempt < MAX_RADIO_RETRIES) {
                         client.stopDiscovery()
                         startDiscoveryWithRetry(attempt + 1, gen)
-                    } else {
+                    } else if (lanPeers.isEmpty()) {
                         fail(describeNearbyError(e))
+                    } else {
+                        _state.update { s -> if (s.stage == Stage.Idle) s.copy(stage = Stage.Discovering) else s }
                     }
                 }
         }
@@ -336,21 +433,19 @@ class KShareEngine(context: Context, var deviceName: String) {
             while (sending) {
                 delay(DISCOVERY_REFRESH_MS)
                 if (!sending || _state.value.stage != Stage.Discovering) break
-                if (_state.value.peers.isEmpty()) continue
+                if (nearbyPeers.isEmpty()) continue
 
                 val now = System.currentTimeMillis()
-                val expiredIds = peerKeys.entries
-                    .filter { (_, key) -> now - (peerLastSeen[key] ?: 0L) > PEER_STALE_MS }
-                    .map { it.key }
-                    .toSet()
-                if (expiredIds.isNotEmpty()) {
-                    expiredIds.forEach { id ->
-                        val key = peerKeys.remove(id)
-                        if (key != null && peerKeys.values.none { it == key }) {
-                            peerLastSeen.remove(key)
-                        }
+                val expiredKeys = nearbyPeers.keys
+                    .filter { key -> now - (peerLastSeen[key] ?: 0L) > PEER_STALE_MS }
+                if (expiredKeys.isNotEmpty()) {
+                    expiredKeys.forEach { key ->
+                        val removed = nearbyPeers.remove(key)
+                        if (removed != null) endpointToDeviceId.remove(removed.endpointId)
+                        peerLastSeen.remove(key)
+                        if (key !in lanPeers) peerOrder.remove(key)
                     }
-                    _state.update { s -> s.copy(peers = s.peers.filterNot { it.id in expiredIds }) }
+                    publishPeers()
                 }
             }
         }
@@ -363,15 +458,26 @@ class KShareEngine(context: Context, var deviceName: String) {
         clearRetry()
         cancelledItems.clear()
         lastItemCancelAt = 0L
-        val targetKey = peerKeys[peerId]
         pendingUris = uris
         fastAddr = CompletableDeferred()
         _state.update { it.copy(stage = Stage.Connecting, outgoingCode = null, transfers = emptyList(), error = null) }
-        requestPeerConnection(peerId, targetKey, allowRetry = true)
+
+        val lanPeer = lanPeers[peerId]
+        val nearbyInfo = nearbyPeers[peerId]
+
+        when {
+            lanPeer != null -> connectViaLan(lanPeer, fallbackNearbyId = nearbyInfo?.endpointId)
+            nearbyInfo != null -> requestPeerConnection(nearbyInfo.endpointId, peerId, allowRetry = true)
+            else -> {
+                _state.update { it.copy(stage = Stage.Discovering, outgoingCode = null) }
+                setError(app.getString(R.string.core_err_connection_failed))
+                startDiscoveryRefresh()
+            }
+        }
     }
 
     private fun requestPeerConnection(
-        peerId: String,
+        endpointId: String,
         targetKey: String?,
         allowRetry: Boolean,
         radioAttempt: Int = 0,
@@ -379,27 +485,27 @@ class KShareEngine(context: Context, var deviceName: String) {
         val options = ConnectionOptions.Builder()
             .setConnectionType(ConnectionType.NON_DISRUPTIVE)
             .build()
-        client.requestConnection(advName(), peerId, connectionCallback, options)
+        client.requestConnection(advName(), endpointId, connectionCallback, options)
             .addOnFailureListener { e ->
                 val isUnknown = e.message?.contains("8011") == true ||
                     e.message?.contains("STATUS_ENDPOINT_UNKNOWN") == true
                 if (!isUnknown && isRetryableRadioError(e) && radioAttempt < MAX_RADIO_RETRIES &&
                     sending && _state.value.stage == Stage.Connecting
                 ) {
-                    // Geçici radyo hatası (8007): kısa bekleyip aynı uç noktaya tekrar dene
                     pendingRetryJob?.cancel()
                     pendingRetryJob = scope.launch {
                         delay(RADIO_RETRY_BACKOFF_MS * (radioAttempt + 1))
                         if (sending && _state.value.stage == Stage.Connecting) {
-                            requestPeerConnection(peerId, targetKey, allowRetry, radioAttempt + 1)
+                            requestPeerConnection(endpointId, targetKey, allowRetry, radioAttempt + 1)
                         }
                     }
                 } else if (allowRetry && isUnknown && sending && _state.value.stage == Stage.Connecting) {
-                    retryUnknownEndpoint(peerId, targetKey)
+                    retryUnknownEndpoint(endpointId, targetKey)
                 } else {
                     val now = System.currentTimeMillis()
-                    peerKeys.values.forEach { peerLastSeen[it] = now }
+                    nearbyPeers.keys.forEach { peerLastSeen[it] = now }
                     _state.update { s -> s.copy(stage = Stage.Discovering, outgoingCode = null) }
+                    publishPeers()
                     setError(
                         if (isUnknown) app.getString(R.string.core_err_connection_failed) else describeNearbyError(e),
                     )
@@ -408,11 +514,11 @@ class KShareEngine(context: Context, var deviceName: String) {
             }
     }
 
-    private fun retryUnknownEndpoint(oldPeerId: String, targetKey: String?) {
+    private fun retryUnknownEndpoint(oldEndpointId: String, targetKey: String?) {
         clearRetry()
         pendingRetryJob = scope.launch {
             val freshExisting = targetKey?.let { key ->
-                peerKeys.entries.firstOrNull { it.value == key && it.key != oldPeerId }?.key
+                nearbyPeers[key]?.endpointId?.takeIf { it != oldEndpointId }
             }
             if (freshExisting != null && sending && _state.value.stage == Stage.Connecting) {
                 requestPeerConnection(freshExisting, targetKey, allowRetry = false)
@@ -422,7 +528,7 @@ class KShareEngine(context: Context, var deviceName: String) {
             val deferred = CompletableDeferred<String>()
             retryPeerDeferred = deferred
             retryTargetKey = targetKey
-            retryOldPeerId = oldPeerId
+            retryOldPeerId = oldEndpointId
 
             val options = DiscoveryOptions.Builder().setStrategy(STRATEGY).build()
             client.stopDiscovery()
@@ -443,8 +549,9 @@ class KShareEngine(context: Context, var deviceName: String) {
                 requestPeerConnection(freshId, targetKey, allowRetry = false)
             } else {
                 val now = System.currentTimeMillis()
-                peerKeys.values.forEach { peerLastSeen[it] = now }
+                nearbyPeers.keys.forEach { peerLastSeen[it] = now }
                 _state.update { s -> s.copy(stage = Stage.Discovering, outgoingCode = null) }
+                publishPeers()
                 setError(app.getString(R.string.core_err_connection_failed))
                 startDiscoveryRefresh()
             }
@@ -462,12 +569,20 @@ class KShareEngine(context: Context, var deviceName: String) {
     fun accept() {
         val req = _state.value.incoming ?: return
         _state.update { it.copy(incoming = null) }
+        if (req.endpointId.startsWith(LAN_ENDPOINT_PREFIX)) {
+            lanAcceptDeferred?.complete(true)
+            return
+        }
         client.acceptConnection(req.endpointId, payloadCallback)
     }
 
     fun decline() {
         val req = _state.value.incoming ?: return
         _state.update { it.copy(incoming = null) }
+        if (req.endpointId.startsWith(LAN_ENDPOINT_PREFIX)) {
+            lanAcceptDeferred?.complete(false)
+            return
+        }
         pendingAuthDigits.remove(req.endpointId)
         pendingPeerKeys.remove(req.endpointId)
         pendingPeerNames.remove(req.endpointId)
@@ -482,9 +597,7 @@ class KShareEngine(context: Context, var deviceName: String) {
         cancelledItems.add(id)
         _state.update { s -> s.copy(transfers = s.transfers.filterNot { it.id == id }) }
 
-        activeEndpoint?.let { ep ->
-            runCatching { client.sendPayload(ep, Payload.fromBytes("$CANCEL_ITEM_PREFIX$id".toByteArray())) }
-        }
+        sendControlMessage("$CANCEL_ITEM_PREFIX$id")
 
         if (id in outgoing) {
             runCatching { client.cancelPayload(id) }
@@ -561,9 +674,7 @@ class KShareEngine(context: Context, var deviceName: String) {
 
     fun cancelTransfer() {
         val ep = activeEndpoint
-        if (ep != null) {
-            runCatching { client.sendPayload(ep, Payload.fromBytes(CANCEL_MSG.toByteArray())) }
-        }
+        sendControlMessage(CANCEL_MSG)
         endTransfer(ep, remote = false)
     }
 
@@ -577,6 +688,7 @@ class KShareEngine(context: Context, var deviceName: String) {
         runCatching { outgoing.toList().forEach { client.cancelPayload(it) } }
         runCatching { incomingFiles.keys.toList().forEach { client.cancelPayload(it) } }
         closeFast()
+        closeLanSession()
         clearAuthState()
         startJob?.cancel()
         startJob = null
@@ -617,6 +729,9 @@ class KShareEngine(context: Context, var deviceName: String) {
         clearRetry()
         clearAuthState()
         closeFast()
+        closeLanServer()
+        closeLanSession()
+        lanDiscovery.stopAll()
         fastAddr = null
         client.stopAdvertising()
         client.stopDiscovery()
@@ -627,8 +742,11 @@ class KShareEngine(context: Context, var deviceName: String) {
         incomingFiles.clear()
         outgoing.clear()
         cancelledItems.clear()
-        peerKeys.clear()
+        peerOrder.clear()
+        nearbyPeers.clear()
+        endpointToDeviceId.clear()
         peerLastSeen.clear()
+        lanPeers.clear()
         pendingAuthDigits.clear()
         pendingPeerKeys.clear()
         pendingPeerNames.clear()
@@ -637,38 +755,447 @@ class KShareEngine(context: Context, var deviceName: String) {
         _state.update { ShareState(received = it.received, transfers = it.transfers) }
     }
 
-    // ---------- geri çağrılar ----------
+    // ---------- Doğrudan LAN (mDNS + ECDH kontrol kanalı) ----------
+
+    private fun generateEphemeralEcKeyPair(): KeyPair {
+        val kpg = KeyPairGenerator.getInstance("EC")
+        kpg.initialize(ECGenParameterSpec("secp256r1"), secureRandom)
+        return kpg.generateKeyPair()
+    }
+
+    private fun deriveLanSecrets(myPair: KeyPair, peerPubBase64: String): Pair<SecretKeySpec, String> {
+        val peerBytes = Base64.getDecoder().decode(peerPubBase64)
+        val peerPub = KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(peerBytes))
+        val ka = KeyAgreement.getInstance("ECDH")
+        ka.init(myPair.private)
+        ka.doPhase(peerPub, true)
+        val shared = ka.generateSecret()
+
+        val mdKey = MessageDigest.getInstance("SHA-256").apply {
+            update("KSHARE_LAN_KEY|".toByteArray(StandardCharsets.UTF_8))
+            update(shared)
+        }.digest()
+
+        val mdCode = MessageDigest.getInstance("SHA-256").apply {
+            update("KSHARE_LAN_CODE|".toByteArray(StandardCharsets.UTF_8))
+            update(shared)
+        }.digest()
+        val rawInt = ((mdCode[0].toInt() and 0x7F) shl 24) or
+            ((mdCode[1].toInt() and 0xFF) shl 16) or
+            ((mdCode[2].toInt() and 0xFF) shl 8) or
+            (mdCode[3].toInt() and 0xFF)
+        val digits = String.format(Locale.US, "%04d", rawInt % 10_000)
+
+        return SecretKeySpec(mdKey, "AES") to digits
+    }
+
+    private fun startLanControlServer(gen: Int) {
+        closeLanServer()
+        lanServerJob = scope.launch {
+            var ip: String? = null
+            var tries = 0
+            while (ip == null && tries < 15 && receiving && gen == startGen) {
+                ip = withContext(Dispatchers.IO) { localIp() }
+                if (ip == null) {
+                    delay(300)
+                    tries++
+                }
+            }
+            val bindIp = ip ?: return@launch
+            if (!receiving || gen != startGen) return@launch
+
+            val server = withContext(Dispatchers.IO) {
+                runCatching { ServerSocket(0, 8, InetAddress.getByName(bindIp)) }.getOrNull()
+            } ?: return@launch
+            if (!receiving || gen != startGen) {
+                runCatching { server.close() }
+                return@launch
+            }
+
+            lanControlServer = server
+            lanDiscovery.startAdvertising(deviceName, server.localPort)
+            _state.update { s -> if (s.stage == Stage.Idle) s.copy(stage = Stage.Advertising) else s }
+
+            withContext(Dispatchers.IO) {
+                while (!server.isClosed && receiving && gen == startGen) {
+                    val sock = try {
+                        server.accept()
+                    } catch (_: Exception) {
+                        break
+                    }
+                    if (!receiving || gen != startGen || lanSessionActive || activeEndpoint != null) {
+                        runCatching { sock.close() }
+                        continue
+                    }
+                    handleIncomingLanControl(sock, gen)
+                }
+            }
+        }
+    }
+
+    private suspend fun handleIncomingLanControl(socket: Socket, gen: Int) {
+        val sessionId = ++lanSessionSeq
+        lanSessionActive = true
+        lanControlSocket = socket
+        var startedTransfer = false
+        try {
+            socket.tcpNoDelay = true
+            socket.soTimeout = 15_000
+            val inp = DataInputStream(BufferedInputStream(socket.getInputStream()))
+            val out = DataOutputStream(BufferedOutputStream(socket.getOutputStream()))
+            lanControlOut = out
+
+            if (inp.readInt() != LAN_CTRL_MAGIC) return
+            val peerDeviceId = inp.readUTF().trim()
+            val peerName = inp.readUTF().trim().ifEmpty { "K-Share" }
+            val peerEcdhPub = inp.readUTF()
+            val peerIdentityPub = inp.readUTF()
+
+            val myEcdh = generateEphemeralEcKeyPair()
+            val (sessionKey, authDigits) = deriveLanSecrets(myEcdh, peerEcdhPub)
+            val pinnedPubKey = TrustedKeyStore.getPublicKey(app, peerDeviceId)
+            val authNonce = if (pinnedPubKey != null) randomNonceBase64() else ""
+
+            val myEcdhPub = Base64.getEncoder().encodeToString(myEcdh.public.encoded)
+            val myIdPub = DeviceIdentity.publicKeyBase64().orEmpty()
+            synchronized(lanControlWriteLock) {
+                out.writeUTF(myEcdhPub)
+                out.writeUTF(myIdPub)
+                out.writeUTF(authNonce)
+                out.flush()
+            }
+
+            val peerIdSig = inp.readUTF()
+            val peerAuthSig = inp.readUTF()
+
+            if (pinnedPubKey != null) {
+                val verified = DeviceIdentity.verify(
+                    pinnedPubKey,
+                    "KSHARE_AUTH|$authNonce|$authDigits|$peerDeviceId",
+                    peerAuthSig,
+                )
+                if (!verified) {
+                    synchronized(lanControlWriteLock) {
+                        out.writeInt(LAN_STATUS_REJECT)
+                        out.flush()
+                    }
+                    return
+                }
+            }
+
+            val acceptDeferred = CompletableDeferred<Boolean>()
+            lanAcceptDeferred = acceptDeferred
+            withContext(Dispatchers.Main.immediate) {
+                if (!receiving || gen != startGen) {
+                    acceptDeferred.complete(false)
+                    return@withContext
+                }
+                _state.update {
+                    it.copy(
+                        incoming = IncomingRequest(
+                            endpointId = "$LAN_ENDPOINT_PREFIX$sessionId",
+                            name = peerName,
+                            code = authDigits,
+                            deviceId = peerDeviceId,
+                        ),
+                    )
+                }
+            }
+
+            val accepted = withTimeoutOrNull(60_000L) { acceptDeferred.await() } ?: false
+            lanAcceptDeferred = null
+
+            if (!accepted || !receiving || gen != startGen) {
+                withContext(Dispatchers.Main.immediate) {
+                    _state.update { it.copy(incoming = null) }
+                }
+                synchronized(lanControlWriteLock) {
+                    out.writeInt(LAN_STATUS_REJECT)
+                    out.flush()
+                }
+                return
+            }
+
+            // Kullanıcı cihazı güvenilir olarak işaretlediyse açık anahtarını sabitle
+            val pendingTrustName = TrustedKeyStore.consumePendingTrust(peerDeviceId)
+            if (pendingTrustName != null && peerIdentityPub.isNotEmpty() && peerIdSig.isNotEmpty()) {
+                val ok = DeviceIdentity.verify(peerIdentityPub, "KSHARE_ID|$authDigits|$peerDeviceId", peerIdSig)
+                if (ok) {
+                    TrustedKeyStore.pin(app, peerDeviceId, pendingTrustName.ifBlank { peerName }, peerIdentityPub)
+                }
+            }
+
+            val bindIp = localIp() ?: return
+            val dataServer = runCatching { ServerSocket(0, 16, InetAddress.getByName(bindIp)) }.getOrNull() ?: return
+            fastServer = dataServer
+            fastDone = false
+            val token = secureToken(16)
+            val advertisedStreams = if (myType == "W" || !parallelEnabled) 1 else MAX_PARALLEL_STREAMS
+
+            withContext(Dispatchers.Main.immediate) {
+                client.stopAdvertising()
+                lanDiscovery.stopAdvertising()
+                cancelledItems.clear()
+                lastItemCancelAt = 0L
+                _state.update {
+                    it.copy(
+                        stage = Stage.Transferring,
+                        incoming = null,
+                        outgoingCode = null,
+                        error = null,
+                        transfers = emptyList(),
+                        linkQuality = 3,
+                    )
+                }
+            }
+
+            synchronized(lanControlWriteLock) {
+                out.writeInt(LAN_STATUS_ACCEPT)
+                out.writeInt(dataServer.localPort)
+                out.writeUTF(token)
+                out.writeInt(advertisedStreams)
+                out.flush()
+            }
+
+            startedTransfer = true
+            socket.soTimeout = 0
+            val controlReader = scope.launch(Dispatchers.IO) { readLanControlLoop(inp) }
+            fastActive = true
+            try {
+                receiveViaWifi(dataServer, token, sessionKey)
+            } finally {
+                fastActive = false
+                controlReader.cancel()
+            }
+        } catch (_: Exception) {
+            withContext(Dispatchers.Main.immediate) {
+                _state.update { it.copy(incoming = null) }
+            }
+        } finally {
+            lanAcceptDeferred?.complete(false)
+            lanAcceptDeferred = null
+            closeLanSession()
+            if (startedTransfer && receiving && gen == startGen) {
+                scope.launch {
+                    delay(DISCONNECT_SETTLE_MS)
+                    if (receiving && gen == startGen) startReceiving()
+                }
+            }
+        }
+    }
+
+    private fun connectViaLan(peer: LanPeer, fallbackNearbyId: String?) {
+        closeLanSession()
+        lanSessionJob = scope.launch {
+            val connectResult = withContext(Dispatchers.IO) {
+                val sock = Socket()
+                try {
+                    sock.connect(InetSocketAddress(peer.host, peer.port), LAN_CONNECT_TIMEOUT_MS)
+                    sock
+                } catch (_: Exception) {
+                    runCatching { sock.close() }
+                    null
+                }
+            }
+
+            if (connectResult == null) {
+                if (fallbackNearbyId != null && sending && _state.value.stage == Stage.Connecting) {
+                    requestPeerConnection(fallbackNearbyId, peer.deviceId, allowRetry = true)
+                } else if (sending) {
+                    _state.update { it.copy(stage = Stage.Discovering, outgoingCode = null) }
+                    publishPeers()
+                    setError(app.getString(R.string.core_err_connection_failed))
+                    startDiscoveryRefresh()
+                }
+                return@launch
+            }
+
+            lanSessionActive = true
+            lanControlSocket = connectResult
+            var declined = false
+            var handshakeOk = false
+            var fastAddress: FastAddr? = null
+            var controlInp: DataInputStream? = null
+
+            try {
+                withContext(Dispatchers.IO) {
+                    connectResult.tcpNoDelay = true
+                    connectResult.soTimeout = 65_000
+                    val out = DataOutputStream(BufferedOutputStream(connectResult.getOutputStream()))
+                    val inp = DataInputStream(BufferedInputStream(connectResult.getInputStream()))
+                    lanControlOut = out
+                    controlInp = inp
+
+                    val myEcdh = generateEphemeralEcKeyPair()
+                    val myEcdhPub = Base64.getEncoder().encodeToString(myEcdh.public.encoded)
+                    val myIdPub = DeviceIdentity.publicKeyBase64().orEmpty()
+
+                    synchronized(lanControlWriteLock) {
+                        out.writeInt(LAN_CTRL_MAGIC)
+                        out.writeUTF(myDeviceId)
+                        out.writeUTF(deviceName)
+                        out.writeUTF(myEcdhPub)
+                        out.writeUTF(myIdPub)
+                        out.flush()
+                    }
+
+                    val peerEcdhPub = inp.readUTF()
+                    inp.readUTF() // peerIdentityPub (gelecekte çift yönlü pinning için)
+                    val authNonce = inp.readUTF()
+
+                    val (sessionKey, authDigits) = deriveLanSecrets(myEcdh, peerEcdhPub)
+                    withContext(Dispatchers.Main.immediate) {
+                        if (sending && _state.value.stage == Stage.Connecting) {
+                            _state.update { it.copy(outgoingCode = authDigits) }
+                        }
+                    }
+
+                    val idSig = DeviceIdentity.sign("KSHARE_ID|$authDigits|$myDeviceId").orEmpty()
+                    val authSig = if (authNonce.isNotEmpty()) {
+                        DeviceIdentity.sign("KSHARE_AUTH|$authNonce|$authDigits|$myDeviceId").orEmpty()
+                    } else {
+                        ""
+                    }
+
+                    synchronized(lanControlWriteLock) {
+                        out.writeUTF(idSig)
+                        out.writeUTF(authSig)
+                        out.flush()
+                    }
+
+                    val status = inp.readInt()
+                    if (status != LAN_STATUS_ACCEPT) {
+                        declined = true
+                        return@withContext
+                    }
+
+                    val dataPort = inp.readInt()
+                    val dataToken = inp.readUTF()
+                    val maxStreams = inp.readInt().coerceIn(1, MAX_PARALLEL_STREAMS)
+                    fastAddress = FastAddr(
+                        ip = peer.host,
+                        port = dataPort,
+                        token = dataToken,
+                        isV2 = true,
+                        maxStreams = maxStreams,
+                        aesKey = sessionKey,
+                    )
+                    handshakeOk = true
+                }
+            } catch (_: Exception) {
+                handshakeOk = false
+            }
+
+            if (!handshakeOk || fastAddress == null) {
+                closeLanSession()
+                if (!declined && fallbackNearbyId != null && sending && _state.value.stage == Stage.Connecting) {
+                    requestPeerConnection(fallbackNearbyId, peer.deviceId, allowRetry = true)
+                } else if (sending) {
+                    _state.update { it.copy(stage = Stage.Discovering, outgoingCode = null) }
+                    publishPeers()
+                    setError(app.getString(R.string.core_err_connection_failed))
+                    startDiscoveryRefresh()
+                }
+                return@launch
+            }
+
+            client.stopDiscovery()
+            lanDiscovery.stopDiscovery()
+            _state.update {
+                it.copy(
+                    stage = Stage.Transferring,
+                    incoming = null,
+                    outgoingCode = null,
+                    peers = emptyList(),
+                    error = null,
+                    linkQuality = 3,
+                )
+            }
+
+            val reader = controlInp?.let { inp ->
+                connectResult.soTimeout = 0
+                scope.launch(Dispatchers.IO) { readLanControlLoop(inp) }
+            }
+
+            val ok = sendViaWifi(fastAddress!!)
+            reader?.cancel()
+            if (!ok && sending) {
+                closeLanSession()
+                if (fallbackNearbyId != null) {
+                    requestPeerConnection(fallbackNearbyId, peer.deviceId, allowRetry = true)
+                } else {
+                    _state.update { it.copy(stage = Stage.Discovering, outgoingCode = null) }
+                    publishPeers()
+                    setError(app.getString(R.string.core_err_connection_failed))
+                    startDiscoveryRefresh()
+                }
+            } else {
+                scope.launch {
+                    delay(1500)
+                    closeLanSession()
+                }
+            }
+        }
+    }
+
+    private suspend fun readLanControlLoop(inp: DataInputStream) {
+        try {
+            while (lanSessionActive) {
+                val msg = inp.readUTF()
+                withContext(Dispatchers.Main.immediate) {
+                    when {
+                        msg == CANCEL_MSG -> onRemoteCancel()
+                        msg == FAST_DONE_MSG -> {
+                            fastDone = true
+                            runCatching { fastServer?.close() }
+                        }
+                        msg.startsWith(CANCEL_ITEM_PREFIX) -> {
+                            val pid = msg.removePrefix(CANCEL_ITEM_PREFIX).toLongOrNull()
+                            if (pid != null) onRemoteCancelItem(pid)
+                        }
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun closeLanServer() {
+        lanServerJob?.cancel()
+        lanServerJob = null
+        val srv = lanControlServer
+        lanControlServer = null
+        runCatching { srv?.close() }
+    }
+
+    private fun closeLanSession() {
+        lanSessionActive = false
+        lanSessionJob?.cancel()
+        lanSessionJob = null
+        lanAcceptDeferred?.complete(false)
+        lanAcceptDeferred = null
+        lanControlOut = null
+        val sock = lanControlSocket
+        lanControlSocket = null
+        runCatching { sock?.close() }
+    }
+
+    // ---------- Nearby geri çağrıları ----------
 
     private val discoveryCallback = object : EndpointDiscoveryCallback() {
         override fun onEndpointFound(id: String, info: DiscoveredEndpointInfo) {
             val (n, isWatch, key) = parseName(info.endpointName)
-            val staleIds = peerKeys.entries
-                .filter { it.value == key && it.key != id }
-                .map { it.key }
-                .toSet()
-            staleIds.forEach { peerKeys.remove(it) }
-            peerKeys[id] = key
+            val prev = nearbyPeers[key]
+            if (prev != null && prev.endpointId != id) {
+                endpointToDeviceId.remove(prev.endpointId)
+            }
+            nearbyPeers[key] = NearbyPeerInfo(id, n, isWatch)
+            endpointToDeviceId[id] = key
             peerLastSeen[key] = System.currentTimeMillis()
+            peerOrder.add(key)
 
-            val matchIds = staleIds + id
-            _state.update { s ->
-                val hasExisting = s.peers.any { it.id in matchIds }
-                val nextPeers = if (hasExisting) {
-                    var replaced = false
-                    s.peers.mapNotNull { p ->
-                        if (p.id in matchIds) {
-                            if (!replaced) {
-                                replaced = true
-                                Peer(id, n, isWatch)
-                            } else null
-                        } else {
-                            p
-                        }
-                    }
-                } else {
-                    s.peers + Peer(id, n, isWatch)
-                }
-                s.copy(peers = nextPeers)
+            if (_state.value.stage == Stage.Discovering) {
+                publishPeers()
             }
 
             val waiting = retryPeerDeferred
@@ -680,11 +1207,15 @@ class KShareEngine(context: Context, var deviceName: String) {
         }
 
         override fun onEndpointLost(id: String) {
-            val key = peerKeys.remove(id)
-            if (key != null && peerKeys.values.none { it == key }) {
+            val key = endpointToDeviceId.remove(id) ?: return
+            if (nearbyPeers[key]?.endpointId == id) {
+                nearbyPeers.remove(key)
                 peerLastSeen.remove(key)
+                if (key !in lanPeers) peerOrder.remove(key)
+                if (_state.value.stage == Stage.Discovering) {
+                    publishPeers()
+                }
             }
-            _state.update { s -> s.copy(peers = s.peers.filterNot { it.id == id }) }
         }
     }
 
@@ -723,6 +1254,7 @@ class KShareEngine(context: Context, var deviceName: String) {
                 lastItemCancelAt = 0L
                 client.stopDiscovery()
                 client.stopAdvertising()
+                lanDiscovery.stopAll()
                 activeEndpoint = id
                 activeAuthDigits = pendingAuthDigits.remove(id).orEmpty()
                 activePeerKey = pendingPeerKeys.remove(id)
@@ -775,8 +1307,9 @@ class KShareEngine(context: Context, var deviceName: String) {
                 _state.update { it.copy(incoming = null, outgoingCode = null) }
                 if (sending) {
                     val now = System.currentTimeMillis()
-                    peerKeys.values.forEach { peerLastSeen[it] = now }
+                    nearbyPeers.keys.forEach { peerLastSeen[it] = now }
                     _state.update { s -> s.copy(stage = Stage.Discovering, outgoingCode = null) }
+                    publishPeers()
                     setError(app.getString(R.string.core_err_connection_failed))
                     startDiscoveryRefresh()
                 }
@@ -793,16 +1326,12 @@ class KShareEngine(context: Context, var deviceName: String) {
         }
 
         override fun onDisconnected(id: String) {
-            // Bluetooth bağlantısı Wi-Fi aktarımı sürerken kopabilir. Radyoyu burada sıfırlamak
-            // soketi kapatıp gönderen ekranı %99'da bırakıyordu; aktarım bitince yeniden başlat.
             if (fastActive && (sending || receiving)) {
                 deferredDisconnect = id
                 return
             }
             val interrupted = _state.value.stage == Stage.Transferring &&
                 (outgoing.isNotEmpty() || incomingFiles.isNotEmpty())
-            // Bağlantı biter bitmez radyoyu yeniden başlatmak 8007 (radyo hatası) üretiyordu:
-            // Bluetooth/Wi-Fi'nin oturması için kısa bir süre tanı.
             when {
                 receiving -> restartAfterDisconnect(id, receiver = true)
                 sending && _state.value.stage != Stage.Done -> restartAfterDisconnect(id, receiver = false)
@@ -814,14 +1343,11 @@ class KShareEngine(context: Context, var deviceName: String) {
     private fun restartAfterDisconnect(endpointId: String, receiver: Boolean) {
         scope.launch {
             delay(DISCONNECT_SETTLE_MS)
-            // Alınan dosya hâlâ kaydediliyorsa (saatte yavaş olabiliyor) bitmesini bekle:
-            // reset() Nearby'yi durdurup kaydı ve satırın "bitti" olmasını bozabiliyordu
             var waited = 0L
             while (savingCount.get() > 0 && waited < SAVE_WAIT_MAX_MS) {
                 delay(200)
                 waited += 200
             }
-            // Bu arada başka bir uç noktayla yeni bağlantı kurulduysa radyoya dokunma
             val other = activeEndpoint
             if (other != null && other != endpointId) return@launch
             if (receiver && receiving) startReceiving()
@@ -1175,8 +1701,6 @@ class KShareEngine(context: Context, var deviceName: String) {
                                 }
                             }
                         }
-                        // V2 ACK is sent only after the end marker was received and every
-                        // file has been fully written, closed and published by FileSaver.
                         rawOut.writeInt(V2_ACK_OK)
                         rawOut.flush()
                     } catch (e: Exception) {
@@ -1187,11 +1711,8 @@ class KShareEngine(context: Context, var deviceName: String) {
                                 _state.update { s -> s.copy(transfers = s.transfers.filterNot { it.id == cid }) }
                             }
                         } else if (!fastDone && System.currentTimeMillis() - cancelAt >= 2500) {
-                            // Tell the sender that the receiver failed instead of silently
-                            // closing the socket and making the sender report a blank EOF.
                             runCatching {
                                 DataOutputStream(socket.getOutputStream()).apply {
-                                    // Legacy V1 expects 1 on success; V2 uses explicit magic ACKs.
                                     writeInt(if (isV2Stream) V2_ACK_ERROR else 0)
                                     flush()
                                 }
@@ -1283,13 +1804,9 @@ class KShareEngine(context: Context, var deviceName: String) {
             }
 
             val completedCount = sentCounter.get()
-            activeEndpoint?.let { ep ->
-                runCatching { client.sendPayload(ep, Payload.fromBytes(FAST_DONE_MSG.toByteArray())) }
-            }
+            sendControlMessage(FAST_DONE_MSG)
 
             if (completedCount > 0) {
-                // Tüm işçiler hatasız döndü: iptal edilmeyen her dosya karşıya ulaştı.
-                // Arayüzde %98-99'da asılı kalan satır bırakma.
                 _state.update { s ->
                     s.copy(
                         stage = Stage.Done,
@@ -1315,8 +1832,6 @@ class KShareEngine(context: Context, var deviceName: String) {
                 "Wi-Fi gönderim istisnası (tamamlanan=$completedCount): ${e.javaClass.simpleName}: ${e.message}",
             )
             if (completedCount > 0) {
-                // Some sockets may have received a valid ACK before another socket failed.
-                // Preserve only those confirmed files; never turn unacknowledged rows green.
                 _state.update { s -> s.copy(stage = Stage.Done, sentCount = completedCount) }
                 fail(app.getString(R.string.core_err_wifi_interrupted, e.message ?: e.javaClass.simpleName))
                 val endpoint = activeEndpoint
@@ -1326,8 +1841,9 @@ class KShareEngine(context: Context, var deviceName: String) {
                 }
             } else if (sending) {
                 val now = System.currentTimeMillis()
-                peerKeys.values.forEach { peerLastSeen[it] = now }
+                nearbyPeers.keys.forEach { peerLastSeen[it] = now }
                 _state.update { it.copy(stage = Stage.Discovering, outgoingCode = null, transfers = emptyList()) }
+                publishPeers()
                 if (now - lastItemCancelAt >= 2000L) {
                     fail(app.getString(R.string.core_err_wifi_interrupted, e.message ?: e.javaClass.simpleName))
                 }
@@ -1352,7 +1868,6 @@ class KShareEngine(context: Context, var deviceName: String) {
     ) {
         var reusableSocket = initialSocket
         val buf = ByteArray(64 * 1024)
-        // Keep files provisional until the receiver confirms the whole stream.
         val completedOnThisSocket = ArrayList<QueuedFile>()
 
         while (sending) {
@@ -1369,7 +1884,6 @@ class KShareEngine(context: Context, var deviceName: String) {
             try {
                 socket.tcpNoDelay = true
                 socket.sendBufferSize = 1 shl 20
-                // Saving/publishing a large file on the watch can take longer than 30s.
                 socket.soTimeout = 120_000
                 val rawOut = DataOutputStream(BufferedOutputStream(socket.getOutputStream(), 1 shl 16))
                 val inp = DataInputStream(socket.getInputStream())
@@ -1428,9 +1942,6 @@ class KShareEngine(context: Context, var deviceName: String) {
                     completedOnThisSocket += f
                 }
 
-                // End marker is part of the V2 (possibly encrypted) stream. The ACK is
-                // deliberately read from the raw socket because the receiver sends it
-                // outside the encrypted stream, after MediaStore publication.
                 out.writeLong(0L)
                 out.flush()
                 val ack = try {
@@ -1647,7 +2158,6 @@ class KShareEngine(context: Context, var deviceName: String) {
             result
                 .onSuccess { uri ->
                     if (pid in cancelledItems) return@onSuccess
-                    // Gönderen Nearby'nin son SUCCESS bildirimini kaçırsa bile bitişi bilsin
                     activeEndpoint?.let { ep ->
                         runCatching {
                             client.sendPayload(ep, Payload.fromBytes("$RECEIVED_ACK_PREFIX$pid".toByteArray()))
@@ -1691,6 +2201,11 @@ class KShareEngine(context: Context, var deviceName: String) {
         const val SERVICE_ID = "com.kshare.v1"
         const val TOKEN_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789"
         const val TYPE_TAG = "~k:"
+        const val LAN_ENDPOINT_PREFIX = "lan:"
+        const val LAN_CTRL_MAGIC = 0x4B534C31 // "KSL1"
+        const val LAN_STATUS_ACCEPT = 1
+        const val LAN_STATUS_REJECT = 0
+        const val LAN_CONNECT_TIMEOUT_MS = 2_500
         const val CANCEL_MSG = "KSHARE_CANCEL"
         const val CANCEL_ITEM_PREFIX = "KSHARE_CANCEL_ITEM|"
         const val FAST_DONE_MSG = "KSHARE_FAST_DONE"
