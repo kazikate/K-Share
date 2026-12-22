@@ -139,9 +139,17 @@ class LocalWebServer(private val ctx: Context) {
     private val accessRequestRates = ConcurrentHashMap<String, AccessRequestRateState>()
 
     private val clientSlots = Semaphore(MAX_CONCURRENT_CLIENTS)
-    private val acceptExecutor = Executors.newSingleThreadExecutor()
-    private val clientPool = Executors.newFixedThreadPool(MAX_CONCURRENT_CLIENTS)
-    private val scheduler = Executors.newSingleThreadScheduledExecutor()
+    private val acceptExecutor by lazy {
+        Executors.newSingleThreadExecutor { r -> Thread(r, "kshare-web-accept").apply { isDaemon = true } }
+    }
+    private val clientPool by lazy {
+        Executors.newFixedThreadPool(MAX_CONCURRENT_CLIENTS) { r ->
+            Thread(r, "kshare-web-client").apply { isDaemon = true }
+        }
+    }
+    private val scheduler by lazy {
+        Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "kshare-web-timer").apply { isDaemon = true } }
+    }
     @Volatile private var timerTask: ScheduledFuture<*>? = null
 
     fun start(uris: List<Uri>, allowUploads: Boolean = true, durationSeconds: Int = 600) {
@@ -339,7 +347,7 @@ class LocalWebServer(private val ctx: Context) {
             override fun getServerAliases(keyType: String?, issuers: Array<out Principal>?): Array<String>? =
                 if (keyType == null || keyType.startsWith("EC", ignoreCase = true)) arrayOf(TLS_KEY_ALIAS) else null
 
-            override fun chooseServerAlias(keyType: String?, issuers: Array<out Principal>?, socket: Socket?): String? =
+            override fun chooseServerAlias(keyType: Array<out String>?, issuers: Array<out Principal>?, socket: Socket?): String? =
                 if (keyType == null || keyType.startsWith("EC", ignoreCase = true)) TLS_KEY_ALIAS else null
 
             override fun getCertificateChain(alias: String?): Array<X509Certificate>? =
