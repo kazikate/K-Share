@@ -117,6 +117,9 @@ class KShareEngine(context: Context, var deviceName: String) {
     private val peerKeys = HashMap<String, String>()
     private val peerLastSeen = HashMap<String, Long>()
     private var startJob: Job? = null
+    /** Wi-Fi (TCP) aktarımı sürerken true. Nearby bağlantısı kopsa bile aktarım bozulmasın. */
+    @Volatile private var fastActive = false
+    @Volatile private var deferredDisconnect: String? = null
     /** Her reset()te artar; eski başlatma denemelerinin geç gelen callback'leri yok sayılır. */
     @Volatile private var startGen = 0
     private var discoveryRefreshJob: Job? = null
@@ -601,6 +604,7 @@ class KShareEngine(context: Context, var deviceName: String) {
 
     private fun reset() {
         startGen++
+        deferredDisconnect = null
         startJob?.cancel()
         startJob = null
         discoveryRefreshJob?.cancel()
@@ -786,6 +790,12 @@ class KShareEngine(context: Context, var deviceName: String) {
         }
 
         override fun onDisconnected(id: String) {
+            // Bluetooth bağlantısı Wi-Fi aktarımı sürerken kopabilir. Radyoyu burada sıfırlamak
+            // soketi kapatıp gönderen ekranı %99'da bırakıyordu; aktarım bitince yeniden başlat.
+            if (fastActive && (sending || receiving)) {
+                deferredDisconnect = id
+                return
+            }
             val interrupted = _state.value.stage == Stage.Transferring &&
                 (outgoing.isNotEmpty() || incomingFiles.isNotEmpty())
             // Bağlantı biter bitmez radyoyu yeniden başlatmak 8007 (radyo hatası) üretiyordu:
@@ -1022,7 +1032,15 @@ class KShareEngine(context: Context, var deviceName: String) {
                 endpointId,
                 Payload.fromBytes("FASTADDR|$addr|${server.localPort}|$token|V2|$advertisedStreams|$encodedKey".toByteArray()),
             )
-            withContext(Dispatchers.IO) { receiveViaWifi(server, token, sessionKey) }
+            fastActive = true
+            try {
+                withContext(Dispatchers.IO) { receiveViaWifi(server, token, sessionKey) }
+            } finally {
+                fastActive = false
+                val id = deferredDisconnect
+                deferredDisconnect = null
+                if (id != null && receiving) restartAfterDisconnect(id, receiver = true)
+            }
         }
     }
 
@@ -1185,7 +1203,21 @@ class KShareEngine(context: Context, var deviceName: String) {
         return false
     }
 
-    private suspend fun sendViaWifi(addr: FastAddr): Boolean = withContext(Dispatchers.IO) {
+    private suspend fun sendViaWifi(addr: FastAddr): Boolean {
+        fastActive = true
+        try {
+            return sendViaWifiInner(addr)
+        } finally {
+            fastActive = false
+            val id = deferredDisconnect
+            deferredDisconnect = null
+            if (id != null && sending && _state.value.stage != Stage.Done) {
+                restartAfterDisconnect(id, receiver = false)
+            }
+        }
+    }
+
+    private suspend fun sendViaWifiInner(addr: FastAddr): Boolean = withContext(Dispatchers.IO) {
         val queuedFiles = pendingUris.mapIndexedNotNull { i, uri ->
             val size = runCatching {
                 app.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize }
