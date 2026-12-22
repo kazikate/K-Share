@@ -375,14 +375,29 @@ class LocalWebServer(private val ctx: Context) {
                 val pathOnly = fullPath.substringBefore('?')
                 val queryStr = fullPath.substringAfter('?', "")
                 val prefix = "/${auth.token}"
+                val isHead = method == "HEAD"
 
                 if (!auth.matchesTokenPrefix(pathOnly)) {
                     WebFileStreamer.sendText(output, "403 Forbidden", "text/plain; charset=utf-8", "Forbidden")
                     return
                 }
 
+                if ((method == "GET" || isHead) && pathOnly == prefix) {
+                    val loc = if (queryStr.isNotEmpty()) "$prefix/?$queryStr" else "$prefix/"
+                    WebFileStreamer.sendText(
+                        output,
+                        "302 Found",
+                        "text/plain; charset=utf-8",
+                        "Redirecting...",
+                        headOnly = isHead,
+                        extraHeaders = "Location: $loc\r\n",
+                    )
+                    output.flush()
+                    runCatching { s.shutdownOutput() }
+                    return
+                }
+
                 val subPath = pathOnly.removePrefix(prefix).ifEmpty { "/" }
-                val isHead = method == "HEAD"
 
                 if (method == "GET" || isHead) {
                     if (subPath == "/") {
