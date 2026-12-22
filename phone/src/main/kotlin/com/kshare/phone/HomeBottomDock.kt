@@ -2,11 +2,16 @@
 
 package com.kshare.phone
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -14,11 +19,11 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -37,8 +42,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.FloatingActionButtonMenu
-import androidx.compose.material3.FloatingActionButtonMenuItem
 import androidx.compose.material3.FloatingToolbarColors
 import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
@@ -48,18 +51,15 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -68,13 +68,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.kshare.core.Tab
 import dev.chrisbanes.haze.HazeState
-import kotlin.math.abs
-import kotlin.math.roundToInt
+
+private data class DockMenuAction(
+    val label: String,
+    val icon: @Composable (Color) -> Unit,
+    val onClick: () -> Unit,
+)
 
 @Composable
 internal fun HomeBottomDock(
@@ -132,97 +134,91 @@ internal fun HomeBottomDock(
         val collapsedGroupW = toolbarW + gap + fabCollapsed
         val expandedGroupW = toolbarW + gap + fabExpandedW
 
-        // Sol kenar sabit: normal genişlikte kapalı grubu ortalar, dar DPI'da genişlemiş
-        // İptal butonu ekran dışına taşmasın diye yalnızca gerektiği kadar sola kaydırır.
-        val centeredStart = (maxWidth - collapsedGroupW) / 2f
-        val fitExpandedStart = maxWidth - sidePad - expandedGroupW
-        val startPad = minOf(centeredStart, fitExpandedStart).coerceAtLeast(sidePad)
+        // Kapalıyken her DPI'da tam ortalı.
+        val collapsedStart = ((maxWidth - collapsedGroupW) / 2f).coerceAtLeast(sidePad)
+        // Açıldığında sağa doğru genişler; sadece sağdan taşacaksa taşma miktarı kadar sola esner.
+        val maxExpandedStart = (maxWidth - sidePad - expandedGroupW).coerceAtLeast(sidePad)
+        val expandedStart = minOf(collapsedStart, maxExpandedStart)
 
-        // Genişlemiş İptal butonunun sağ kenarına göre sabit bitiş boşluğu.
-        val expandedRightMargin = (maxWidth - (startPad + expandedGroupW)).coerceAtLeast(0.dp)
         val fabExpanded = cancelVisible || fabMenuOpen
+        val startPad by animateDpAsState(
+            targetValue = if (fabExpanded) expandedStart else collapsedStart,
+            animationSpec = spring(dampingRatio = 1f, stiffness = 500f),
+            label = "dockStartPad",
+        )
 
-        val defaultMenuInsetPx = remember(density) { with(density) { 16.dp.toPx() } }
-        val maxValidInsetPx = remember(density) { with(density) { 48.dp.toPx() } }
-        var innerEndInsetPx by remember(density, layoutDirection) { mutableFloatStateOf(defaultMenuInsetPx) }
-        var menuCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
-        var itemCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+        // Piller her zaman genişlemiş İptal butonunun sağ kenarına kilitlidir (kapanırken kaymaz).
+        val menuEndMargin = (maxWidth - (expandedStart + expandedGroupW)).coerceAtLeast(sidePad)
 
-        fun recalcMenuInset() {
-            val mCoords = menuCoords ?: return
-            val iCoords = itemCoords ?: return
-            if (!fabMenuOpen || !mCoords.isAttached || !iCoords.isAttached || iCoords.size.width <= 0) {
-                return
-            }
-            val rect = mCoords.localBoundingBoxOf(iCoords, clipBounds = false)
-            val inset = if (layoutDirection == LayoutDirection.Ltr) {
-                mCoords.size.width - rect.right
-            } else {
-                rect.left
-            }
-            if (inset in 0f..maxValidInsetPx && abs(inset - innerEndInsetPx) > 1f) {
-                innerEndInsetPx = inset
-            }
-        }
+        val menuItems = listOf(
+            DockMenuAction(
+                label = homeTr("Web / QR Paylaş", "Web / QR Share"),
+                icon = { c -> QrCodeGlyph(20.dp, c) },
+                onClick = { onMenuDismiss(); onPickWebShare() },
+            ),
+            DockMenuAction(
+                label = homeTr("Metin / Pano", "Text / Clipboard"),
+                icon = { c -> TextNoteGlyph(20.dp, c) },
+                onClick = { onMenuDismiss(); onPickTextShare() },
+            ),
+            DockMenuAction(
+                label = homeTr("Uygulamalar (APK)", "Apps (APK)"),
+                icon = { c -> AppsGridGlyph(20.dp, c) },
+                onClick = { onMenuDismiss(); onPickApps() },
+            ),
+            DockMenuAction(
+                label = homeTr("Müzik", "Music"),
+                icon = { c -> MusicNoteGlyph(20.dp, c) },
+                onClick = { onMenuDismiss(); onPickMusic() },
+            ),
+            DockMenuAction(
+                label = homeTr("Görseller", "Images"),
+                icon = { c -> ImageGlyph(20.dp, c) },
+                onClick = { onMenuDismiss(); onPickImages() },
+            ),
+            DockMenuAction(
+                label = homeTr("Dosyalar", "Files"),
+                icon = { c -> FolderMenuGlyph(20.dp, c) },
+                onClick = { onMenuDismiss(); onPickFiles() },
+            ),
+        )
 
         if (!cancelVisible) {
-            Box(
+            Column(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = expandedRightMargin, bottom = bottomPad),
+                    .padding(end = menuEndMargin, bottom = bottomPad + fabCollapsed + 12.dp),
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                FloatingActionButtonMenu(
-                    expanded = fabMenuOpen,
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .absoluteOffset {
-                            val shift = if (layoutDirection == LayoutDirection.Ltr) {
-                                innerEndInsetPx.roundToInt()
-                            } else {
-                                -innerEndInsetPx.roundToInt()
-                            }
-                            IntOffset(x = shift, y = 0)
-                        }
-                        .onGloballyPositioned { coords ->
-                            menuCoords = coords
-                            recalcMenuInset()
-                        },
-                    button = { Spacer(Modifier.size(fabCollapsed)) },
-                ) {
-                    FloatingActionButtonMenuItem(
-                        onClick = { onMenuDismiss(); onPickWebShare() },
-                        text = { Text(homeTr("Web / QR Paylaş", "Web / QR Share")) },
-                        icon = { QrCodeGlyph(20.dp, LocalContentColor.current) },
-                    )
-                    FloatingActionButtonMenuItem(
-                        onClick = { onMenuDismiss(); onPickTextShare() },
-                        text = { Text(homeTr("Metin / Pano", "Text / Clipboard")) },
-                        icon = { TextNoteGlyph(20.dp, LocalContentColor.current) },
-                    )
-                    FloatingActionButtonMenuItem(
-                        onClick = { onMenuDismiss(); onPickApps() },
-                        text = { Text(homeTr("Uygulamalar (APK)", "Apps (APK)")) },
-                        icon = { AppsGridGlyph(20.dp, LocalContentColor.current) },
-                    )
-                    FloatingActionButtonMenuItem(
-                        onClick = { onMenuDismiss(); onPickMusic() },
-                        text = { Text(homeTr("Müzik", "Music")) },
-                        icon = { MusicNoteGlyph(20.dp, LocalContentColor.current) },
-                    )
-                    FloatingActionButtonMenuItem(
-                        onClick = { onMenuDismiss(); onPickImages() },
-                        text = { Text(homeTr("Görseller", "Images")) },
-                        icon = { ImageGlyph(20.dp, LocalContentColor.current) },
-                    )
-                    FloatingActionButtonMenuItem(
-                        modifier = Modifier.onGloballyPositioned { coords ->
-                            itemCoords = coords
-                            recalcMenuInset()
-                        },
-                        onClick = { onMenuDismiss(); onPickFiles() },
-                        text = { Text(homeTr("Dosyalar", "Files")) },
-                        icon = { FolderMenuGlyph(20.dp, LocalContentColor.current) },
-                    )
+                menuItems.forEachIndexed { idx, item ->
+                    val reverseIdx = menuItems.lastIndex - idx
+                    AnimatedVisibility(
+                        visible = fabMenuOpen,
+                        enter = scaleIn(
+                            animationSpec = spring(dampingRatio = 0.72f, stiffness = 460f),
+                            initialScale = 0.80f,
+                            transformOrigin = TransformOrigin(1f, 1f),
+                        ) + fadeIn(
+                            animationSpec = tween(
+                                durationMillis = 160,
+                                delayMillis = reverseIdx * 20,
+                            ),
+                        ),
+                        exit = scaleOut(
+                            animationSpec = tween(durationMillis = 120),
+                            targetScale = 0.86f,
+                            transformOrigin = TransformOrigin(1f, 1f),
+                        ) + fadeOut(
+                            animationSpec = tween(durationMillis = 100),
+                        ),
+                    ) {
+                        DockMenuPill(
+                            label = item.label,
+                            icon = item.icon,
+                            onClick = item.onClick,
+                        )
+                    }
                 }
             }
         }
@@ -230,7 +226,7 @@ internal fun HomeBottomDock(
         Row(
             modifier = Modifier
                 .align(Alignment.BottomStart)
-                .padding(start = startPad, bottom = bottomPad),
+                .padding(start = startPad.coerceAtLeast(0.dp), bottom = bottomPad),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(gap),
         ) {
@@ -244,6 +240,49 @@ internal fun HomeBottomDock(
                 expanded = fabExpanded,
                 expandedWidth = fabExpandedW,
                 onClick = onFabClick,
+            )
+        }
+    }
+}
+
+@Composable
+private fun DockMenuPill(
+    label: String,
+    icon: @Composable (Color) -> Unit,
+    onClick: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.94f else 1f,
+        animationSpec = spring(dampingRatio = 0.55f, stiffness = 460f),
+        label = "dockPillScale",
+    )
+
+    Surface(
+        onClick = onClick,
+        interactionSource = interaction,
+        shape = CircleShape,
+        color = scheme.primaryContainer,
+        contentColor = scheme.onPrimaryContainer,
+        shadowElevation = 6.dp,
+        modifier = Modifier
+            .height(54.dp)
+            .graphicsLayer { scaleX = scale; scaleY = scale },
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 20.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            icon(LocalContentColor.current)
+            Text(
+                text = label,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                softWrap = false,
             )
         }
     }
