@@ -103,6 +103,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -229,6 +230,7 @@ private class SettingsPolygonShape(private val polygon: RoundedPolygon) : Shape 
 @Composable
 fun SettingsScreen(
     settings: AppSettings,
+    statsStore: TransferStatsStore,
     deviceName: String,
     permissionsGranted: Boolean,
     onEditName: () -> Unit,
@@ -245,6 +247,7 @@ fun SettingsScreen(
     var showInstallerSheet by remember { mutableStateOf(false) }
     var showPrivilegeSheet by remember { mutableStateOf(false) }
     var showUpdateSheet by remember { mutableStateOf(false) }
+    var showStatsSheet by remember { mutableStateOf(false) }
 
     var cacheBytes by remember { mutableLongStateOf(-1L) }
     LaunchedEffect(Unit) {
@@ -432,6 +435,43 @@ fun SettingsScreen(
                         onChange = settings::updateKeepScreenOn,
                     )
                 }
+                item {
+                    SwitchRow(
+                        pos = SegmentPos.Middle,
+                        iconContainer = scheme.primaryContainer,
+                        iconContent = scheme.onPrimaryContainer,
+                        customGlyph = { color -> StatsBarGlyph(20.dp, color) },
+                        title = setTr("Aktarım İstatistikleri", "Transfer Statistics"),
+                        summary = setTr(
+                            "Veri miktarı, hız ve başarı grafiğini kaydet",
+                            "Track data volume, speed & success charts",
+                        ),
+                        checked = settings.statsEnabled,
+                        onChange = settings::updateStatsEnabled,
+                    )
+                }
+                if (settings.statsEnabled) {
+                    item {
+                        val overall = statsStore.snapshot.overall
+                        val statsSummary = if (overall.totalCount == 0) {
+                            setTr("Henüz kayıt yok · Grafikleri aç", "No records yet · Open charts")
+                        } else {
+                            setTr(
+                                "${FileStore.sizeText(overall.totalBytes)} · ${overall.totalCount} aktarım",
+                                "${FileStore.sizeText(overall.totalBytes)} · ${overall.totalCount} transfers",
+                            )
+                        }
+                        SettingRow(
+                            pos = SegmentPos.Middle,
+                            iconContainer = scheme.secondaryContainer,
+                            iconContent = scheme.onSecondaryContainer,
+                            customGlyph = { color -> StatsBarGlyph(20.dp, color) },
+                            title = setTr("İstatistikleri Görüntüle", "View Statistics"),
+                            summary = statsSummary,
+                            onClick = { showStatsSheet = true },
+                        )
+                    }
+                }
                 if (Build.VERSION.SDK_INT >= 36) {
                     item {
                         SettingRow(
@@ -615,6 +655,13 @@ fun SettingsScreen(
                 height = 64.dp,
             )
         }
+    }
+
+    if (showStatsSheet) {
+        TransferStatsSheet(
+            store = statsStore,
+            onDismiss = { showStatsSheet = false },
+        )
     }
 
     if (showInstallerSheet) {
@@ -1533,6 +1580,19 @@ private fun InfoAlert(title: String, text: String, onDismiss: () -> Unit) {
         text = { Column(Modifier.verticalScroll(rememberScrollState())) { Text(text) } },
         confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_ok)) } },
     )
+}
+
+@Composable
+private fun StatsBarGlyph(glyphSize: Dp, color: Color) {
+    Canvas(Modifier.size(glyphSize)) {
+        val w = size.width
+        val h = size.height
+        val barW = w * 0.21f
+        val r = CornerRadius(barW / 2f, barW / 2f)
+        drawRoundRect(color, Offset(w * 0.12f, h * 0.50f), Size(barW, h * 0.38f), r)
+        drawRoundRect(color, Offset(w * 0.40f, h * 0.22f), Size(barW, h * 0.66f), r)
+        drawRoundRect(color, Offset(w * 0.68f, h * 0.36f), Size(barW, h * 0.52f), r)
+    }
 }
 
 @Composable
