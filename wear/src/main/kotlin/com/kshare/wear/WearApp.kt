@@ -965,10 +965,16 @@ private fun TransferView(
     val liveDone = live.transfers.isNotEmpty() && live.transfers.all { it.finished }
     val rawState = if (liveDone || live.stage == Stage.Done) live else throttled
     // Gönderim "Bitti" aşamasına geçtiyse gönderilen satırlar %99'da asılı kalmasın
-    val state = if (rawState.stage == Stage.Done && rawState.transfers.any { it.sending && !it.finished }) {
+    // Alınan dosya Download/K-Share'te duruyorsa ama aktarım artık sürmüyorsa satır "bitti" sayılsın
+    val state = if (rawState.transfers.any { !it.finished } && rawState.stage != Stage.Transferring) {
         rawState.copy(
             transfers = rawState.transfers.map {
-                if (it.sending && !it.finished) it.copy(finished = true, done = it.total) else it
+                val landed = if (it.sending) {
+                    rawState.stage == Stage.Done
+                } else {
+                    it.total > 0 && File(FileBrowser.root, "Download/K-Share/${it.name}").exists()
+                }
+                if (!it.finished && landed) it.copy(finished = true, done = it.total) else it
             },
         )
     } else {
