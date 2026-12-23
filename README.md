@@ -24,7 +24,7 @@
 
 > [!WARNING]
 > **Security Advisory for Earlier Versions (`v2.0.x` and below)**
-> Versions prior to **`v2.1.0`** lacked end-to-end encrypted local Wi-Fi transfers, cryptographic trusted device authentication, web share access approval, and mandatory update integrity checks. All users are strongly advised to update to **`v2.5.0`** or later.
+> Versions prior to **`v2.1.0`** lacked end-to-end encrypted local Wi-Fi transfers, cryptographic trusted device authentication, web share access approval, and mandatory update integrity checks. All users are strongly advised to update to **`v2.6.0`** or later.
 >
 > *Note: Due to the new security and signature verification architecture, a clean install may be required when upgrading from `v2.0.x` or earlier.*
 
@@ -32,7 +32,7 @@
 
 **K-Share** is the shortest path to sending files, apps, and notes between your devices—whether **phone-to-phone**, **phone-to-watch**, or **phone/watch-to-PC & iPhone** over a local QR web server. Open the app, pick your device, and send. No cloud, no accounts, no internet required—files stream directly over your local network.
 
-Built with **Material 3 Expressive**, it brings dynamic colors, progressive frosted glass bars, and pure AMOLED black to your phone, paired with a round-screen Wear OS layout, expressive edge buttons, and Ambient (AOD) support on your watch.
+Built with **Material 3 Expressive**, it brings dynamic colors, progressive frosted glass bars, and pure AMOLED black to your phone, paired with a round-screen Wear OS layout, expressive edge buttons, custom Material splash branding, and Ambient (AOD) support on your watch.
 
 ---
 
@@ -74,24 +74,26 @@ Built with **Material 3 Expressive**, it brings dynamic colors, progressive fros
 <a id="features"></a>
 ## ✨ Features
 
-### ⚡ Encrypted Parallel Transfer (V3E), Pause/Resume & LAN Discovery
-* **Encrypted Parallel TCP (V3E):** Multi-file Wi-Fi transfers between phones stream across up to **3 parallel TCP connections** (automatically adjusting to **2 streams** for 100 MB+ files) using **256 KB chunks**, encrypted end-to-end with **AES-256-GCM** (per-session random keys and unique per-chunk nonces). Falls back automatically to single-stream on Wear OS / Bluetooth and remains backward-compatible with older builds.
-* **Pause & Resume (`ResumeStore`):** Pause and resume active transfers on demand. Interrupted transfers are tracked with session fingerprints so large files pick up where they left off instead of restarting from scratch.
-* **Dual Discovery (LAN + Nearby):** Discovers devices directly over your local Wi-Fi using **mDNS/DNS-SD + UDP Broadcast** (for routers that block multicast) with an **ECDH-encrypted control channel**, alongside Google Nearby Connections for automatic Bluetooth / cross-network fallback.
-* **Cryptographic Trusted Devices & Two-Way Verification:** Trusted devices use `AndroidKeyStore`-backed **EC (P-256)** public key pinning and `challenge-response` verification on every connection. Initial pairing displays the verification code on both sender and receiver (Phone & Wear OS).
+### ⚡ Encrypted Parallel Transfer (V3E), Pause/Resume & KSL2 LAN Handshake
+* **Encrypted Parallel TCP (V3E):** Multi-file Wi-Fi transfers between phones stream across up to **3 parallel TCP connections** (automatically adjusting to **2 streams** for 100 MB+ files) using **AES-256-GCM** encrypted chunks (per-session random keys, strict salt & truncated-frame validation) and per-chunk + full-file **SHA-256** verification. Falls back automatically to single-stream on Wear OS / Bluetooth.
+* **KSL2 Mutually Authenticated LAN Discovery:** Discovers devices directly over local Wi-Fi via **mDNS/DNS-SD + UDP Broadcast** (for routers that block multicast). Both sender and receiver authenticate over the **`KSL2`** handshake by signing a length-prefixed **SHA-256 transcript** binding ephemeral **ECDH (P-256)** keys, device IDs, and nonces, deriving a **6-digit verification code** and session key. Legacy `KSL1` downgrade attempts are rejected on LAN, with automatic Google Nearby Connections fallback for older builds or cross-network transfers.
+* **Pause & Resume (`ResumeStore`):** Pause and resume active transfers on demand. Interrupted transfers are tracked with session fingerprints and chunk-aligned checkpoints so large files pick up where they left off instead of restarting from scratch.
+* **Cryptographic Trusted Devices & Two-Way Verification:** Trusted devices use `AndroidKeyStore`-backed **EC (P-256)** public key pinning and mutual transcript / challenge-response verification on every connection. Initial pairing displays the verification code on both sender and receiver (Phone & Wear OS).
+* **Protocol & Header Safety (`TransferProtocol`):** Incoming file headers are validated before writing to disk—enforcing a **2,000-file session cap**, **64 GB per-file limit**, **255-character filename limit**, and path traversal sanitization.
 * **Live Queue, Speed/ETA & Per-Item Cancellation:** Track every queued, active, and completed file in real time with live speed and ETA, pause/resume, or cancel any individual file mid-transfer via a direct in-stream TCP cancel signal without interrupting the rest of the batch.
 * **Background Service & Live Updates:** Foreground transfer service with live speed, percentage, notification cancel, and **Android 16 Now Bar / Live Updates** support.
 * **Atomic Saves & Safety:** Incomplete or canceled transfers are automatically cleaned up—no corrupted partial files left behind.
 
 ### 🌐 Web / QR Share (Phone & Wear OS)
 * **Cross-Platform Browser Sharing:** Host a zero-dependency local web server from **either your Phone or your Wear OS Watch** to share files and text bidirectionally with any PC, iPhone, or browser on the same Wi-Fi, including **Download All (ZIP)** and a 10-minute auto-shutdown timer.
-* **Built-In QR Scanner & Native Session Client:** Scan any K-Share QR code directly inside the phone app (**CameraX**) or with your system camera—automatically opens in K-Share's native QR session client (`QrSessionUi`) when installed, or falls back seamlessly to the browser.
-* **Access Approval Gate:** Incoming browser sessions send an approval request showing the client's device/browser and IP to your device before exposing files (can be toggled off for direct access), backed by per-IP rate limiting and bounded TTL records.
-* **Redesigned Material 3 Expressive Web UI & Streaming:** Updated local browser UI (`WebShareUi`) with full `HEAD` and `Range (206)` support so browsers can preview photos (fullscreen lightbox), stream and seek video/audio without downloading, and read/copy shared notes.
-* **Security Controls:** Optional **Local HTTPS (TLS 1.2/1.3)** with visible SHA-256 certificate fingerprint, **POST-only 4-digit PIN protection** with per-IP lockout, and **One-Time Share** mode (auto-stops after the first completed download).
+* **Built-In QR Scanner & Native Session Client:** Scan any K-Share QR code directly inside the phone app (**CameraX**) or with your system camera—automatically opens in K-Share's native QR session client (`QrSessionUi` / `QrSessionClient`) with TLS fingerprint pinning when installed, or falls back seamlessly to the browser.
+* **Access Approval Gate (`LocalWebSecurity`):** Incoming browser sessions send an approval request showing the client's device/browser and IP to your device before exposing files (can be toggled off for direct access), backed by per-IP rate limiting (`HTTP 429`), bounded TTL records, and strict HTTP header/URI size limits.
+* **Material 3 Expressive Web UI & Streaming:** Local browser UI (`WebShareUi`) with full `HEAD` and `Range (206)` support so browsers can preview photos (fullscreen lightbox), stream and seek video/audio without downloading, and read/copy shared notes.
+* **Security Controls:** Optional **Local HTTPS (TLS 1.2/1.3)** with visible SHA-256 certificate fingerprint, **POST-only 6-digit PIN protection** with per-IP lockout (5 failed attempts), and **One-Time Share** mode (auto-stops after the first completed download).
 
 ### 📦 System-Wide Package Installer & App Sharing
-* **K-Share Package Installer:** Native M3 Expressive bottom sheet supporting `.apk`, `.apks`, `.xapk`, and `.apkm` bundles with Downgrade and Legacy API badges.
+* **K-Share Package Installer:** Native M3 Expressive bottom sheet supporting `.apk`, `.apks`, `.xapk`, and `.apkm` bundles with Downgrade and Legacy API badges, plus Android 12+/14+ `PackageInstaller` update-ownership and streamlined user-action support.
+* **Archive & Bundle Safety (`ZipSafety`):** Built-in Zip Slip (path traversal) protection, zip bomb detection, and parameterized entry count / byte-copy limits for all ZIP and APK bundle extractions.
 * **Flexible Backends:** Choose between **Default**, **System**, **K-Share**, **Root (`su`)**, **Shizuku** (silent install + `-r -d` downgrade), **Dhizuku**, and **InstallerX Revived**.
 * **System-Wide "Open With":** Open APK/XAPK/APKS/APKM packages or text files from any file manager or browser directly in K-Share on both **Phone** and **Watch**.
 * **Installed App Picker:** Searchable 3-column grid with drag-to-select and automatic `.apks` bundling for Split APK apps.
@@ -99,10 +101,10 @@ Built with **Material 3 Expressive**, it brings dynamic colors, progressive fros
 ### 📱 Phone & ⌚ Watch Experience
 | Phone (`phone`) | Watch (`wear`) |
 | :--- | :--- |
-| LAN & Nearby transfer, **Web / QR Share**, built-in **QR Scanner**, Pull-to-Refresh, Quick Settings Tile, and Launcher Shortcuts (**Send / Receive / QR**) | Host **Web / QR Share** sessions directly from your wrist (`WearQrScreen`), plus built-in & system-wide package installer for **`.apk`, `.apks`, `.xapk`, and `.apkm`** |
-| Overhauled File Manager (drag-to-select, auto-ZIP folders, built-in **ZIP extract** with ZIP-Slip protection, filters, persistent sort, EXIF thumbnails, cache manager) | Browse watch storage, send files back to your phone, or compose/dictate **Notes** to send as `.txt` |
+| LAN (`KSL2`) & Nearby transfer, **Web / QR Share**, built-in **QR Scanner**, Pull-to-Refresh, Quick Settings Tile, and Launcher Shortcuts (**Send / Receive / QR**) | Host **Web / QR Share** sessions directly from your wrist (`WearQrScreen`), plus built-in & system-wide package installer for **`.apk`, `.apks`, `.xapk`, and `.apkm`** |
+| Modular File Manager (drag-to-select, auto-ZIP folders, built-in **ZIP extract** with Zip-Slip & zip-bomb protection, filters, persistent sort, EXIF thumbnails, cache manager) | Browse watch storage, send files back to your phone, or compose/dictate **Notes** to send as `.txt` |
 | **Transfer Statistics** (opt-in volume, speed & success charts), **Transfer History** (last 60 transfers with batch resend/delete), **Cryptographic Trusted Devices**, and **AMOLED Text Viewer** | Built-in **Text Viewer** with pinch-to-zoom, copy, and link actions |
-| Dual-card **GitHub Updater** with mandatory **SHA-256 & signing certificate verification**, live Watch name & version sync, grouped Settings, Dynamic Color, **Pure Black (AMOLED)**, progressive frosted glass bars, **R8 + Baseline Profiles**, and **Predictive Back** | **Ambient (AOD) & Ongoing Activity:** keeps transfers alive with live progress when your wrist drops, optimized with **R8 + Baseline Profiles** |
+| Dual-card **GitHub Updater** with mandatory **SHA-256 & signing certificate verification** (`UpdateVerifier`), domain-scoped `network_security_config`, live Watch name & version sync, grouped Settings, Dynamic Color, **Pure Black (AMOLED)**, progressive frosted glass bars, **R8 + Baseline Profiles**, and **Predictive Back** | **Ambient (AOD) & Ongoing Activity:** keeps transfers alive with live progress when your wrist drops, Material splash icon, optimized with **R8 + Baseline Profiles** |
 
 ---
 
@@ -164,7 +166,7 @@ adb shell appops set com.kshare.app MANAGE_EXTERNAL_STORAGE allow
 <a id="usage"></a>
 ## 🚀 Usage
 
-* **Phone to Phone:** Open K-Share on both phones—keep the sender on the **Send** tab and the receiver on the **Receive** tab (or tap the Quick Settings tile). Tap the receiving phone on the sender, pick your files, verify the code on both devices, and accept on the receiver.
+* **Phone to Phone:** Open K-Share on both phones—keep the sender on the **Send** tab and the receiver on the **Receive** tab (or tap the Quick Settings tile). Tap the receiving phone on the sender, pick your files, verify the 6-digit code on both devices, and accept on the receiver.
 * **Phone to Watch:** Open K-Share on your watch (it waits on the *"Visible"* screen). On your phone, tap your watch in the **Send** tab, pick your files, and accept on the watch.
 * **Watch to Phone:** Open the **Receive** tab on your phone. On your watch, tap **Send → Send to phone** (or **Note** to type/dictate text), select your files, and pick your phone.
 * **Phone / Watch to PC or iPhone (Web / QR):** Open **Web / QR Share** from your phone's FAB menu / launcher shortcut or your watch's QR button. Scan the QR code (with any camera or K-Share's built-in QR scanner) or open the local URL in any browser on the same Wi-Fi, approve the incoming request, and download, stream media, or upload files back.
@@ -177,11 +179,11 @@ All received files are saved to **`Downloads/K-Share`**.
 
 ## ⚙️ How It Works & Privacy
 
-1. **Discovery & Identity:** Devices discover each other over local Wi-Fi via **mDNS/DNS-SD + UDP Broadcast** (with ECDH key exchange) as well as Bluetooth/BLE via Google **Nearby Connections**, backed by `AndroidKeyStore` EC (P-256) key pinning and challenge-response verification for Trusted Devices.
-2. **Encrypted Resumable Transfer (V3E):** The receiver opens a temporary local TCP server and shares its address and per-session key securely. On the same Wi-Fi network, files stream directly over **AES-256-GCM encrypted parallel TCP (256 KB chunks)** with pause/resume support; otherwise, transfer falls back to Bluetooth.
-3. **Web / QR Mode:** Runs a shared zero-dependency local HTTP/HTTPS server strictly bound to your active Wi-Fi/Hotspot IP with a randomized URL token, browser access approval gate, per-IP rate limiting, optional POST-only 4-digit PIN, and automatic shutdown.
-4. **Atomic Saves & Verified Updates:** Incoming files are written with Android's `IS_PENDING` flag and verified against `Content-Length`; canceled or incomplete transfers are cleaned up automatically (or preserved securely in `ResumeStore` for resumption). In-app updates enforce both `SHA256SUMS.txt` and developer signing certificate verification before installation.
-5. **Privacy:** K-Share has **no accounts, no ads, no analytics, and no tracking.** Files never leave your local network. The only optional internet request is checking GitHub Releases when you manually check for updates in Settings.
+1. **Discovery & KSL2 Identity:** Devices discover each other over local Wi-Fi via **mDNS/DNS-SD + UDP Broadcast** as well as Bluetooth/BLE via Google **Nearby Connections**. On LAN, both sides complete the **`KSL2`** mutually authenticated ECDH (P-256) handshake with length-prefixed SHA-256 transcript signing backed by `AndroidKeyStore` EC (P-256) key pinning for Trusted Devices.
+2. **Encrypted Resumable Transfer (V3E):** The receiver opens a temporary local TCP server and validates all incoming file headers (`TransferProtocol`). On the same Wi-Fi network, files stream directly over **AES-256-GCM encrypted parallel TCP** with 512 KB SHA-256 verified resumable chunks (`ResumeStore`); otherwise, transfer falls back to Bluetooth.
+3. **Web / QR Mode:** Runs a shared zero-dependency local HTTP/HTTPS server strictly bound to your active Wi-Fi/Hotspot IP with a randomized URL token, browser access approval gate, per-IP rate limiting (`LocalWebSecurity`), optional POST-only 6-digit PIN with lockout, and automatic shutdown.
+4. **Atomic Saves, Scoped Networking & Verified Updates:** Incoming files are written with Android's `IS_PENDING` flag and verified against `Content-Length`; canceled or incomplete transfers are cleaned up automatically (or preserved securely in `ResumeStore` for resumption). A domain-scoped `network_security_config.xml` blocks cleartext HTTP to GitHub domains, and in-app updates enforce both `SHA256SUMS.txt` and developer signing certificate verification (`UpdateVerifier`) before installation.
+5. **Privacy:** K-Share has **no accounts, no ads, no analytics, and no tracking.** Files never leave your local network. The only optional internet request is checking GitHub Releases over HTTPS when you manually check for updates in Settings.
 
 <details>
 <summary><b>🔒 Permissions Explained</b></summary>
@@ -190,11 +192,11 @@ All received files are saved to **`Downloads/K-Share`**.
 | Permission | Purpose |
 | :--- | :--- |
 | **Bluetooth, Nearby Devices, Location** | Required by Android to scan for nearby devices. Your location is never logged or shared. |
-| **Wi-Fi State / Change Wi-Fi / Multicast** | Detects local IP address, enables mDNS/UDP LAN discovery, and keeps Wi-Fi active during transfers. |
+| **Network State, Wi-Fi State / Change Wi-Fi / Multicast** | Detects local IP address, enables mDNS/UDP LAN discovery, and keeps Wi-Fi active during transfers. |
 | **Internet** | Used for local TCP / Web Share sockets and optional manual GitHub update checks. |
 | **Camera** | Used exclusively by the built-in QR scanner to join K-Share QR sessions. |
 | **Media / All Files** | Enables the file picker and built-in file manager *(on Wear OS, full storage access can be granted via ADB)*. |
-| **Install Unknown Apps** | Allows installing `.apk`, `.apks`, `.xapk`, and `.apkm` packages directly from K-Share. |
+| **Install Unknown Apps / Update Packages** | Allows installing `.apk`, `.apks`, `.xapk`, and `.apkm` packages directly from K-Share with smoother Android 12+/14+ updates. |
 | **Notifications, Foreground Service & Live Updates** | Keeps background transfers alive, shows live progress (including Android 16 Now Bar / Live Updates), and supports Wear OS Ambient (AOD) / Ongoing Activity. |
 
 </details>
@@ -216,32 +218,37 @@ All received files are saved to **`Downloads/K-Share`**.
 <a id="developers"></a>
 ## 👨‍💻 For Developers
 
-**Requirements:** JDK 17 and Gradle 9.3.1
+**Requirements:** JDK 17 *(Gradle Wrapper `9.3.1` is included in the repository)*
 
 ### Project Structure
 
 ```text
 K-Share/
-├── core/                  # Shared engine: Nearby, LAN Discovery (mDNS/UDP + ECDH), Encrypted Parallel TCP V3E, ResumeStore, LocalWebServer & WebShareUi, EC P-256 identity, EXIF thumbs, ViewModel
-├── phone/                 # Phone app (Compose, M3 Expressive, QR Scanner & Session UI, Transfer Stats, Package Installer, Text Viewer, Baseline Profiles, R8)
-├── wear/                  # Watch app (Wear Compose M3, Wear QR Share, Package Installer, Text Viewer, Notes, Version Sync, Baseline Profiles, R8)
+├── core/                  # Shared engine: KShareEngine, LanHandshake (KSL2), TransferProtocol, WifiTransferTransport (V3E), TransferCrypto, ResumeStore, LocalWebServer, LocalWebSecurity, WebShareUi, DeviceIdentity, EXIF thumbs & 5 JVM unit test suites
+├── phone/                 # Phone app: Compose M3 Expressive UI, modular FileManager*, Settings*, QrScannerOverlay & QrSessionClient, AppUpdater & UpdateVerifier, ApkBundleInstaller & ZipSafety, Baseline Profiles, R8 & 2 JVM unit test suites
+├── wear/                  # Watch app: Wear Compose M3, modular WearApp (WearGlyphs, WearCommonUi, WearTextAndNote, WearTransferScreens, WearFilesScreen), WearQrScreen, Package Installer, Version Sync, Baseline Profiles & R8
+├── gradlew / gradlew.bat  # Bundled Gradle 9.3.1 wrapper
 └── .github/workflows/
-    ├── build.yml          # Builds & uploads separate Phone/Watch APKs on push/PR
-    └── release.yml        # Builds & publishes signed release APKs + SHA256SUMS.txt on v* tags
+    ├── build.yml          # Runs JVM unit tests on push/PR and builds separate signed Phone/Watch APKs on main
+    ├── release.yml        # Runs JVM unit tests, builds signed release APKs + SHA256SUMS.txt, and publishes GitHub Release on v* tags
+    └── generate-wrapper.yml
 ```
 
-### Building from Source
+### Building & Testing from Source
 
 ```bash
+# Run all 7 JVM unit test suites (no emulator required)
+./gradlew :core:testDebugUnitTest :phone:testDebugUnitTest
+
 # Build Debug APKs
-gradle :phone:assembleDebug :wear:assembleDebug
+./gradlew :phone:assembleDebug :wear:assembleDebug
 
 # Build Release APKs (minified + resource-shrunk, requires signing key)
-gradle :phone:assembleRelease :wear:assembleRelease
+./gradlew :phone:assembleRelease :wear:assembleRelease
 ```
 
 > [!NOTE]
-> No local setup? Fork the repo and run **Actions → Build K-Share → Run workflow** to build in the cloud and download APKs from **Artifacts**.
+> No local setup? Fork the repo and run **Actions → Build Release → Run workflow** to run tests and build in the cloud, then download APKs from **Artifacts**.
 
 ---
 
