@@ -6,17 +6,10 @@
 
 package com.kshare.phone
 
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
-import android.graphics.Bitmap
-import android.graphics.Canvas as AndroidCanvas
-import android.graphics.drawable.BitmapDrawable
-import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.Build
-import android.provider.MediaStore
 import android.view.HapticFeedbackConstants
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -27,7 +20,6 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -42,17 +34,12 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -62,7 +49,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -78,15 +64,31 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Share
-import androidx.compose.material3.*
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Badge
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FloatingToolbarColors
+import androidx.compose.material3.HorizontalFloatingToolbar
+import androidx.compose.material3.Icon
+import androidx.compose.material3.InputChip
+import androidx.compose.material3.LoadingIndicator
+import androidx.compose.material3.MaterialShapes
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -94,7 +96,6 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -104,21 +105,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
@@ -126,7 +116,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -134,113 +123,14 @@ import com.kshare.core.DeleteResult
 import com.kshare.core.FileActions
 import com.kshare.core.FileBrowser
 import com.kshare.core.FileEntry
-import com.kshare.core.FileStore
-import com.kshare.core.Thumbs
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 import java.io.File
-import java.io.FileInputStream
-import java.io.FileOutputStream
-import java.util.Locale
-import java.util.zip.ZipEntry
-import java.util.zip.ZipOutputStream
 import kotlin.math.abs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-
-private enum class FileFilter { All, Images, Videos, Audio, Documents, Apks }
-private enum class SortField { Name, Date, Size }
-private enum class SheetSegPos { Single, Top, Middle, Bottom }
-
-private data class FilterSortKey(
-    val query: String,
-    val filter: FileFilter,
-    val sortField: SortField,
-    val sortAsc: Boolean,
-)
-
-private data class ExternalPickerApp(
-    val packageName: String,
-    val activityName: String,
-    val label: String,
-    val icon: Bitmap?,
-    val intent: Intent,
-)
-
-private fun tr(trText: String, enText: String): String =
-    if (Locale.getDefault().language == "tr") trText else enText
-
-private val ImageExts = setOf("jpg", "jpeg", "png", "webp", "gif", "heic", "heif", "bmp", "svg")
-private val VideoExts = setOf("mp4", "mkv", "mov", "avi", "webm", "3gp", "m4v")
-private val AudioExts = setOf("mp3", "m4a", "wav", "flac", "ogg", "opus", "aac")
-private val DocExts = setOf("pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "md", "csv", "zip", "rar", "7z")
-private val ApkExts = setOf("apk", "apks", "xapk", "apkm")
-
-private fun FileFilter.matches(e: FileEntry): Boolean {
-    if (this == FileFilter.All || e.isDir) return true
-    val ext = e.name.substringAfterLast('.', "").lowercase(Locale.ROOT)
-    return when (this) {
-        FileFilter.All -> true
-        FileFilter.Images -> ext in ImageExts
-        FileFilter.Videos -> ext in VideoExts
-        FileFilter.Audio -> ext in AudioExts
-        FileFilter.Documents -> ext in DocExts
-        FileFilter.Apks -> ext in ApkExts
-    }
-}
-
-private fun FileFilter.label(): String = when (this) {
-    FileFilter.All -> tr("Tümü", "All")
-    FileFilter.Images -> tr("Görseller", "Images")
-    FileFilter.Videos -> tr("Videolar", "Videos")
-    FileFilter.Audio -> tr("Ses", "Audio")
-    FileFilter.Documents -> tr("Belgeler & Arşiv", "Docs & Archives")
-    FileFilter.Apks -> tr("Uygulamalar (APK)", "Apps (APK)")
-}
-
-private fun SortField.label(): String = when (this) {
-    SortField.Name -> tr("Ada göre", "Name")
-    SortField.Date -> tr("Tarihe göre", "Date")
-    SortField.Size -> tr("Boyuta göre", "Size")
-}
-
-private suspend fun filterAndSortEntries(
-    source: List<FileEntry>,
-    query: String,
-    filter: FileFilter,
-    sortField: SortField,
-    sortAsc: Boolean,
-): List<FileEntry> = withContext(Dispatchers.IO) {
-    val q = query.trim().lowercase(Locale.getDefault())
-    val filtered = if (filter == FileFilter.All && q.isEmpty()) {
-        source
-    } else {
-        source.filter { e ->
-            filter.matches(e) && (q.isEmpty() || e.name.lowercase(Locale.getDefault()).contains(q))
-        }
-    }
-    when (sortField) {
-        SortField.Name -> {
-            val keyed = filtered.map { it to it.name.lowercase(Locale.getDefault()) }
-            val cmp = compareByDescending<Pair<FileEntry, String>> { it.first.isDir }
-                .then(if (sortAsc) compareBy { it.second } else compareByDescending { it.second })
-            keyed.sortedWith(cmp).map { it.first }
-        }
-        SortField.Date -> {
-            val keyed = filtered.map { it to it.file.lastModified() }
-            val cmp = compareByDescending<Pair<FileEntry, Long>> { it.first.isDir }
-                .then(if (sortAsc) compareBy { it.second } else compareByDescending { it.second })
-            keyed.sortedWith(cmp).map { it.first }
-        }
-        SortField.Size -> {
-            val cmp = compareByDescending<FileEntry> { it.isDir }
-                .then(if (sortAsc) compareBy { it.size } else compareByDescending { it.size })
-            filtered.sortedWith(cmp)
-        }
-    }
-}
 
 @Composable
 fun FileManager(
@@ -398,7 +288,7 @@ fun FileManager(
             } else {
                 Toast.makeText(
                     ctx,
-                    tr("Klasör boş veya sıkıştırılamadı.", "Folder is empty or could not be zipped."),
+                    fmTr("Klasör boş veya sıkıştırılamadı.", "Folder is empty or could not be zipped."),
                     Toast.LENGTH_SHORT,
                 ).show()
             }
@@ -418,7 +308,7 @@ fun FileManager(
                 tick++
                 Toast.makeText(
                     ctx,
-                    tr("\"${outDir.name}\" klasörüne çıkarıldı.", "Extracted to \"${outDir.name}\"."),
+                    fmTr("\"${outDir.name}\" klasörüne çıkarıldı.", "Extracted to \"${outDir.name}\"."),
                     Toast.LENGTH_SHORT,
                 ).show()
             } else {
@@ -427,7 +317,7 @@ fun FileManager(
                 }
                 Toast.makeText(
                     ctx,
-                    tr("ZIP dosyası çıkarılamadı.", "Failed to extract ZIP archive."),
+                    fmTr("ZIP dosyası çıkarılamadı.", "Failed to extract ZIP archive."),
                     Toast.LENGTH_LONG,
                 ).show()
             }
@@ -619,7 +509,7 @@ fun FileManager(
                                 color = scheme.onPrimaryContainer,
                             )
                             Text(
-                                text = tr(
+                                text = fmTr(
                                     "Çıkarılıyor: ${extractingName.orEmpty()}",
                                     "Extracting: ${extractingName.orEmpty()}",
                                 ),
@@ -632,7 +522,6 @@ fun FileManager(
                     }
                 }
 
-                // Progressive blur kuyruğunu chip'lerin altına uzatır; sort/filter chip'lerinin arkası blur'lu kalır.
                 Spacer(Modifier.height(22.dp))
             }
         },
@@ -808,9 +697,9 @@ fun FileManager(
                                     }
                                     Text(
                                         text = if (isFiltering) {
-                                            tr("Eşleşen dosya yok", "No matching files")
+                                            fmTr("Eşleşen dosya yok", "No matching files")
                                         } else {
-                                            tr("Bu klasör boş", "This folder is empty")
+                                            fmTr("Bu klasör boş", "This folder is empty")
                                         },
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.SemiBold,
@@ -819,7 +708,7 @@ fun FileManager(
                                     )
                                     Text(
                                         text = if (isFiltering) {
-                                            tr(
+                                            fmTr(
                                                 "Arama metnini veya dosya türü filtresini temizleyip tekrar dene.",
                                                 "Try clearing your search query or file type filter.",
                                             )
@@ -1014,7 +903,7 @@ fun FileManager(
                                     Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                                         if (query.isEmpty()) {
                                             Text(
-                                                text = tr("Dosya ara…", "Search files…"),
+                                                text = fmTr("Dosya ara…", "Search files…"),
                                                 style = MaterialTheme.typography.bodyLarge,
                                                 color = scheme.onSurfaceVariant,
                                                 maxLines = 1,
@@ -1039,19 +928,19 @@ fun FileManager(
                                 ) {
                                     ToolbarPillButton(
                                         active = filter != FileFilter.All,
-                                        label = tr("Filtrele", "Filter"),
+                                        label = fmTr("Filtrele", "Filter"),
                                         icon = { tint -> FilterGlyph(18.dp, tint) },
                                         onClick = { showFilterSheet = true },
                                     )
                                     ToolbarPillButton(
                                         active = sortField != SortField.Name || !sortAsc,
-                                        label = tr("Sırala", "Sort"),
+                                        label = fmTr("Sırala", "Sort"),
                                         icon = { tint -> SortGlyph(18.dp, tint) },
                                         onClick = { showSortSheet = true },
                                     )
                                     ToolbarPillButton(
                                         active = false,
-                                        label = tr("Diğer", "Other"),
+                                        label = fmTr("Diğer", "Other"),
                                         icon = { tint -> ExternalAppsGlyph(18.dp, tint) },
                                         onClick = { showExternalSheet = true },
                                     )
@@ -1094,7 +983,7 @@ fun FileManager(
                         ) { open ->
                             Icon(
                                 imageVector = if (open) Icons.Filled.Close else Icons.Filled.Search,
-                                contentDescription = tr("Ara", "Search"),
+                                contentDescription = fmTr("Ara", "Search"),
                                 modifier = Modifier.size(24.dp),
                             )
                         }
@@ -1216,1033 +1105,5 @@ fun FileManager(
             },
             onDismiss = { renaming = null },
         )
-    }
-}
-
-private fun zipFolderToCache(ctx: Context, folder: File): Uri? {
-    if (!folder.exists() || !folder.isDirectory) return null
-    val files = folder.walkTopDown().filter { it.isFile }.toList()
-    if (files.isEmpty()) return null
-    return runCatching {
-        val outDir = File(ctx.cacheDir, "shared_zips").apply { mkdirs() }
-        val safeName = folder.name.replace(Regex("[^a-zA-Z0-9._-]+"), "_").trim('_').ifEmpty { "folder" }
-        val outFile = File(outDir, "$safeName.zip")
-        val buffer = ByteArray(65_536)
-        ZipOutputStream(FileOutputStream(outFile)).use { zos ->
-            val basePath = folder.absolutePath.trimEnd(File.separatorChar) + File.separatorChar
-            for (f in files) {
-                val rel = f.absolutePath.removePrefix(basePath).replace(File.separatorChar, '/')
-                zos.putNextEntry(ZipEntry("${folder.name}/$rel"))
-                FileInputStream(f).use { ins ->
-                    while (true) {
-                        val n = ins.read(buffer)
-                        if (n <= 0) break
-                        zos.write(buffer, 0, n)
-                    }
-                }
-                zos.closeEntry()
-            }
-        }
-        Uri.fromFile(outFile)
-    }.getOrNull()
-}
-
-@Composable
-private fun ExpressiveFolderChip(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    val scheme = MaterialTheme.colorScheme
-    val motion = MaterialTheme.motionScheme
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.92f else 1f,
-        animationSpec = spring(dampingRatio = 0.5f, stiffness = 460f),
-        label = "chipScale",
-    )
-    val corner by animateDpAsState(
-        targetValue = when {
-            pressed -> 10.dp
-            selected -> 12.dp
-            else -> 20.dp
-        },
-        animationSpec = spring(dampingRatio = 0.62f, stiffness = 420f),
-        label = "chipCorner",
-    )
-    val bg by animateColorAsState(
-        targetValue = if (selected) scheme.primaryContainer else scheme.surfaceContainerHigh,
-        animationSpec = motion.fastEffectsSpec(),
-        label = "chipBg",
-    )
-    val fg by animateColorAsState(
-        targetValue = if (selected) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
-        animationSpec = motion.fastEffectsSpec(),
-        label = "chipFg",
-    )
-    val borderCol by animateColorAsState(
-        targetValue = if (selected) Color.Transparent else scheme.outlineVariant.copy(alpha = 0.65f),
-        animationSpec = motion.fastEffectsSpec(),
-        label = "chipBorder",
-    )
-
-    Surface(
-        onClick = onClick,
-        interactionSource = interaction,
-        shape = RoundedCornerShape(corner.coerceAtLeast(0.dp)),
-        color = bg,
-        contentColor = fg,
-        border = BorderStroke(1.dp, borderCol),
-        modifier = Modifier
-            .height(36.dp)
-            .graphicsLayer { scaleX = scale; scaleY = scale },
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            if (selected) {
-                Icon(
-                    imageVector = Icons.Filled.Check,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                )
-            }
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                maxLines = 1,
-            )
-        }
-    }
-}
-
-@Composable
-private fun ExternalAppsSheet(
-    onLaunch: (Intent) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val ctx = LocalContext.current
-    val scheme = MaterialTheme.colorScheme
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-
-    val apps by produceState<List<ExternalPickerApp>?>(initialValue = null) {
-        value = withContext(Dispatchers.IO) { queryExternalPickerApps(ctx) }
-    }
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
-        containerColor = scheme.surfaceContainerLow,
-        dragHandle = { BottomSheetDefaults.DragHandle() },
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 24.dp),
-        ) {
-            Text(
-                text = tr("Başka uygulamadan seç", "Pick from another app"),
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
-            )
-            Spacer(Modifier.height(12.dp))
-
-            val list = apps
-            if (list == null) {
-                Box(Modifier.fillMaxWidth().padding(vertical = 28.dp), contentAlignment = Alignment.Center) {
-                    LoadingIndicator(Modifier.size(40.dp))
-                }
-            } else {
-                val listState = rememberLazyListState()
-                SheetScrollFadeBox(
-                    listState = listState,
-                    fadeColor = scheme.surfaceContainerLow,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 380.dp),
-                ) {
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(3.dp),
-                    ) {
-                        val total = list.size + 1
-                        itemsIndexed(list, key = { _, a -> "${a.packageName}/${a.activityName}" }) { idx, app ->
-                            val pos = when {
-                                total == 1 -> SheetSegPos.Single
-                                idx == 0 -> SheetSegPos.Top
-                                else -> SheetSegPos.Middle
-                            }
-                            SheetOptionRow(
-                                title = app.label,
-                                pos = pos,
-                                leading = {
-                                    val bmp = app.icon
-                                    if (bmp != null) {
-                                        Image(
-                                            bitmap = bmp.asImageBitmap(),
-                                            contentDescription = null,
-                                            modifier = Modifier
-                                                .size(34.dp)
-                                                .clip(RoundedCornerShape(10.dp)),
-                                        )
-                                    }
-                                },
-                                onClick = { onLaunch(app.intent) },
-                            )
-                        }
-
-                        item(key = "system_chooser_fallback") {
-                            SheetOptionRow(
-                                title = tr("Sistem Dosya Seçicisi", "System File Picker"),
-                                pos = if (list.isEmpty()) SheetSegPos.Single else SheetSegPos.Bottom,
-                                onClick = {
-                                    val fallback = Intent(Intent.ACTION_GET_CONTENT).apply {
-                                        type = "*/*"
-                                        addCategory(Intent.CATEGORY_OPENABLE)
-                                        putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-                                    }
-                                    onLaunch(Intent.createChooser(fallback, ctx.getString(R.string.action_pick_files)))
-                                },
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-private fun queryExternalPickerApps(ctx: Context): List<ExternalPickerApp> {
-    val pm = ctx.packageManager
-    val probes = listOf(
-        Intent(Intent.ACTION_GET_CONTENT).apply {
-            type = "*/*"
-            addCategory(Intent.CATEGORY_OPENABLE)
-            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-        },
-        Intent(Intent.ACTION_PICK, MediaStore.Images.Media.EXTERNAL_CONTENT_URI).apply {
-            type = "image/*"
-            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-        },
-        Intent(Intent.ACTION_GET_CONTENT).apply {
-            type = "audio/*"
-            addCategory(Intent.CATEGORY_OPENABLE)
-            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-        },
-    )
-
-    val seen = HashSet<String>()
-    val result = ArrayList<ExternalPickerApp>()
-
-    for (probe in probes) {
-        val matches = pm.queryIntentActivities(probe, PackageManager.MATCH_DEFAULT_ONLY)
-        for (ri in matches) {
-            val ai = ri.activityInfo ?: continue
-            if (ai.packageName == ctx.packageName) continue
-            if (!seen.add(ai.packageName)) continue
-
-            val label = ri.loadLabel(pm)?.toString()?.ifBlank { ai.packageName } ?: ai.packageName
-            val bmp = runCatching { pickerDrawableToBitmap(ri.loadIcon(pm), 96) }.getOrNull()
-            val targeted = Intent(probe).apply {
-                component = ComponentName(ai.packageName, ai.name)
-            }
-            result += ExternalPickerApp(
-                packageName = ai.packageName,
-                activityName = ai.name,
-                label = label,
-                icon = bmp,
-                intent = targeted,
-            )
-        }
-    }
-    return result.sortedBy { it.label.lowercase(Locale.getDefault()) }
-}
-
-private fun pickerDrawableToBitmap(drawable: Drawable, sizePx: Int): Bitmap {
-    if (drawable is BitmapDrawable && drawable.bitmap != null) {
-        return Bitmap.createScaledBitmap(drawable.bitmap, sizePx, sizePx, true)
-    }
-    val bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
-    val canvas = AndroidCanvas(bmp)
-    drawable.setBounds(0, 0, sizePx, sizePx)
-    drawable.draw(canvas)
-    return bmp
-}
-
-@Composable
-private fun SpringCircleButton(
-    onClick: () -> Unit,
-    containerColor: Color,
-    contentColor: Color,
-    border: BorderStroke? = null,
-    size: Dp = 56.dp,
-    content: @Composable () -> Unit,
-) {
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.85f else 1f,
-        animationSpec = spring(dampingRatio = 0.40f, stiffness = 420f),
-        label = "circleBtnScale",
-    )
-    val corner by animateDpAsState(
-        targetValue = if (pressed) 16.dp else size / 2,
-        animationSpec = spring(dampingRatio = 0.45f, stiffness = 420f),
-        label = "circleBtnCorner",
-    )
-    Surface(
-        onClick = onClick,
-        interactionSource = interaction,
-        shape = RoundedCornerShape(corner.coerceAtLeast(0.dp)),
-        color = containerColor,
-        contentColor = contentColor,
-        border = border,
-        shadowElevation = 8.dp,
-        modifier = Modifier
-            .size(size)
-            .graphicsLayer { scaleX = scale; scaleY = scale },
-    ) {
-        Box(contentAlignment = Alignment.Center) { content() }
-    }
-}
-
-@Composable
-private fun ToolbarPillButton(
-    active: Boolean,
-    label: String,
-    icon: @Composable (Color) -> Unit,
-    onClick: () -> Unit,
-) {
-    val scheme = MaterialTheme.colorScheme
-    val motion = MaterialTheme.motionScheme
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.88f else 1f,
-        animationSpec = spring(dampingRatio = 0.42f, stiffness = 440f),
-        label = "pillScale",
-    )
-    val corner by animateDpAsState(
-        targetValue = if (pressed) 14.dp else 26.dp,
-        animationSpec = spring(dampingRatio = 0.48f, stiffness = 440f),
-        label = "pillCorner",
-    )
-    val bg by animateColorAsState(
-        targetValue = if (active) scheme.secondaryContainer else Color.Transparent,
-        animationSpec = motion.fastEffectsSpec(),
-        label = "pillBg",
-    )
-    val fg by animateColorAsState(
-        targetValue = if (active) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
-        animationSpec = motion.fastEffectsSpec(),
-        label = "pillFg",
-    )
-    Surface(
-        onClick = onClick,
-        interactionSource = interaction,
-        shape = RoundedCornerShape(corner.coerceAtLeast(0.dp)),
-        color = bg,
-        contentColor = fg,
-        modifier = Modifier.graphicsLayer { scaleX = scale; scaleY = scale },
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 13.dp, vertical = 11.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            icon(fg)
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                maxLines = 1,
-            )
-        }
-    }
-}
-
-@Composable
-private fun EntryRow(
-    e: FileEntry,
-    shape: Shape,
-    isFirst: Boolean,
-    selected: Boolean,
-    prevSelected: Boolean,
-    nextSelected: Boolean,
-    selecting: Boolean,
-    onClick: () -> Unit,
-    onMenu: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val scheme = MaterialTheme.colorScheme
-    val motion = MaterialTheme.motionScheme
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-
-    val morphSpring = spring<Dp>(dampingRatio = 0.72f, stiffness = 440f)
-    val topGap by animateDpAsState(
-        targetValue = when {
-            isFirst -> 0.dp
-            selected && prevSelected -> 2.dp
-            else -> 8.dp
-        },
-        animationSpec = morphSpring,
-        label = "rowGap",
-    )
-    val topR by animateDpAsState(
-        targetValue = if (selected && prevSelected) 6.dp else 22.dp,
-        animationSpec = morphSpring,
-        label = "rowTopR",
-    )
-    val bottomR by animateDpAsState(
-        targetValue = if (selected && nextSelected) 6.dp else 22.dp,
-        animationSpec = morphSpring,
-        label = "rowBotR",
-    )
-    val pressScale by animateFloatAsState(
-        targetValue = if (pressed) 0.97f else 1f,
-        animationSpec = spring(dampingRatio = 0.45f, stiffness = 460f),
-        label = "rowPressScale",
-    )
-    val rowBg by animateColorAsState(
-        targetValue = if (selected) scheme.secondaryContainer else scheme.surfaceContainer,
-        animationSpec = motion.fastEffectsSpec(),
-        label = "rowBg",
-    )
-    val rowShape = RoundedCornerShape(
-        topStart = topR.coerceAtLeast(0.dp),
-        topEnd = topR.coerceAtLeast(0.dp),
-        bottomStart = bottomR.coerceAtLeast(0.dp),
-        bottomEnd = bottomR.coerceAtLeast(0.dp),
-    )
-
-    Surface(
-        shape = rowShape,
-        color = rowBg,
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(top = topGap.coerceAtLeast(0.dp))
-            .graphicsLayer { scaleX = pressScale; scaleY = pressScale }
-            .clip(rowShape)
-            .clickable(
-                interactionSource = interaction,
-                indication = null,
-                onClick = onClick,
-            ),
-    ) {
-        Row(
-            Modifier.padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            FileAvatar(e, shape, selected)
-            Column(Modifier.weight(1f)) {
-                Text(
-                    text = e.name,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = if (e.isDir) stringResource(R.string.file_folder) else FileStore.sizeText(e.size),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = scheme.onSurfaceVariant,
-                )
-            }
-            if (!selecting) {
-                IconButton(onClick = onMenu) {
-                    Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.cd_menu))
-                }
-            } else {
-                Spacer(Modifier.size(12.dp))
-            }
-        }
-    }
-}
-
-@Composable
-private fun FileAvatar(e: FileEntry, shape: Shape, selected: Boolean) {
-    val ctx = LocalContext.current
-    val scheme = MaterialTheme.colorScheme
-    val motion = MaterialTheme.motionScheme
-    val uri = remember(e.file.path) { Uri.fromFile(e.file) }
-    val thumb by produceState<Bitmap?>(
-        initialValue = if (e.isDir) null else Thumbs.cached(uri, 128),
-        e.file.path,
-    ) {
-        if (!e.isDir && value == null) {
-            delay(100)
-            value = Thumbs.loadAsync(ctx, uri, e.name, 128)
-        }
-    }
-    val container by animateColorAsState(
-        targetValue = when {
-            selected -> scheme.primary
-            e.isDir -> scheme.tertiaryContainer
-            else -> scheme.primaryContainer
-        },
-        animationSpec = motion.fastEffectsSpec(),
-        label = "avatarBg",
-    )
-    val onContainer = if (e.isDir) scheme.onTertiaryContainer else scheme.onPrimaryContainer
-    val checkScale by animateFloatAsState(
-        targetValue = if (selected) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.45f, stiffness = 420f),
-        label = "checkPop",
-    )
-
-    Box(
-        Modifier
-            .size(48.dp)
-            .clip(shape)
-            .background(container),
-        contentAlignment = Alignment.Center,
-    ) {
-        val bmp = thumb
-        if (selected) {
-            Icon(
-                imageVector = Icons.Filled.Check,
-                contentDescription = null,
-                tint = scheme.onPrimary,
-                modifier = Modifier.graphicsLayer { scaleX = checkScale; scaleY = checkScale },
-            )
-        } else if (bmp != null) {
-            Image(bmp.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        } else if (e.isDir) {
-            FolderGlyph(26.dp, onContainer)
-        } else {
-            Text(
-                e.name.substringAfterLast('.', "?").take(4).uppercase(),
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Bold,
-                color = onContainer,
-            )
-        }
-    }
-}
-
-private fun segShape(pos: SheetSegPos): RoundedCornerShape = when (pos) {
-    SheetSegPos.Single -> RoundedCornerShape(22.dp)
-    SheetSegPos.Top -> RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 6.dp, bottomEnd = 6.dp)
-    SheetSegPos.Middle -> RoundedCornerShape(6.dp)
-    SheetSegPos.Bottom -> RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomStart = 22.dp, bottomEnd = 22.dp)
-}
-
-@Composable
-private fun SheetOptionRow(
-    title: String,
-    pos: SheetSegPos,
-    subtitle: String? = null,
-    selected: Boolean = false,
-    destructive: Boolean = false,
-    leading: (@Composable () -> Unit)? = null,
-    trailing: (@Composable () -> Unit)? = null,
-    onClick: () -> Unit,
-) {
-    val scheme = MaterialTheme.colorScheme
-    val shape = segShape(pos)
-    val bg = when {
-        destructive -> scheme.errorContainer.copy(alpha = 0.55f)
-        selected -> scheme.secondaryContainer
-        else -> scheme.surfaceContainerHigh
-    }
-    val fg = when {
-        destructive -> scheme.onErrorContainer
-        selected -> scheme.onSecondaryContainer
-        else -> scheme.onSurface
-    }
-    Surface(
-        shape = shape,
-        color = bg,
-        contentColor = fg,
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .clickable(onClick = onClick),
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            if (leading != null) leading()
-            Column(Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (subtitle != null) {
-                    Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = fg.copy(alpha = 0.72f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-            if (trailing != null) {
-                trailing()
-            } else if (selected) {
-                Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(20.dp))
-            }
-        }
-    }
-}
-
-@Composable
-private fun FileActionSheet(
-    e: FileEntry,
-    onOpen: () -> Unit,
-    onExtractZip: () -> Unit,
-    onShare: () -> Unit,
-    onSend: () -> Unit,
-    onRename: () -> Unit,
-    onDelete: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val scheme = MaterialTheme.colorScheme
-    val isPkg = FileActions.isInstallable(e.name) || ApkBundleInstaller.isBundle(e.name)
-    val isZip = !e.isDir && e.name.endsWith(".zip", ignoreCase = true)
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
-        containerColor = scheme.surfaceContainerLow,
-        dragHandle = { BottomSheetDefaults.DragHandle() },
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 24.dp),
-        ) {
-            Text(
-                text = e.name,
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 4.dp),
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = if (e.isDir) stringResource(R.string.file_folder) else FileStore.sizeText(e.size),
-                style = MaterialTheme.typography.bodySmall,
-                color = scheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 4.dp),
-            )
-            Spacer(Modifier.height(16.dp))
-
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                if (!e.isDir) {
-                    SheetOptionRow(
-                        title = stringResource(R.string.action_send_kshare),
-                        pos = SheetSegPos.Top,
-                        selected = true,
-                        trailing = { Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(20.dp)) },
-                        onClick = onSend,
-                    )
-                    if (isZip) {
-                        SheetOptionRow(
-                            title = tr("Buraya çıkar (ZIP)", "Extract here (ZIP)"),
-                            pos = SheetSegPos.Middle,
-                            trailing = { FolderGlyph(20.dp, LocalContentColor.current) },
-                            onClick = onExtractZip,
-                        )
-                    }
-                    SheetOptionRow(
-                        title = stringResource(if (isPkg) R.string.action_install else R.string.action_open),
-                        pos = SheetSegPos.Middle,
-                        onClick = onOpen,
-                    )
-                    SheetOptionRow(
-                        title = stringResource(R.string.action_share),
-                        pos = SheetSegPos.Middle,
-                        trailing = { Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(20.dp)) },
-                        onClick = onShare,
-                    )
-                    SheetOptionRow(
-                        title = stringResource(R.string.action_rename),
-                        pos = SheetSegPos.Middle,
-                        trailing = { Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(20.dp)) },
-                        onClick = onRename,
-                    )
-                    SheetOptionRow(
-                        title = stringResource(R.string.action_delete),
-                        pos = SheetSegPos.Bottom,
-                        destructive = true,
-                        trailing = { Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(20.dp)) },
-                        onClick = onDelete,
-                    )
-                } else {
-                    SheetOptionRow(
-                        title = tr("ZIP olarak K-Share ile gönder", "Send folder as ZIP"),
-                        pos = SheetSegPos.Top,
-                        selected = true,
-                        trailing = { Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(20.dp)) },
-                        onClick = onSend,
-                    )
-                    SheetOptionRow(
-                        title = stringResource(R.string.action_rename),
-                        pos = SheetSegPos.Middle,
-                        trailing = { Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(20.dp)) },
-                        onClick = onRename,
-                    )
-                    SheetOptionRow(
-                        title = stringResource(R.string.action_delete),
-                        pos = SheetSegPos.Bottom,
-                        destructive = true,
-                        trailing = { Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(20.dp)) },
-                        onClick = onDelete,
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun FilterSheet(
-    current: FileFilter,
-    onSelect: (FileFilter) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val scheme = MaterialTheme.colorScheme
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val all = FileFilter.entries
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
-        containerColor = scheme.surfaceContainerLow,
-        dragHandle = { BottomSheetDefaults.DragHandle() },
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 24.dp),
-        ) {
-            Text(
-                text = tr("Dosya türüne göre filtrele", "Filter by file type"),
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
-            )
-            Spacer(Modifier.height(12.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                all.forEachIndexed { idx, f ->
-                    val pos = when (idx) {
-                        0 -> SheetSegPos.Top
-                        all.lastIndex -> SheetSegPos.Bottom
-                        else -> SheetSegPos.Middle
-                    }
-                    SheetOptionRow(
-                        title = f.label(),
-                        pos = pos,
-                        selected = f == current,
-                        onClick = { onSelect(f) },
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SortSheet(
-    field: SortField,
-    ascending: Boolean,
-    onApply: (SortField, Boolean) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val scheme = MaterialTheme.colorScheme
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var selField by remember { mutableStateOf(field) }
-    var selAsc by remember { mutableStateOf(ascending) }
-    val all = SortField.entries
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
-        containerColor = scheme.surfaceContainerLow,
-        dragHandle = { BottomSheetDefaults.DragHandle() },
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 24.dp),
-        ) {
-            Text(
-                text = tr("Sıralama", "Sort by"),
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
-            )
-            Spacer(Modifier.height(12.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                all.forEachIndexed { idx, f ->
-                    val pos = when (idx) {
-                        0 -> SheetSegPos.Top
-                        all.lastIndex -> SheetSegPos.Bottom
-                        else -> SheetSegPos.Middle
-                    }
-                    SheetOptionRow(
-                        title = f.label(),
-                        pos = pos,
-                        selected = f == selField,
-                        onClick = { selField = f },
-                    )
-                }
-            }
-            Spacer(Modifier.height(14.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                FilterChip(
-                    selected = selAsc,
-                    onClick = { selAsc = true },
-                    label = { Text(tr("Artan (A→Z / Küçük)", "Ascending")) },
-                    modifier = Modifier.weight(1f),
-                )
-                FilterChip(
-                    selected = !selAsc,
-                    onClick = { selAsc = false },
-                    label = { Text(tr("Azalan (Z→A / Yeni)", "Descending")) },
-                    modifier = Modifier.weight(1f),
-                )
-            }
-            Spacer(Modifier.height(18.dp))
-            Button(
-                onClick = { onApply(selField, selAsc) },
-                shape = CircleShape,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(52.dp),
-            ) {
-                Text(tr("Uygula", "Apply"), fontWeight = FontWeight.SemiBold)
-            }
-        }
-    }
-}
-
-@Composable
-private fun RenameSheet(
-    entry: FileEntry,
-    onSave: (String) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val scheme = MaterialTheme.colorScheme
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var text by remember(entry) { mutableStateOf(entry.name) }
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
-        containerColor = scheme.surfaceContainerLow,
-        dragHandle = { BottomSheetDefaults.DragHandle() },
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .imePadding()
-                .navigationBarsPadding()
-                .padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 24.dp),
-        ) {
-            Text(
-                text = stringResource(R.string.action_rename),
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Spacer(Modifier.height(14.dp))
-            OutlinedTextField(
-                value = text,
-                onValueChange = { text = it },
-                singleLine = true,
-                shape = RoundedCornerShape(20.dp),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(Modifier.height(20.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                FilledTonalButton(
-                    onClick = onDismiss,
-                    shape = CircleShape,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(52.dp),
-                ) {
-                    Text(stringResource(R.string.action_cancel), fontWeight = FontWeight.SemiBold)
-                }
-                Button(
-                    onClick = { onSave(text.trim()) },
-                    enabled = text.trim().isNotEmpty(),
-                    shape = CircleShape,
-                    modifier = Modifier
-                        .weight(1.3f)
-                        .height(52.dp),
-                ) {
-                    Text(stringResource(R.string.action_save), fontWeight = FontWeight.SemiBold)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun DeleteConfirmSheet(
-    items: List<FileEntry>,
-    onConfirm: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val scheme = MaterialTheme.colorScheme
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
-        containerColor = scheme.surfaceContainerLow,
-        dragHandle = { BottomSheetDefaults.DragHandle() },
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 24.dp),
-        ) {
-            Text(
-                text = if (items.size == 1) stringResource(R.string.delete_confirm_single)
-                else stringResource(R.string.delete_confirm_multi, items.size),
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = if (items.size == 1) items[0].name else stringResource(R.string.delete_confirm_multi_body),
-                style = MaterialTheme.typography.bodyMedium,
-                color = scheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(22.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                FilledTonalButton(
-                    onClick = onDismiss,
-                    shape = CircleShape,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(52.dp),
-                ) {
-                    Text(stringResource(R.string.action_cancel), fontWeight = FontWeight.SemiBold)
-                }
-                Button(
-                    onClick = onConfirm,
-                    shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = scheme.error,
-                        contentColor = scheme.onError,
-                    ),
-                    modifier = Modifier
-                        .weight(1.3f)
-                        .height(52.dp),
-                ) {
-                    Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(stringResource(R.string.action_delete), fontWeight = FontWeight.SemiBold)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun FolderGlyph(glyphSize: Dp, color: Color) {
-    Canvas(Modifier.size(glyphSize)) {
-        val w = size.width
-        val h = size.height
-        val r = CornerRadius(w * 0.09f, w * 0.09f)
-        drawRoundRect(color, Offset(w * 0.06f, h * 0.18f), Size(w * 0.42f, h * 0.30f), r)
-        drawRoundRect(color, Offset(w * 0.06f, h * 0.30f), Size(w * 0.88f, h * 0.54f), r)
-    }
-}
-
-@Composable
-private fun FilterGlyph(glyphSize: Dp, color: Color) {
-    Canvas(Modifier.size(glyphSize)) {
-        val w = size.width
-        val h = size.height
-        val sw = w * 0.11f
-        drawLine(color, Offset(w * 0.14f, h * 0.28f), Offset(w * 0.86f, h * 0.28f), sw, StrokeCap.Round)
-        drawLine(color, Offset(w * 0.26f, h * 0.52f), Offset(w * 0.74f, h * 0.52f), sw, StrokeCap.Round)
-        drawLine(color, Offset(w * 0.40f, h * 0.76f), Offset(w * 0.60f, h * 0.76f), sw, StrokeCap.Round)
-    }
-}
-
-@Composable
-private fun SortGlyph(glyphSize: Dp, color: Color) {
-    Canvas(Modifier.size(glyphSize)) {
-        val w = size.width
-        val h = size.height
-        val sw = w * 0.105f
-        val st = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        drawLine(color, Offset(w * 0.32f, h * 0.78f), Offset(w * 0.32f, h * 0.22f), sw, StrokeCap.Round)
-        drawPath(
-            Path().apply {
-                moveTo(w * 0.16f, h * 0.38f)
-                lineTo(w * 0.32f, h * 0.22f)
-                lineTo(w * 0.48f, h * 0.38f)
-            },
-            color,
-            style = st,
-        )
-        drawLine(color, Offset(w * 0.68f, h * 0.22f), Offset(w * 0.68f, h * 0.78f), sw, StrokeCap.Round)
-        drawPath(
-            Path().apply {
-                moveTo(w * 0.52f, h * 0.62f)
-                lineTo(w * 0.68f, h * 0.78f)
-                lineTo(w * 0.84f, h * 0.62f)
-            },
-            color,
-            style = st,
-        )
-    }
-}
-
-@Composable
-private fun ExternalAppsGlyph(glyphSize: Dp, color: Color) {
-    Canvas(Modifier.size(glyphSize)) {
-        val w = size.width
-        val h = size.height
-        val cell = w * 0.34f
-        val r = CornerRadius(w * 0.08f, w * 0.08f)
-        drawRoundRect(color, Offset(w * 0.12f, h * 0.12f), Size(cell, cell), r)
-        drawRoundRect(color, Offset(w * 0.54f, h * 0.12f), Size(cell, cell), r)
-        drawRoundRect(color, Offset(w * 0.12f, h * 0.54f), Size(cell, cell), r)
-        drawRoundRect(color, Offset(w * 0.54f, h * 0.54f), Size(cell, cell), r)
     }
 }
