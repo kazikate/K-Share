@@ -75,7 +75,7 @@ internal fun buildWebShareHtml(httpsEnabled: Boolean): String {
     val uploadErrMsg = if (isTr) "Yükleme tamamlanamadı, tekrar dene." else "Upload failed, please try again."
     val textDoneMsg = if (isTr) "Metin cihaza gönderildi!" else "Text sent to device!"
     val pinTitle = if (isTr) "PIN Gerekli" else "PIN Required"
-    val pinHint = if (isTr) "Cihaz ekranındaki 4 haneli PIN kodunu gir" else "Enter the 4-digit PIN shown on the device"
+    val pinHint = if (isTr) "Cihaz ekranındaki 6 haneli PIN kodunu gir" else "Enter the 6-digit PIN shown on the device"
     val pinBtn = if (isTr) "Giriş" else "Unlock"
     val pinWrong = if (isTr) "PIN hatalı, tekrar dene." else "Incorrect PIN, try again."
     val pinLocked = if (isTr) "Çok fazla hatalı deneme. 30 saniye bekle." else "Too many attempts. Wait 30 seconds."
@@ -749,8 +749,8 @@ internal fun buildWebShareHtml(httpsEnabled: Boolean): String {
 
   .pin-in {
     text-align: center;
-    font-size: 22px !important;
-    letter-spacing: 8px;
+    font-size: 20px !important;
+    letter-spacing: 6px;
     font-weight: 700;
   }
 
@@ -901,7 +901,7 @@ internal fun buildWebShareHtml(httpsEnabled: Boolean): String {
       </div>
       <div style="color:var(--muted);font-size:13px;line-height:1.45;padding:0 6px">$pinHint</div>
       <div class="txt-box">
-        <input type="tel" maxlength="4" id="pinInput" class="pin-in" placeholder="••••" autocomplete="one-time-code">
+        <input type="tel" inputmode="numeric" maxlength="6" id="pinInput" class="pin-in" placeholder="••••••" autocomplete="one-time-code">
         <button class="btn" id="pinBtn" type="button">$pinBtn</button>
       </div>
       <div class="err-msg" id="pinErr"></div>
