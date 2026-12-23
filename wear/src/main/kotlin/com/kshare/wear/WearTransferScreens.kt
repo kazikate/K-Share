@@ -1,7 +1,9 @@
 package com.kshare.wear
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
+import android.provider.MediaStore
 import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.widget.Toast
@@ -515,20 +517,20 @@ private fun TransformingLazyColumnItemScope.FilePill(
                 val savedFile = if (t.sending) {
                     rawUri?.takeIf { it.scheme == "file" }?.path?.let { File(it) }?.takeIf { it.exists() }
                 } else {
-                    File(FileBrowser.root, "Download/K-Share/${t.name}").takeIf { it.exists() }
+                    resolveReceivedFile(ctx, rawUri, t.name)
                 }
                 val parsedUri = if (t.sending) rawUri?.takeIf { it.scheme != "file" } else rawUri
                 when {
                     FileActions.isInstallable(t.name) -> {
                         if (savedFile != null) {
-                            onInstall(InstallSource(name = t.name, file = savedFile))
+                            onInstall(InstallSource(name = savedFile.name, file = savedFile))
                         } else if (parsedUri != null) {
                             onInstall(InstallSource(name = t.name, uri = parsedUri))
                         }
                     }
                     isWearTextFile(t.name) -> {
                         if (savedFile != null) {
-                            onPreviewText(WearTextSource(name = t.name, file = savedFile))
+                            onPreviewText(WearTextSource(name = savedFile.name, file = savedFile))
                         } else if (parsedUri != null) {
                             onPreviewText(WearTextSource(name = t.name, uri = parsedUri))
                         }
@@ -616,7 +618,7 @@ private fun TransferView(
                 val landed = if (it.sending) {
                     rawState.stage == Stage.Done
                 } else {
-                    it.total > 0 && File(FileBrowser.root, "Download/K-Share/${it.name}").exists()
+                    it.total > 0 && resolveReceivedFile(ctx, it.uri?.let(Uri::parse), it.name) != null
                 }
                 if (!it.finished && landed) it.copy(finished = true, done = it.total) else it
             },
@@ -689,4 +691,39 @@ private fun TransferView(
             exit = fadeOut() + scaleOut(targetScale = 0.3f),
         ) { CancelFab(onClick = onCancel) }
     }
+}
+
+private fun resolveReceivedFile(ctx: Context, rawUri: Uri?, fallbackName: String): File? {
+    if (rawUri != null) {
+        if (rawUri.scheme == "file") {
+            val f = rawUri.path?.let { File(it) }
+            if (f != null && f.exists() && f.length() > 0L) return f
+        } else if (rawUri.scheme == "content") {
+            runCatching {
+                ctx.contentResolver.query(
+                    rawUri,
+                    arrayOf(
+                        MediaStore.MediaColumns.DISPLAY_NAME,
+                        MediaStore.MediaColumns.RELATIVE_PATH,
+                    ),
+                    null,
+                    null,
+                    null,
+                )?.use { c ->
+                    if (c.moveToFirst()) {
+                        val nameIdx = c.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)
+                        val pathIdx = c.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH)
+                        val actualName = if (nameIdx >= 0) c.getString(nameIdx) else null
+                        val relPath = if (pathIdx >= 0) c.getString(pathIdx) else null
+                        if (!actualName.isNullOrBlank()) {
+                            val dir = relPath?.trim('/')?.ifEmpty { null } ?: "Download/K-Share"
+                            val resolved = File(FileBrowser.root, "$dir/$actualName")
+                            if (resolved.exists() && resolved.length() > 0L) return resolved
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return File(FileBrowser.root, "Download/K-Share/$fallbackName").takeIf { it.exists() && it.length() > 0L }
 }
