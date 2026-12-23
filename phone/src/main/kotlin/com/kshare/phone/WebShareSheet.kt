@@ -644,9 +644,9 @@ fun WebShareSheet(
                             )
                             Text(
                                 text = if (state.pinEnabled && state.pinCode != null) {
-                                    wsTr("4 haneli PIN: ${state.pinCode}", "4-digit PIN: ${state.pinCode}")
+                                    wsTr("6 haneli PIN: ${state.pinCode}", "6-digit PIN: ${state.pinCode}")
                                 } else {
-                                    wsTr("Ortak Wi-Fi ağları için 4 haneli şifre", "4-digit code for shared Wi-Fi")
+                                    wsTr("Ortak Wi-Fi ağları için 6 haneli şifre", "6-digit code for shared Wi-Fi")
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = if (state.pinEnabled) scheme.primary else scheme.onSurfaceVariant,
