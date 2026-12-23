@@ -311,7 +311,14 @@ object ApkBundleInstaller {
             ?: return@withContext instTr("Paket okunamadı veya geçerli APK bulunamadı.", "Could not read package or no APK found.")
 
         val installer = ctx.packageManager.packageInstaller
-        val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
+        val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
+            if (Build.VERSION.SDK_INT >= 31) {
+                setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+            }
+            if (Build.VERSION.SDK_INT >= 34) {
+                setRequestUpdateOwnership(true)
+            }
+        }
         var session: PackageInstaller.Session? = null
         var sessionId = -1
 
