@@ -35,6 +35,27 @@ class ZipSafetyTest {
         return out.toByteArray()
     }
 
+    private fun buildZeroBombZip(entryName: String, uncompressedBytes: Int, extraEntry: Pair<String, ByteArray>? = null): ByteArray {
+        val out = ByteArrayOutputStream()
+        val chunk = ByteArray(64 * 1024)
+        ZipOutputStream(out).use { zos ->
+            if (extraEntry != null) {
+                zos.putNextEntry(ZipEntry(extraEntry.first))
+                zos.write(extraEntry.second)
+                zos.closeEntry()
+            }
+            zos.putNextEntry(ZipEntry(entryName))
+            var remaining = uncompressedBytes
+            while (remaining > 0) {
+                val n = minOf(chunk.size, remaining)
+                zos.write(chunk, 0, n)
+                remaining -= n
+            }
+            zos.closeEntry()
+        }
+        return out.toByteArray()
+    }
+
     @Test
     fun extractZipHereExtractsValidFiles() {
         val zipFile = File(tempFolder.root, "sample.zip")
@@ -63,6 +84,17 @@ class ZipSafetyTest {
         assertNull(outDir)
         assertFalse(File(tempFolder.root, "escaped.txt").exists())
         assertFalse(File(sub, "escaped.txt").exists())
+    }
+
+    @Test
+    fun extractZipHereBlocksHighCompressionRatioBomb() {
+        val zipFile = File(tempFolder.root, "bomb.zip")
+        val bytes = buildZeroBombZip("bomb.bin", uncompressedBytes = 12 * 1024 * 1024)
+        FileOutputStream(zipFile).use { it.write(bytes) }
+
+        val outDir = ZipSafety.extractZipHere(zipFile)
+        assertNull(outDir)
+        assertFalse(File(tempFolder.root, "bomb").exists())
     }
 
     @Test
@@ -102,6 +134,39 @@ class ZipSafetyTest {
 
         assertThrows(IOException::class.java) {
             ZipSafety.extractApkBundle(ByteArrayInputStream(bytes), dest)
+        }
+    }
+
+    @Test
+    fun extractApkBundleBlocksNonApkZipBomb() {
+        val bytes = buildZeroBombZip(
+            entryName = "assets/dummy.bin",
+            uncompressedBytes = 12 * 1024 * 1024,
+            extraEntry = "base.apk" to "apk".toByteArray(),
+        )
+        val dest = tempFolder.newFolder("bundle_non_apk_bomb")
+
+        assertThrows(IOException::class.java) {
+            ZipSafety.extractApkBundle(ByteArrayInputStream(bytes), dest)
+        }
+    }
+
+    @Test
+    fun extractApkBundleEnforcesMaxTotalBytesAcrossNonApkEntries() {
+        val bytes = buildZipBytes(
+            listOf(
+                "assets/filler.dat" to ByteArray(3000) { (it % 251).toByte() },
+                "base.apk" to ByteArray(500) { 1 },
+            ),
+        )
+        val dest = tempFolder.newFolder("bundle_total_limit")
+
+        assertThrows(IOException::class.java) {
+            ZipSafety.extractApkBundle(
+                rawStream = ByteArrayInputStream(bytes),
+                destDir = dest,
+                maxTotalBytes = 2048L,
+            )
         }
     }
 
