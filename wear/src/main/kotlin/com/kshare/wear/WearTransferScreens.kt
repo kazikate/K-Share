@@ -1,0 +1,692 @@
+package com.kshare.wear
+
+import android.graphics.Bitmap
+import android.net.Uri
+import android.view.HapticFeedbackConstants
+import android.view.KeyEvent
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.rotary.onRotaryScrollEvent
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.wear.compose.foundation.lazy.TransformingLazyColumnItemScope
+import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
+import androidx.wear.compose.material3.Button
+import androidx.wear.compose.material3.ButtonDefaults
+import androidx.wear.compose.material3.Icon
+import androidx.wear.compose.material3.MaterialTheme
+import androidx.wear.compose.material3.SurfaceTransformation
+import androidx.wear.compose.material3.Text
+import androidx.wear.compose.material3.lazy.TransformationSpec
+import androidx.wear.compose.material3.lazy.transformedHeight
+import com.kshare.core.FileActions
+import com.kshare.core.FileBrowser
+import com.kshare.core.FileStore
+import com.kshare.core.IncomingRequest
+import com.kshare.core.InstallSource
+import com.kshare.core.Peer
+import com.kshare.core.ShareState
+import com.kshare.core.Stage
+import com.kshare.core.Thumbs
+import com.kshare.core.TransferItem
+import java.io.File
+import kotlin.math.abs
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+@Composable
+internal fun PeersScreen(
+    state: ShareState,
+    onPick: (Peer) -> Unit,
+    onQr: () -> Unit,
+    onRetry: () -> Unit,
+    onDone: () -> Unit,
+    onCancel: () -> Unit,
+    onBack: () -> Unit,
+) {
+    var chosen by remember { mutableStateOf<Peer?>(null) }
+    var timedOut by remember { mutableStateOf(false) }
+    var searchKey by remember { mutableIntStateOf(0) }
+    val latest by rememberUpdatedState(state)
+
+    LaunchedEffect(searchKey) {
+        timedOut = false
+        delay(10_000)
+        if (latest.peers.isEmpty()) timedOut = true
+    }
+
+    val phase = when {
+        state.stage == Stage.Done -> WPhase.Done
+        state.stage == Stage.Connecting -> WPhase.Connecting
+        state.stage == Stage.Transferring ->
+            if (state.transfers.isEmpty()) WPhase.Connecting else WPhase.Sending
+        state.peers.isNotEmpty() -> WPhase.Found
+        timedOut -> WPhase.NotFound
+        else -> WPhase.Searching
+    }
+
+    LaunchedEffect(state.error, phase) {
+        if (state.error == null && phase == WPhase.Found && chosen != null) {
+            chosen = null
+        }
+    }
+    val holdingError = state.error != null && chosen != null && phase == WPhase.Found
+    val isMultiFound = phase == WPhase.Found && state.peers.size > 1 && !holdingError
+
+    var lastMultiPeers by remember { mutableStateOf(state.peers) }
+    if (state.peers.size > 1) lastMultiPeers = state.peers
+
+    AnimatedContent(
+        targetState = isMultiFound,
+        transitionSpec = {
+            (fadeIn(tween(240, delayMillis = 80)) +
+                scaleIn(
+                    animationSpec = spring(dampingRatio = 0.58f, stiffness = 360f),
+                    initialScale = 0.72f,
+                )) togetherWith
+                (fadeOut(tween(150)) +
+                    scaleOut(
+                        animationSpec = spring(dampingRatio = 0.8f, stiffness = 420f),
+                        targetScale = 0.65f,
+                    ))
+        },
+        label = "peersSwitch",
+    ) { multi ->
+        if (multi) {
+            MultiPeerPager(
+                peers = if (state.peers.size > 1) state.peers else lastMultiPeers,
+                onPick = { p -> chosen = p; onPick(p) },
+                onBack = onBack,
+            )
+        } else {
+            WearPeerStage(
+                phase = phase,
+                peerName = (chosen ?: state.peers.firstOrNull())?.name,
+                progress = state.overall,
+                slow = state.isSlow && phase == WPhase.Sending,
+                error = state.error,
+                verificationCode = state.outgoingCode,
+                onQr = onQr,
+                onTap = { (chosen ?: state.peers.firstOrNull())?.let { chosen = it; onPick(it) } },
+                onRetry = { chosen = null; searchKey++; onRetry() },
+                onDone = onDone,
+                onCancel = { chosen = null; searchKey++; onCancel() },
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun MultiPeerPager(
+    peers: List<Peer>,
+    onPick: (Peer) -> Unit,
+    onBack: () -> Unit,
+) {
+    val view = LocalView.current
+    val scope = rememberCoroutineScope()
+    val focusRequester = remember { FocusRequester() }
+    val pagerState = rememberPagerState(pageCount = { peers.size })
+    val stepPx = with(LocalDensity.current) { 32.dp.toPx() }
+    var rotaryAccum by remember { mutableFloatStateOf(0f) }
+    var lastRotaryMs by remember { mutableLongStateOf(0L) }
+
+    BackHandler(onBack = onBack)
+
+    LaunchedEffect(Unit) {
+        runCatching { focusRequester.requestFocus() }
+    }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .onPreviewKeyEvent { ev ->
+                val native = ev.nativeKeyEvent
+                if (native.keyCode == KeyEvent.KEYCODE_BACK) {
+                    if (native.action == KeyEvent.ACTION_UP && !native.isCanceled) {
+                        onBack()
+                    }
+                    true
+                } else {
+                    false
+                }
+            }
+            .onRotaryScrollEvent { ev ->
+                val now = System.currentTimeMillis()
+                if (now - lastRotaryMs > 280L ||
+                    (rotaryAccum != 0f && ev.verticalScrollPixels * rotaryAccum < 0f)
+                ) {
+                    rotaryAccum = 0f
+                }
+                lastRotaryMs = now
+                rotaryAccum += ev.verticalScrollPixels
+                if (abs(rotaryAccum) >= stepPx) {
+                    val dir = if (rotaryAccum > 0f) 1 else -1
+                    rotaryAccum = 0f
+                    val target = (pagerState.targetPage + dir)
+                        .coerceIn(0, (peers.size - 1).coerceAtLeast(0))
+                    if (target != pagerState.targetPage) {
+                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        scope.launch {
+                            pagerState.animateScrollToPage(
+                                page = target,
+                                animationSpec = spring(dampingRatio = 0.75f, stiffness = 380f),
+                            )
+                        }
+                    }
+                }
+                true
+            }
+            .focusRequester(focusRequester)
+            .focusable(),
+    ) {
+        HorizontalPager(
+            state = pagerState,
+            modifier = Modifier.fillMaxSize(),
+            key = { idx -> peers.getOrNull(idx)?.id ?: idx },
+        ) { page ->
+            val peer = peers.getOrNull(page) ?: return@HorizontalPager
+            val pageOffset = (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
+            val dist = abs(pageOffset).coerceIn(0f, 1f)
+            val scale = 1f - dist * 0.24f
+            val alpha = 1f - dist * 0.55f
+
+            PeerPagerTile(
+                peer = peer,
+                modifier = Modifier.graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                    this.alpha = alpha
+                },
+                onClick = { onPick(peer) },
+            )
+        }
+
+        Text(
+            text = stringResource(R.string.pick_device),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.primary,
+            maxLines = 1,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 18.dp),
+        )
+
+        CurvedPageIndicator(
+            count = peers.size,
+            currentPosition = { pagerState.currentPage + pagerState.currentPageOffsetFraction },
+        )
+    }
+}
+
+@Composable
+private fun PeerPagerTile(
+    peer: Peer,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val spinTransition = rememberInfiniteTransition(label = "peerBadgeSpin")
+    val spin by spinTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(durationMillis = 20_000, easing = LinearEasing)),
+        label = "spin",
+    )
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 22.dp, bottom = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Box(Modifier.size(96.dp), contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { rotationZ = spin }
+                        .clip(PolygonShape(badgePolygon))
+                        .background(scheme.primaryContainer),
+                )
+                if (peer.isWatch) {
+                    PeerWatchGlyph(74.dp, scheme.onPrimaryContainer, scheme.primaryContainer)
+                } else {
+                    PeerPhoneGlyph(60.dp, scheme.onPrimaryContainer, scheme.primaryContainer)
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = peer.name,
+                style = MaterialTheme.typography.bodyMedium,
+                color = scheme.onSurface,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+internal fun ReceiveScreen(
+    state: ShareState,
+    name: String,
+    onAccept: () -> Unit,
+    onDecline: () -> Unit,
+    onCancel: () -> Unit,
+    onInstall: (InstallSource) -> Unit,
+    onPreviewText: (WearTextSource) -> Unit,
+) {
+    val inc = state.incoming
+    val hasTransfers = state.transfers.isNotEmpty()
+    val connecting = state.stage == Stage.Transferring && !hasTransfers && inc == null
+    Box(Modifier.fillMaxSize()) {
+        Pop(
+            visible = !hasTransfers,
+            enter = fadeIn(),
+            exit = fadeOut(tween(250)) + scaleOut(animationSpec = tween(350), targetScale = 0.3f),
+        ) {
+            HeroListScreen(
+                icon = {
+                    Box(Modifier.size(150.dp), contentAlignment = Alignment.Center) {
+                        ExpressiveLoader(Modifier.size(120.dp))
+                    }
+                },
+                text = { ReceiveText(name, inc, connecting, state.error) },
+                wifiEnabled = !connecting,
+                dock = inc != null,
+                compact = connecting || (state.error != null && inc == null),
+                onCancel = if (connecting) onCancel else null,
+                overlay = { IncomingButtons(inc, onAccept, onDecline) },
+            )
+        }
+        Pop(
+            visible = hasTransfers,
+            enter = fadeIn(tween(350, delayMillis = 150)) +
+                scaleIn(animationSpec = tween(350, delayMillis = 150), initialScale = 0.85f),
+            exit = fadeOut(),
+        ) {
+            TransferView(
+                live = state,
+                onCancel = onCancel,
+                onInstall = onInstall,
+                onPreviewText = onPreviewText,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ReceiveText(name: String, inc: IncomingRequest?, connecting: Boolean, error: String?) {
+    AnimatedContent(
+        targetState = inc,
+        transitionSpec = {
+            (fadeIn(tween(260, delayMillis = 120)) + slideInVertically(tween(300)) { it / 4 }) togetherWith
+                (fadeOut(tween(140)) + slideOutVertically(tween(200)) { -it / 4 })
+        },
+        label = "recvText",
+    ) { i ->
+        if (i == null) {
+            Column(
+                Modifier.padding(horizontal = 28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    if (connecting) stringResource(R.string.connecting) else stringResource(R.string.visible_as, name),
+                    textAlign = TextAlign.Center,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (error != null && !connecting) {
+                    Text(
+                        error,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                    )
+                }
+            }
+        } else {
+            Column(
+                Modifier.padding(horizontal = 26.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    stringResource(R.string.incoming_title, i.name),
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Text(stringResource(R.string.incoming_code, i.code), style = MaterialTheme.typography.labelMedium)
+            }
+        }
+    }
+}
+
+@Composable
+private fun BoxScope.IncomingButtons(inc: IncomingRequest?, onAccept: () -> Unit, onDecline: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    Pop(
+        visible = inc != null,
+        enter = fadeIn(tween(260, delayMillis = 160)) + slideInVertically(tween(320, delayMillis = 160)) { it / 2 },
+        exit = fadeOut(tween(120)),
+        modifier = Modifier.align(Alignment.BottomCenter),
+    ) {
+        Row(
+            Modifier.padding(bottom = 30.dp),
+            horizontalArrangement = Arrangement.spacedBy(22.dp),
+        ) {
+            RoundIconButton(
+                Icons.Filled.Close,
+                stringResource(R.string.action_decline),
+                scheme.errorContainer,
+                scheme.onErrorContainer,
+                onDecline,
+                56.dp,
+            )
+            RoundIconButton(
+                Icons.Filled.Check,
+                stringResource(R.string.action_accept),
+                scheme.primary,
+                scheme.onPrimary,
+                onAccept,
+                56.dp,
+            )
+        }
+    }
+}
+
+@Composable
+private fun TransformingLazyColumnItemScope.FilePill(
+    spec: TransformationSpec,
+    t: TransferItem,
+    onInstall: (InstallSource) -> Unit,
+    onPreviewText: (WearTextSource) -> Unit,
+) {
+    val ctx = LocalContext.current
+    val thumb by produceState<Bitmap?>(initialValue = null, t.uri) {
+        val u = t.uri
+        value = if (u == null) null else withContext(Dispatchers.IO) {
+            Thumbs.load(ctx, Uri.parse(u), t.name, 96)
+        }
+    }
+    val isTextNote = t.finished && !t.sending && t.uri != null && isWearTextFile(t.name)
+    val noteSnippet by produceState<String?>(initialValue = null, t.uri, isTextNote) {
+        if (!isTextNote) {
+            value = null
+            return@produceState
+        }
+        val u = t.uri?.let { Uri.parse(it) }
+        value = if (u != null) readWearText(ctx, WearTextSource(name = t.name, uri = u))?.ifEmpty { null } else null
+    }
+
+    val pct = if (t.finished) 100 else (t.fraction * 100).toInt().coerceIn(0, 99)
+    val sizeLine = when {
+        noteSnippet != null -> noteSnippet!!.replace('\n', ' ')
+        t.total <= 0 -> "…"
+        t.finished -> FileStore.sizeText(t.total)
+        else -> "${FileStore.sizeText(t.done)} / ${FileStore.sizeText(t.total)}"
+    }
+
+    Button(
+        onClick = {
+            if (t.finished) {
+                val rawUri = t.uri?.let { Uri.parse(it) }
+                val savedFile = if (t.sending) {
+                    rawUri?.takeIf { it.scheme == "file" }?.path?.let { File(it) }?.takeIf { it.exists() }
+                } else {
+                    File(FileBrowser.root, "Download/K-Share/${t.name}").takeIf { it.exists() }
+                }
+                val parsedUri = if (t.sending) rawUri?.takeIf { it.scheme != "file" } else rawUri
+                when {
+                    FileActions.isInstallable(t.name) -> {
+                        if (savedFile != null) {
+                            onInstall(InstallSource(name = t.name, file = savedFile))
+                        } else if (parsedUri != null) {
+                            onInstall(InstallSource(name = t.name, uri = parsedUri))
+                        }
+                    }
+                    isWearTextFile(t.name) -> {
+                        if (savedFile != null) {
+                            onPreviewText(WearTextSource(name = t.name, file = savedFile))
+                        } else if (parsedUri != null) {
+                            onPreviewText(WearTextSource(name = t.name, uri = parsedUri))
+                        }
+                    }
+                    savedFile != null -> {
+                        FileActions.open(ctx, savedFile)?.let {
+                            Toast.makeText(ctx, it, Toast.LENGTH_LONG).show()
+                        }
+                    }
+                    parsedUri != null -> {
+                        FileActions.openUri(ctx, parsedUri, t.name)?.let {
+                            Toast.makeText(ctx, it, Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
+            }
+        },
+        modifier = Modifier
+            .fillMaxWidth()
+            .transformedHeight(this, spec)
+            .padding(horizontal = 12.dp),
+        shape = CircleShape,
+        colors = ButtonDefaults.filledTonalButtonColors(),
+        transformation = SurfaceTransformation(spec),
+        contentPadding = PaddingValues(start = 8.dp, top = 8.dp, bottom = 8.dp, end = 16.dp),
+        icon = {
+            Box(Modifier.size(44.dp).clip(CircleShape), contentAlignment = Alignment.Center) {
+                val bmp = thumb
+                if (bmp != null) {
+                    Image(
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Box(
+                        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.primaryContainer),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            t.name.substringAfterLast('.', "?").take(4).uppercase(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            maxLines = 1,
+                        )
+                    }
+                }
+                Box(
+                    Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (t.finished) {
+                        Icon(Icons.Filled.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
+                    } else {
+                        Text(
+                            stringResource(R.string.percent_format, pct),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        },
+        secondaryLabel = { Text(sizeLine, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        label = { Text(t.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+    )
+}
+
+@Composable
+private fun TransferView(
+    live: ShareState,
+    onCancel: () -> Unit,
+    onInstall: (InstallSource) -> Unit,
+    onPreviewText: (WearTextSource) -> Unit,
+) {
+    val ctx = LocalContext.current
+    val throttled = rememberThrottled(live, 200L)
+    val liveDone = live.transfers.isNotEmpty() && live.transfers.all { it.finished }
+    val rawState = if (liveDone || live.stage == Stage.Done) live else throttled
+    val state = if (rawState.transfers.any { !it.finished } && rawState.stage != Stage.Transferring) {
+        rawState.copy(
+            transfers = rawState.transfers.map {
+                val landed = if (it.sending) {
+                    rawState.stage == Stage.Done
+                } else {
+                    it.total > 0 && File(FileBrowser.root, "Download/K-Share/${it.name}").exists()
+                }
+                if (!it.finished && landed) it.copy(finished = true, done = it.total) else it
+            },
+        )
+    } else {
+        rawState
+    }
+    val listState = rememberTransformingLazyColumnState()
+    val active = state.stage == Stage.Transferring && state.transfers.any { !it.finished }
+    val allDone = state.transfers.isNotEmpty() && state.transfers.all { it.finished }
+
+    val slowActive = state.isSlow && active
+    val wifi = remember(ctx, slowActive) { wifiEdge(ctx, slowActive) }
+    val screenPx = ctx.resources.displayMetrics.heightPixels.toFloat()
+    LaunchedEffect(slowActive) {
+        if (slowActive) {
+            delay(500)
+            listState.animateScrollBy(screenPx * 0.8f, tween(durationMillis = 700, easing = LinearEasing))
+        }
+    }
+
+    val progress = animateFloatAsState(
+        targetValue = if (allDone) 1f else state.overall,
+        animationSpec = tween(250),
+        label = "overall",
+    )
+    var showBar by remember { mutableStateOf(true) }
+    LaunchedEffect(active) {
+        if (active) {
+            showBar = true
+        } else {
+            delay(900)
+            showBar = false
+        }
+    }
+
+    val pct = if (allDone) 100 else (state.overall * 100).toInt().coerceIn(0, 99)
+    val headerText = when {
+        active -> stringResource(R.string.receiving_progress, pct)
+        allDone -> stringResource(R.string.done_tap_open)
+        else -> stringResource(R.string.done)
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().padding(9.dp)) {
+            ListScreen(edgeButton = wifi, listState = listState, trailingSpace = 0.dp) { spec ->
+                item { KHeader(spec, headerText) }
+                for (t in state.transfers) {
+                    item(key = t.id) { FilePill(spec, t, onInstall, onPreviewText) }
+                }
+                if (state.isSlow && active) {
+                    item {
+                        Text(
+                            stringResource(R.string.slow_transfer_hint),
+                            textAlign = TextAlign.Center,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
+                        )
+                    }
+                }
+            }
+        }
+        Pop(visible = showBar, enter = fadeIn(), exit = fadeOut()) {
+            BezelProgress(progress = { progress.value }, modifier = Modifier.fillMaxSize())
+        }
+        Pop(
+            visible = active && !slowActive,
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp),
+            enter = fadeIn() + scaleIn(animationSpec = spring(dampingRatio = 0.5f, stiffness = 400f), initialScale = 0.3f),
+            exit = fadeOut() + scaleOut(targetScale = 0.3f),
+        ) { CancelFab(onClick = onCancel) }
+    }
+}
