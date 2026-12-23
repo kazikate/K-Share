@@ -1,5 +1,6 @@
 package com.kshare.core
 
+import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.nio.charset.StandardCharsets
@@ -28,7 +29,7 @@ internal data class LanHandshakeResult(
  * Çift yönlü kimlik doğrulamalı ve transkript-bağlı ECDH (P-256) LAN el sıkışması (KSL2).
  *
  * Her iki taraf da geçici ECDH açık anahtarlarını, cihaz kimliklerini ve oturum nonce
- * değerlerini kapsayan SHA-256 transkript özetini kendi kalıcı cihaz anahtarıyla imzalar.
+ * değerlerini kapsayan uzunluk-önekli SHA-256 transkript özetini kendi kalıcı cihaz anahtarıyla imzalar.
  * Sabitlenmiş (pinned) güvenilir cihaz varsa açık anahtar birebir eşleşmek zorundadır.
  */
 internal object LanHandshake {
@@ -47,6 +48,19 @@ internal object LanHandshake {
         return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
     }
 
+    internal fun encodeTranscriptFields(fields: List<String>): ByteArray {
+        val out = ByteArrayOutputStream()
+        DataOutputStream(out).use { data ->
+            for (field in fields) {
+                val bytes = field.toByteArray(StandardCharsets.UTF_8)
+                data.writeInt(bytes.size)
+                data.write(bytes)
+            }
+            data.flush()
+        }
+        return out.toByteArray()
+    }
+
     fun computeTranscriptHash(
         senderDeviceId: String,
         receiverDeviceId: String,
@@ -56,16 +70,18 @@ internal object LanHandshake {
         receiverNonce: String,
     ): String {
         val md = MessageDigest.getInstance("SHA-256")
-        val payload = listOf(
-            "KSHARE_KSL2",
-            senderDeviceId,
-            receiverDeviceId,
-            senderEcdhPub,
-            receiverEcdhPub,
-            senderNonce,
-            receiverNonce,
-        ).joinToString("|")
-        val digest = md.digest(payload.toByteArray(StandardCharsets.UTF_8))
+        val encoded = encodeTranscriptFields(
+            listOf(
+                "KSHARE_KSL2",
+                senderDeviceId,
+                receiverDeviceId,
+                senderEcdhPub,
+                receiverEcdhPub,
+                senderNonce,
+                receiverNonce,
+            ),
+        )
+        val digest = md.digest(encoded)
         return Base64.getUrlEncoder().withoutPadding().encodeToString(digest)
     }
 
