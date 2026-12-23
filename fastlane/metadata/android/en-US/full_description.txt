@@ -1,0 +1,17 @@
+K-Share is a fast, offline, encrypted file transfer and package installer app for Android phones, Wear OS watches, and any browser. No cloud, no accounts, no ads, and no tracking — files stream directly over your local network.
+
+Encrypted Parallel Transfers & LAN Discovery
+- Direct Wi-Fi transfers over up to 3 parallel TCP streams encrypted with AES-256-GCM and per-chunk + full-file SHA-256 verification.
+- KSL2 mutually authenticated LAN discovery (mDNS/DNS-SD + UDP Broadcast) with Android Keystore EC (P-256) key pinning, 6-digit verification codes, and automatic Nearby Connections fallback.
+- Pause and resume interrupted transfers right where they left off.
+- Live transfer queue with speed/ETA, per-item cancellation, and background foreground service support.
+
+Web / QR Share
+- Host a local HTTP/HTTPS web server directly from your phone or Wear OS watch to exchange files and text with any PC, iPhone, or browser on the same Wi-Fi.
+- Built-in CameraX QR scanner and native QR session client with TLS fingerprint pinning.
+- Optional 6-digit PIN protection with per-IP lockout, browser access approval gate, media streaming/preview (Range 206), and one-time share mode.
+
+Package Installer & File Manager
+- Native Material 3 Expressive installer supporting .apk, .apks, .xapk, and .apkm bundles with Root, Shizuku, Dhizuku, and system backends.
+- Built-in file manager with drag-to-select, folder auto-ZIP, ZIP extraction (with Zip-Slip and zip-bomb protection), EXIF thumbnails, and AMOLED text viewer.
+- Companion Wear OS app with Ambient (AOD) support, watch file browser, notes, and package installer.
