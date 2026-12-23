@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- Yerel Wi-Fi / Hotspot QR oturumları için yerel IP HTTP erişimi açık kalır -->
+    <base-config cleartextTrafficPermitted="true" />
+
+    <!-- Dış güncelleme / indirme alan adlarında şifresiz HTTP kesin olarak engellenir -->
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">github.com</domain>
+        <domain includeSubdomains="true">githubusercontent.com</domain>
+    </domain-config>
+</network-security-config>
