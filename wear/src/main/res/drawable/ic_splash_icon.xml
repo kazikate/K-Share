@@ -1,13 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <!-- Dinamik dairesel çerçeve / zemin -->
+    <!-- 9 köşeli Material rozet (cookie) çerçeve / zemin -->
     <path
         android:fillColor="@android:color/system_accent1_200"
-        android:pathData="M54,22 A32,32 0 1,1 54,86 A32,32 0 1,1 54,22 Z" />
+        android:pathData="M54,14 C59,14 62,21 67,22 C72,23 78,19 82,23 C86,27 82,33 83,38 C84,43 91,46 91,51 C91,56 84,59 83,64 C82,69 86,75 82,79 C78,83 72,79 67,80 C62,81 59,88 54,88 C49,88 46,81 41,80 C36,79 30,83 26,79 C22,75 26,69 25,64 C24,59 17,56 17,51 C17,46 24,43 25,38 C26,33 22,27 26,23 C30,19 36,23 41,22 C46,21 49,14 54,14 Z" />
 
     <!-- Dinamik K-Share ikon çizgileri -->
     <path
