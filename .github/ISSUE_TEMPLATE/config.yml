@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 📦 Latest Release & Downloads
+    url: https://github.com/kazikate/K-Share/releases/latest
+    about: Make sure you're running the latest Phone & Wear OS APKs before reporting a bug.
+  - name: 🛠️ Troubleshooting & Usage Guide
+    url: https://github.com/kazikate/K-Share#readme
+    about: Check common fixes for LAN discovery, Bluetooth fallback, and Wear OS ADB setup.
