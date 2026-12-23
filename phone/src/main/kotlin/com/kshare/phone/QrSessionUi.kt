@@ -280,7 +280,7 @@ fun QrJoinSheet(
 
                 JoinPhase.Pin -> {
                     Text(
-                        text = qrTr("Karşı cihazdaki 4 haneli PIN kodunu gir", "Enter the 4-digit PIN shown on the other device"),
+                        text = qrTr("Karşı cihazdaki 6 haneli PIN kodunu gir", "Enter the 6-digit PIN shown on the other device"),
                         style = MaterialTheme.typography.bodyMedium,
                         color = scheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
@@ -288,7 +288,7 @@ fun QrJoinSheet(
                     Spacer(Modifier.height(12.dp))
                     OutlinedTextField(
                         value = pinInput,
-                        onValueChange = { s -> pinInput = s.filter { it.isDigit() }.take(4) },
+                        onValueChange = { s -> pinInput = s.filter { it.isDigit() }.take(6) },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(
                             keyboardType = KeyboardType.Number,
@@ -296,7 +296,7 @@ fun QrJoinSheet(
                         ),
                         keyboardActions = KeyboardActions(
                             onDone = {
-                                if (pinInput.length == 4 && client != null) {
+                                if (pinInput.length == 6 && client != null) {
                                     scope.launch {
                                         val (ok, locked) = withContext(Dispatchers.IO) { client.submitPin(pinInput) }
                                         if (ok) {
@@ -313,7 +313,7 @@ fun QrJoinSheet(
                                 }
                             },
                         ),
-                        placeholder = { Text("••••") },
+                        placeholder = { Text("••••••") },
                         shape = RoundedCornerShape(20.dp),
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -323,7 +323,7 @@ fun QrJoinSheet(
                     }
                     Spacer(Modifier.height(14.dp))
                     Button(
-                        enabled = pinInput.length == 4,
+                        enabled = pinInput.length == 6,
                         onClick = {
                             val c = client ?: return@Button
                             scope.launch {
