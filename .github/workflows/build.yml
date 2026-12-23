@@ -47,6 +47,9 @@ jobs:
           echo "KSHARE_VERSION_NAME=$VER" >> "$GITHUB_ENV"
           echo "KSHARE_VERSION_CODE=$((100 + CODE * 2))" >> "$GITHUB_ENV"
 
+      - name: Run Unit Tests
+        run: gradle :core:testDebugUnitTest :phone:testDebugUnitTest --stacktrace
+
       - name: Build Signed Release APKs
         env:
           KSHARE_KEYSTORE_PASSWORD: ${{ secrets.KSHARE_KEYSTORE_PASSWORD }}
