@@ -221,9 +221,9 @@ fun UpdateSheet(
                 }
                 is UpdateState.Loaded -> {
                     val rel = st.release
-                    val phoneHasUpdate = isNewerVersion(rel.tag, st.phoneVersion)
+                    val phoneHasUpdate = UpdateVerifier.isNewerVersion(rel.tag, st.phoneVersion)
                     val watchHasUpdate = when (val w = st.watch) {
-                        is WatchQueryResult.Installed -> isNewerVersion(rel.tag, w.versionName)
+                        is WatchQueryResult.Installed -> UpdateVerifier.isNewerVersion(rel.tag, w.versionName)
                         is WatchQueryResult.Unknown -> true
                         WatchQueryResult.Disconnected -> false
                     }
@@ -558,19 +558,11 @@ private fun UpdateTargetCard(
     }
 }
 
-private fun sanitizeWatchDisplayName(raw: String?): String {
-    val clean = raw?.trim().orEmpty()
-    if (clean.isEmpty()) return "Wear OS"
-    val looksEncoded = clean.length >= 24 && !clean.contains(' ') &&
-        clean.all { it.isLetterOrDigit() || it == '+' || it == '/' || it == '=' || it == '_' || it == '-' }
-    return if (looksEncoded) "Wear OS" else clean.take(28)
-}
-
 private suspend fun queryWatchVersion(ctx: Context): WatchQueryResult = withContext(Dispatchers.IO) {
     runCatching {
         val nodes = Tasks.await(Wearable.getNodeClient(ctx).connectedNodes, 3, TimeUnit.SECONDS)
         val node = nodes.firstOrNull() ?: return@runCatching WatchQueryResult.Disconnected
-        val fallbackName = sanitizeWatchDisplayName(node.displayName)
+        val fallbackName = UpdateVerifier.sanitizeWatchDisplayName(node.displayName)
 
         val msgClient = Wearable.getMessageClient(ctx)
         val liveReply = withTimeoutOrNull(2500L) {
@@ -666,7 +658,7 @@ private suspend fun fetchLatestRelease(): Result<ReleaseInfo> = withContext(Disp
                 val rawName = a.optString("name")
                 val name = rawName.lowercase(Locale.ROOT)
                 val dl = a.optString("browser_download_url")
-                if (!dl.startsWith("https://", ignoreCase = true)) continue
+                if (!UpdateVerifier.isHttpsUrl(dl)) continue
 
                 if (name == "sha256sums.txt" || name == "checksums.txt" || name.endsWith(".sha256")) {
                     if (checksumsUrl == null) checksumsUrl = dl
@@ -675,7 +667,7 @@ private suspend fun fetchLatestRelease(): Result<ReleaseInfo> = withContext(Disp
 
                 if (!name.endsWith(".apk")) continue
                 val sz = a.optLong("size", 0L)
-                val digest = parseSha256Digest(a.optString("digest"))
+                val digest = UpdateVerifier.parseSha256Digest(a.optString("digest"))
                 when {
                     name.contains("wear") || name.contains("watch") -> {
                         if (wearApkUrl == null) {
@@ -729,14 +721,8 @@ private suspend fun fetchLatestRelease(): Result<ReleaseInfo> = withContext(Disp
     }
 }
 
-private fun parseSha256Digest(raw: String?): String? {
-    if (raw.isNullOrBlank()) return null
-    val hex = raw.trim().removePrefix("sha256:").removePrefix("SHA256:").lowercase(Locale.ROOT)
-    return if (hex.length == 64 && hex.all { it in '0'..'9' || it in 'a'..'f' }) hex else null
-}
-
 private fun fetchExpectedSha256(checksumsUrl: String, assetName: String?): String? {
-    if (assetName.isNullOrBlank() || !checksumsUrl.startsWith("https://", ignoreCase = true)) return null
+    if (assetName.isNullOrBlank() || !UpdateVerifier.isHttpsUrl(checksumsUrl)) return null
     return runCatching {
         val conn = (URL(checksumsUrl).openConnection() as HttpURLConnection).apply {
             instanceFollowRedirects = true
@@ -758,18 +744,7 @@ private fun fetchExpectedSha256(checksumsUrl: String, assetName: String?): Strin
             out.toByteArray()
         }
         val text = String(bytes, StandardCharsets.UTF_8)
-        for (line in text.lineSequence()) {
-            val trimmed = line.trim()
-            if (trimmed.isEmpty() || trimmed.startsWith("#")) continue
-            val parts = trimmed.split(Regex("\\s+"), limit = 2)
-            if (parts.size < 2) continue
-            val hash = parseSha256Digest(parts[0]) ?: continue
-            val file = parts[1].trim().removePrefix("*").substringAfterLast('/')
-            if (file.equals(assetName, ignoreCase = true)) {
-                return@runCatching hash
-            }
-        }
-        null
+        UpdateVerifier.findHashInManifest(text, assetName)
     }.getOrNull()
 }
 
@@ -803,26 +778,8 @@ private fun verifyApkSignatureMatchesCurrentApp(ctx: Context, apkFile: File): Bo
     }
     val expectedSigners = signingCertDigests(installedInfo)
     val downloadedSigners = signingCertDigests(archiveInfo)
-    expectedSigners.isNotEmpty() && downloadedSigners.isNotEmpty() && expectedSigners == downloadedSigners
+    UpdateVerifier.signersMatch(expectedSigners, downloadedSigners)
 }.getOrDefault(false)
-
-private fun isNewerVersion(remoteTag: String, currentVer: String): Boolean {
-    fun parseParts(v: String): List<Int> =
-        v.trim().removePrefix("v").removePrefix("V")
-            .substringBefore('-')
-            .split('.')
-            .mapNotNull { it.toIntOrNull() }
-
-    val r = parseParts(remoteTag)
-    val c = parseParts(currentVer)
-    val max = maxOf(r.size, c.size)
-    for (i in 0 until max) {
-        val rv = r.getOrElse(i) { 0 }
-        val cv = c.getOrElse(i) { 0 }
-        if (rv != cv) return rv > cv
-    }
-    return false
-}
 
 private suspend fun downloadVerifiedApk(
     ctx: Context,
@@ -833,7 +790,7 @@ private suspend fun downloadVerifiedApk(
     checksumsUrl: String?,
     onProgress: (Float) -> Unit,
 ): DownloadOutcome = withContext(Dispatchers.IO) {
-    if (!url.startsWith("https://", ignoreCase = true)) {
+    if (!UpdateVerifier.isHttpsUrl(url)) {
         return@withContext DownloadOutcome.IntegrityFailed
     }
 
@@ -887,11 +844,7 @@ private suspend fun downloadVerifiedApk(
         }
 
         val actualHex = digest.digest().joinToString("") { b -> String.format(Locale.US, "%02x", b) }
-        val hashMatched = MessageDigest.isEqual(
-            actualHex.toByteArray(StandardCharsets.US_ASCII),
-            expectedSha256.toByteArray(StandardCharsets.US_ASCII),
-        )
-        if (!hashMatched) {
+        if (!UpdateVerifier.hashesMatch(actualHex, expectedSha256)) {
             runCatching { outFile.delete() }
             return@withContext DownloadOutcome.IntegrityFailed
         }
