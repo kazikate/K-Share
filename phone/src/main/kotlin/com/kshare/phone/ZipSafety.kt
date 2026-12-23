@@ -74,12 +74,13 @@ internal object ZipSafety {
 
     /**
      * .apks / .xapk / .apkm arşivinden yalnızca .apk girdilerini güvenlik sınırlarıyla çıkarır.
-     * APK olmayan girdiler de diske yazılmadan kontrollü biçimde tüketilir; böylece
-     * closeEntry() üzerinden toplam boyut, sıkıştırma oranı ve süre sınırları baypas edilemez.
+     * Dizin girdileri ve APK olmayan girdiler de diske yazılmadan kontrollü biçimde tüketilir;
+     * böylece closeEntry() üzerinden toplam boyut, sıkıştırma oranı ve süre sınırları baypas edilemez.
      */
     fun extractApkBundle(
         rawStream: InputStream,
         destDir: File,
+        maxEntries: Int = MAX_ENTRIES,
         maxTotalBytes: Long = MAX_TOTAL_BYTES,
         maxSingleFileBytes: Long = MAX_SINGLE_FILE_BYTES,
         ratioCheckThreshold: Long = RATIO_CHECK_THRESHOLD,
@@ -106,7 +107,7 @@ internal object ZipSafety {
                 }
                 val entry = zis.nextEntry ?: break
                 val entryStartCompressed = counting.bytesRead
-                if (++scannedEntries > MAX_ENTRIES) {
+                if (++scannedEntries > maxEntries) {
                     throw IOException("Arşiv izin verilen dosya sayısı sınırını aşıyor.")
                 }
 
@@ -148,7 +149,8 @@ internal object ZipSafety {
                         )
                     }
                     extracted += outFile
-                } else if (!entry.isDirectory) {
+                } else {
+                    // Dizin girdileri dahil APK olmayan tüm girdileri kontrollü tüket.
                     totalDecompressed = drainEntrySafely(
                         zis = zis,
                         entry = entry,
@@ -172,6 +174,7 @@ internal object ZipSafety {
 
     fun extractZipHere(
         zipFile: File,
+        maxEntries: Int = MAX_ENTRIES,
         maxTotalBytes: Long = MAX_TOTAL_BYTES,
         maxSingleFileBytes: Long = MAX_SINGLE_FILE_BYTES,
         ratioCheckThreshold: Long = RATIO_CHECK_THRESHOLD,
@@ -206,7 +209,7 @@ internal object ZipSafety {
                     }
                     val entry = zis.nextEntry ?: break
                     val entryStartCompressed = counting.bytesRead
-                    if (++entryCount > MAX_ENTRIES) {
+                    if (++entryCount > maxEntries) {
                         throw IOException("Arşiv izin verilen dosya sayısı sınırını aşıyor.")
                     }
 
@@ -222,6 +225,20 @@ internal object ZipSafety {
 
                     if (entry.isDirectory) {
                         outFile.mkdirs()
+                        totalDecompressed = drainEntrySafely(
+                            zis = zis,
+                            entry = entry,
+                            counting = counting,
+                            entryStartCompressed = entryStartCompressed,
+                            buf = buf,
+                            output = null,
+                            totalDecompressed = totalDecompressed,
+                            maxTotalBytes = maxTotalBytes,
+                            maxSingleFileBytes = maxSingleFileBytes,
+                            ratioCheckThreshold = ratioCheckThreshold,
+                            maxCompressionRatio = maxCompressionRatio,
+                            deadlineNs = deadlineNs,
+                        )
                     } else {
                         outFile.parentFile?.mkdirs()
                         FileOutputStream(outFile).use { fos ->
