@@ -388,7 +388,7 @@ internal object WebHttpUtils {
 
     fun generatePin(): String {
         val rnd = SecureRandom()
-        return String.format(Locale.US, "%04d", rnd.nextInt(10_000))
+        return String.format(Locale.US, "%06d", rnd.nextInt(1_000_000))
     }
 
     fun detectMimeAndMedia(name: String): Pair<String, String> =
