@@ -15,3 +15,5 @@ Package Installer & File Manager
 - Native Material 3 Expressive installer supporting .apk, .apks, .xapk, and .apkm bundles with Root, Shizuku, Dhizuku, and system backends.
 - Built-in file manager with drag-to-select, folder auto-ZIP, ZIP extraction (with Zip-Slip and zip-bomb protection), EXIF thumbnails, and AMOLED text viewer.
 - Companion Wear OS app with Ambient (AOD) support, watch file browser, notes, and package installer.
+
+Note for Wear OS users: The companion Wear OS APK (K-Share-watch-*.apk) can be downloaded directly from the in-app updater or the GitHub Releases page.
