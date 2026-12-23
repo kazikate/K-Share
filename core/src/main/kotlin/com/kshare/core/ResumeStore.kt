@@ -10,7 +10,6 @@ import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
-import org.json.JSONObject
 
 internal data class ResumeSession(
     val key: String,
@@ -22,21 +21,30 @@ internal data class ResumeSession(
     val resumeOffset: Long,
 )
 
+private data class ResumeMeta(
+    val hash: String,
+    val size: Long,
+    val verified: Long,
+)
+
 /**
  * Kesilen aktarımların geçici `.part` dosyalarını ve doğrulanan bayt kayıtlarını (`.meta`)
  * yönetir. Eski/terk edilmiş yarım dosyaları 24 saat sonra otomatik temizler.
  */
-internal class ResumeStore(private val context: Context) {
+internal class ResumeStore internal constructor(
+    private val baseDir: File,
+    private val context: Context? = null,
+) {
+    constructor(context: Context) : this(File(context.cacheDir, "kshare_partial"), context)
 
     private val dir: File
-        get() = File(context.cacheDir, "kshare_partial").apply { mkdirs() }
+        get() = baseDir.apply { mkdirs() }
 
     private val activeKeys = ConcurrentHashMap.newKeySet<String>()
 
-    fun cleanupExpired() {
-        val now = System.currentTimeMillis()
+    fun cleanupExpired(nowMs: Long = System.currentTimeMillis()) {
         dir.listFiles()?.forEach { f ->
-            if (now - f.lastModified() > EXPIRE_MS) {
+            if (nowMs - f.lastModified() > EXPIRE_MS) {
                 val baseKey = f.name.substringBeforeLast('.')
                 if (baseKey !in activeKeys) {
                     runCatching { f.delete() }
@@ -50,6 +58,7 @@ internal class ResumeStore(private val context: Context) {
      * Aynı dosyanın kaldığı yerden devam ettirilmesi için eşleştirme anahtarıdır.
      */
     fun computeQuickFingerprint(uri: Uri, size: Long): String {
+        val ctx = requireNotNull(context) { "Uri işlemi için Context gerekli" }
         val md = MessageDigest.getInstance("SHA-256")
         md.update("KSHARE_FP_V1|$size|".toByteArray(StandardCharsets.UTF_8))
 
@@ -58,9 +67,8 @@ internal class ResumeStore(private val context: Context) {
             val buf = ByteArray(sampleLen)
             var hashed = false
 
-            // Seek destekleyen dosyalarda baş + orta + son blokları oku
             runCatching {
-                context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                ctx.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
                     FileInputStream(pfd.fileDescriptor).use { fis ->
                         val ch = fis.channel
                         val offsets = linkedSetOf(
@@ -78,10 +86,9 @@ internal class ResumeStore(private val context: Context) {
                 }
             }
 
-            // Seek desteklemeyen content:// akışları için yedek
             if (!hashed) {
                 runCatching {
-                    context.contentResolver.openInputStream(uri)?.use { ins ->
+                    ctx.contentResolver.openInputStream(uri)?.use { ins ->
                         val n = readUpTo(ins, buf, sampleLen)
                         if (n > 0) md.update(buf, 0, n)
                     }
@@ -93,10 +100,11 @@ internal class ResumeStore(private val context: Context) {
     }
 
     fun computeUriSha256(uri: Uri, expectedSize: Long): ByteArray {
+        val ctx = requireNotNull(context) { "Uri işlemi için Context gerekli" }
         val md = MessageDigest.getInstance("SHA-256")
         val buf = ByteArray(256 * 1024)
         var total = 0L
-        (context.contentResolver.openInputStream(uri) ?: throw IOException("Dosya okunamadı")).use { ins ->
+        (ctx.contentResolver.openInputStream(uri) ?: throw IOException("Dosya okunamadı")).use { ins ->
             while (total < expectedSize) {
                 val n = ins.read(buf, 0, minOf(buf.size.toLong(), expectedSize - total).toInt())
                 if (n <= 0) break
@@ -135,14 +143,11 @@ internal class ResumeStore(private val context: Context) {
 
         var resumeOffset = 0L
         if (key == cleanHash && partFile.exists() && metaFile.exists() && totalSize > 0L) {
-            val saved = runCatching { JSONObject(metaFile.readText(StandardCharsets.UTF_8)) }.getOrNull()
-            val savedHash = saved?.optString("hash")
-            val savedSize = saved?.optLong("size", -1L) ?: -1L
-            val savedVerified = saved?.optLong("verified", 0L) ?: 0L
+            val saved = runCatching { parseMeta(metaFile.readText(StandardCharsets.UTF_8)) }.getOrNull()
             val actualLen = partFile.length()
 
-            if (savedHash == quickHash && savedSize == totalSize && savedVerified > 0L) {
-                val usable = minOf(savedVerified, actualLen, totalSize)
+            if (saved != null && saved.hash == quickHash && saved.size == totalSize && saved.verified > 0L) {
+                val usable = minOf(saved.verified, actualLen, totalSize)
                 val aligned = if (usable >= totalSize) {
                     (totalSize / chunkSize) * chunkSize
                 } else {
@@ -170,15 +175,11 @@ internal class ResumeStore(private val context: Context) {
         )
     }
 
-    fun recordCheckpoint(session: ResumeSession, verifiedBytes: Long) {
-        val json = JSONObject().apply {
-            put("hash", session.quickHash)
-            put("size", session.totalSize)
-            put("verified", verifiedBytes)
-            put("updated", System.currentTimeMillis())
-        }
+    fun recordCheckpoint(session: ResumeSession, verifiedBytes: Long, nowMs: Long = System.currentTimeMillis()) {
+        val safeHash = session.quickHash.replace("\\", "").replace("\"", "")
+        val json = "{\"hash\":\"$safeHash\",\"size\":${session.totalSize},\"verified\":$verifiedBytes,\"updated\":$nowMs}"
         runCatching {
-            session.metaFile.writeText(json.toString(), StandardCharsets.UTF_8)
+            session.metaFile.writeText(json, StandardCharsets.UTF_8)
         }
     }
 
@@ -194,6 +195,13 @@ internal class ResumeStore(private val context: Context) {
         activeKeys.remove(session.key)
     }
 
+    private fun parseMeta(raw: String): ResumeMeta? {
+        val hash = HASH_RE.find(raw)?.groupValues?.getOrNull(1) ?: return null
+        val size = SIZE_RE.find(raw)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: return null
+        val verified = VERIFIED_RE.find(raw)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: return null
+        return ResumeMeta(hash = hash, size = size, verified = verified)
+    }
+
     private fun readUpTo(ins: InputStream, buf: ByteArray, maxLen: Int): Int {
         var total = 0
         while (total < maxLen) {
@@ -204,8 +212,11 @@ internal class ResumeStore(private val context: Context) {
         return total
     }
 
-    private companion object {
+    internal companion object {
         const val SAMPLE_BYTES = 64 * 1024
         const val EXPIRE_MS = 24L * 60L * 60L * 1000L
+        private val HASH_RE = Regex("\"hash\"\\s*:\\s*\"([^\"]*)\"")
+        private val SIZE_RE = Regex("\"size\"\\s*:\\s*(-?\\d+)")
+        private val VERIFIED_RE = Regex("\"verified\"\\s*:\\s*(-?\\d+)")
     }
 }
