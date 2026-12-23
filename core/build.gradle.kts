@@ -18,4 +18,5 @@ dependencies {
     api(libs.androidx.lifecycle.viewmodel)
     api(libs.kotlinx.coroutines.android)
     api(libs.zxing.core)
+    testImplementation("junit:junit:4.13.2")
 }
