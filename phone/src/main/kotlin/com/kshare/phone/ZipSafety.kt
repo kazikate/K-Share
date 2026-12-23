@@ -8,6 +8,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.Locale
+import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 
 /**
@@ -21,9 +22,36 @@ internal object ZipSafety {
     const val MAX_BUNDLE_APKS = 64
     const val MAX_TOTAL_BYTES = 1_500L * 1024L * 1024L
     const val MAX_SINGLE_FILE_BYTES = 1_024L * 1024L * 1024L
-    private const val MAX_COMPRESSION_RATIO = 100.0
-    private const val RATIO_CHECK_THRESHOLD = 10L * 1024L * 1024L
+    const val MAX_COMPRESSION_RATIO = 100.0
+    const val RATIO_CHECK_THRESHOLD = 10L * 1024L * 1024L
     private const val MAX_EXTRACT_DURATION_NS = 60L * 1_000_000_000L
+
+    private class CountingInputStream(private val delegate: InputStream) : InputStream() {
+        var bytesRead: Long = 0L
+            private set
+
+        override fun read(): Int {
+            val b = delegate.read()
+            if (b != -1) bytesRead++
+            return b
+        }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            val n = delegate.read(b, off, len)
+            if (n > 0) bytesRead += n
+            return n
+        }
+
+        override fun skip(n: Long): Long {
+            val skipped = delegate.skip(n)
+            if (skipped > 0) bytesRead += skipped
+            return skipped
+        }
+
+        override fun available(): Int = delegate.available()
+
+        override fun close() = delegate.close()
+    }
 
     fun copyWithLimit(
         input: InputStream,
@@ -46,26 +74,38 @@ internal object ZipSafety {
 
     /**
      * .apks / .xapk / .apkm arşivinden yalnızca .apk girdilerini güvenlik sınırlarıyla çıkarır.
+     * APK olmayan girdiler de diske yazılmadan kontrollü biçimde tüketilir; böylece
+     * closeEntry() üzerinden toplam boyut, sıkıştırma oranı ve süre sınırları baypas edilemez.
      */
-    fun extractApkBundle(rawStream: InputStream, destDir: File): List<File> {
+    fun extractApkBundle(
+        rawStream: InputStream,
+        destDir: File,
+        maxTotalBytes: Long = MAX_TOTAL_BYTES,
+        maxSingleFileBytes: Long = MAX_SINGLE_FILE_BYTES,
+        ratioCheckThreshold: Long = RATIO_CHECK_THRESHOLD,
+        maxCompressionRatio: Double = MAX_COMPRESSION_RATIO,
+        maxDurationNs: Long = MAX_EXTRACT_DURATION_NS,
+    ): List<File> {
         if (!destDir.exists() && !destDir.mkdirs()) {
             throw IOException("Geçici kurulum klasörü oluşturulamadı.")
         }
         val destCanonical = destDir.canonicalPath
         val destPrefix = if (destCanonical.endsWith(File.separator)) destCanonical else "$destCanonical${File.separator}"
-        val deadlineNs = System.nanoTime() + MAX_EXTRACT_DURATION_NS
+        val deadlineNs = System.nanoTime() + maxDurationNs
 
         val extracted = ArrayList<File>()
         val buf = ByteArray(64 * 1024)
         var scannedEntries = 0
-        var totalWritten = 0L
+        var totalDecompressed = 0L
 
-        ZipInputStream(BufferedInputStream(rawStream, 64 * 1024)).use { zis ->
+        val counting = CountingInputStream(BufferedInputStream(rawStream, 64 * 1024))
+        ZipInputStream(counting).use { zis ->
             while (true) {
                 if (System.nanoTime() > deadlineNs) {
                     throw IOException("Paket çıkarma zaman aşımına uğradı.")
                 }
                 val entry = zis.nextEntry ?: break
+                val entryStartCompressed = counting.bytesRead
                 if (++scannedEntries > MAX_ENTRIES) {
                     throw IOException("Arşiv izin verilen dosya sayısı sınırını aşıyor.")
                 }
@@ -91,29 +131,38 @@ internal object ZipSafety {
                         throw IOException("Güvenlik ihlali: arşiv hedef klasör dışına çıkmaya çalıştı.")
                     }
 
-                    var entryWritten = 0L
                     FileOutputStream(outFile).use { fos ->
-                        while (true) {
-                            if (System.nanoTime() > deadlineNs) {
-                                throw IOException("Paket çıkarma zaman aşımına uğradı.")
-                            }
-                            val n = zis.read(buf)
-                            if (n <= 0) break
-                            entryWritten += n
-                            totalWritten += n
-                            if (entryWritten > MAX_SINGLE_FILE_BYTES || totalWritten > MAX_TOTAL_BYTES) {
-                                throw IOException("Paket izin verilen boyut sınırını aşıyor.")
-                            }
-                            if (entryWritten > RATIO_CHECK_THRESHOLD && entry.compressedSize > 0L) {
-                                val ratio = entryWritten.toDouble() / entry.compressedSize.toDouble()
-                                if (ratio > MAX_COMPRESSION_RATIO) {
-                                    throw IOException("Şüpheli sıkıştırma oranı (ZIP-bomb koruması).")
-                                }
-                            }
-                            fos.write(buf, 0, n)
-                        }
+                        totalDecompressed = drainEntrySafely(
+                            zis = zis,
+                            entry = entry,
+                            counting = counting,
+                            entryStartCompressed = entryStartCompressed,
+                            buf = buf,
+                            output = fos,
+                            totalDecompressed = totalDecompressed,
+                            maxTotalBytes = maxTotalBytes,
+                            maxSingleFileBytes = maxSingleFileBytes,
+                            ratioCheckThreshold = ratioCheckThreshold,
+                            maxCompressionRatio = maxCompressionRatio,
+                            deadlineNs = deadlineNs,
+                        )
                     }
                     extracted += outFile
+                } else if (!entry.isDirectory) {
+                    totalDecompressed = drainEntrySafely(
+                        zis = zis,
+                        entry = entry,
+                        counting = counting,
+                        entryStartCompressed = entryStartCompressed,
+                        buf = buf,
+                        output = null,
+                        totalDecompressed = totalDecompressed,
+                        maxTotalBytes = maxTotalBytes,
+                        maxSingleFileBytes = maxSingleFileBytes,
+                        ratioCheckThreshold = ratioCheckThreshold,
+                        maxCompressionRatio = maxCompressionRatio,
+                        deadlineNs = deadlineNs,
+                    )
                 }
                 zis.closeEntry()
             }
@@ -121,7 +170,14 @@ internal object ZipSafety {
         return extracted
     }
 
-    fun extractZipHere(zipFile: File): File? {
+    fun extractZipHere(
+        zipFile: File,
+        maxTotalBytes: Long = MAX_TOTAL_BYTES,
+        maxSingleFileBytes: Long = MAX_SINGLE_FILE_BYTES,
+        ratioCheckThreshold: Long = RATIO_CHECK_THRESHOLD,
+        maxCompressionRatio: Double = MAX_COMPRESSION_RATIO,
+        maxDurationNs: Long = MAX_EXTRACT_DURATION_NS,
+    ): File? {
         if (!zipFile.exists() || !zipFile.isFile) return null
         val parent = zipFile.parentFile ?: return null
         val baseName = zipFile.nameWithoutExtension
@@ -135,19 +191,21 @@ internal object ZipSafety {
 
         val destCanonical = runCatching { destDir.canonicalPath }.getOrNull() ?: return null
         val destPrefix = if (destCanonical.endsWith(File.separator)) destCanonical else "$destCanonical${File.separator}"
-        val deadlineNs = System.nanoTime() + MAX_EXTRACT_DURATION_NS
+        val deadlineNs = System.nanoTime() + maxDurationNs
 
         return try {
             var entryCount = 0
-            var totalWritten = 0L
+            var totalDecompressed = 0L
             val buf = ByteArray(64 * 1024)
 
-            ZipInputStream(BufferedInputStream(FileInputStream(zipFile), 64 * 1024)).use { zis ->
+            val counting = CountingInputStream(BufferedInputStream(FileInputStream(zipFile), 64 * 1024))
+            ZipInputStream(counting).use { zis ->
                 while (true) {
                     if (System.nanoTime() > deadlineNs) {
                         throw IOException("Arşiv çıkarma zaman aşımına uğradı.")
                     }
                     val entry = zis.nextEntry ?: break
+                    val entryStartCompressed = counting.bytesRead
                     if (++entryCount > MAX_ENTRIES) {
                         throw IOException("Arşiv izin verilen dosya sayısı sınırını aşıyor.")
                     }
@@ -166,27 +224,21 @@ internal object ZipSafety {
                         outFile.mkdirs()
                     } else {
                         outFile.parentFile?.mkdirs()
-                        var entryWritten = 0L
                         FileOutputStream(outFile).use { fos ->
-                            while (true) {
-                                if (System.nanoTime() > deadlineNs) {
-                                    throw IOException("Arşiv çıkarma zaman aşımına uğradı.")
-                                }
-                                val n = zis.read(buf)
-                                if (n <= 0) break
-                                entryWritten += n
-                                totalWritten += n
-                                if (entryWritten > MAX_SINGLE_FILE_BYTES || totalWritten > MAX_TOTAL_BYTES) {
-                                    throw IOException("Arşiv izin verilen toplam boyut sınırını aşıyor.")
-                                }
-                                if (entryWritten > RATIO_CHECK_THRESHOLD && entry.compressedSize > 0L) {
-                                    val ratio = entryWritten.toDouble() / entry.compressedSize.toDouble()
-                                    if (ratio > MAX_COMPRESSION_RATIO) {
-                                        throw IOException("Şüpheli sıkıştırma oranı (ZIP-bomb koruması).")
-                                    }
-                                }
-                                fos.write(buf, 0, n)
-                            }
+                            totalDecompressed = drainEntrySafely(
+                                zis = zis,
+                                entry = entry,
+                                counting = counting,
+                                entryStartCompressed = entryStartCompressed,
+                                buf = buf,
+                                output = fos,
+                                totalDecompressed = totalDecompressed,
+                                maxTotalBytes = maxTotalBytes,
+                                maxSingleFileBytes = maxSingleFileBytes,
+                                ratioCheckThreshold = ratioCheckThreshold,
+                                maxCompressionRatio = maxCompressionRatio,
+                                deadlineNs = deadlineNs,
+                            )
                         }
                     }
                     zis.closeEntry()
@@ -197,6 +249,49 @@ internal object ZipSafety {
             runCatching { destDir.deleteRecursively() }
             null
         }
+    }
+
+    private fun drainEntrySafely(
+        zis: ZipInputStream,
+        entry: ZipEntry,
+        counting: CountingInputStream,
+        entryStartCompressed: Long,
+        buf: ByteArray,
+        output: OutputStream?,
+        totalDecompressed: Long,
+        maxTotalBytes: Long,
+        maxSingleFileBytes: Long,
+        ratioCheckThreshold: Long,
+        maxCompressionRatio: Double,
+        deadlineNs: Long,
+    ): Long {
+        var entryRead = 0L
+        var runningTotal = totalDecompressed
+        while (true) {
+            if (System.nanoTime() > deadlineNs) {
+                throw IOException("Arşiv çıkarma zaman aşımına uğradı.")
+            }
+            val n = zis.read(buf)
+            if (n <= 0) break
+            entryRead += n
+            runningTotal += n
+            if (entryRead > maxSingleFileBytes || runningTotal > maxTotalBytes) {
+                throw IOException("Arşiv izin verilen boyut sınırını aşıyor.")
+            }
+            if (entryRead > ratioCheckThreshold) {
+                val compressed = if (entry.compressedSize > 0L) {
+                    entry.compressedSize
+                } else {
+                    (counting.bytesRead - entryStartCompressed).coerceAtLeast(1L)
+                }
+                val ratio = entryRead.toDouble() / compressed.toDouble()
+                if (ratio > maxCompressionRatio) {
+                    throw IOException("Şüpheli sıkıştırma oranı (ZIP-bomb koruması).")
+                }
+            }
+            output?.write(buf, 0, n)
+        }
+        return runningTotal
     }
 
     private fun uniqueDirectory(parent: File, baseName: String): File {
