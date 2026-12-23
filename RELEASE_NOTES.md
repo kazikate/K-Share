@@ -1,45 +1,42 @@
-# K-Share v2.5.0 — LAN Discovery, Resumable Transfers & Watch QR Share
+# K-Share v2.6.0 — Security, Testing & Modular Architecture
 
-**v2.5.0** is the biggest architectural and performance update since v2.0. It introduces direct **LAN Discovery** (mDNS + UDP Broadcast), **V3E resumable transfers with Pause/Resume**, **Web / QR Share on Wear OS**, a built-in **QR scanner with smart app/browser routing**, **Transfer Statistics**, and **R8 + Baseline Profile** optimizations for significantly smaller APKs and faster startup.
-
-> [!WARNING]
-> **Security Advisory for `v2.0.x` and Earlier**
-> If you are upgrading from `v2.0.x` or below, a clean install may be required due to the cryptographic identity and signature verification architecture introduced in `v2.1.0`.
+K-Share **v2.6.0** focuses on hardening the local transfer stack with mutual cryptographic authentication, covering critical security paths with automated JVM unit tests, and modularizing the largest core and UI files across all modules.
 
 ---
 
-## ⚡ Transfer Engine & Networking
+## 🔒 Security & Protocol Hardening
 
-* **Direct LAN Discovery (`mDNS` + `UDP Broadcast`):** Devices on the same Wi-Fi network now discover each other directly over LAN using mDNS/DNS-SD with an automatic UDP Broadcast fallback for routers that block multicast, paired with an **ECDH-encrypted LAN control channel**.
-* **V3E Protocol — Pause & Resume:** Active transfers can now be paused and resumed on demand. Interrupted transfers are tracked by `ResumeStore` using session fingerprints so large files pick up where they left off instead of restarting from scratch.
-* **Faster Local Throughput:** Increased the default encrypted transfer chunk size to **256 KB** (`TransferCrypto`) for noticeably higher sustained Wi-Fi speeds.
-* **Smarter Radio & Connection Recovery:** Added generation-based advertising/discovery, automatic retry logic on Bluetooth/Wi-Fi radio errors, Wi-Fi multicast locking, and cleaner socket/session teardown (`savingCount` & deferred disconnect handling).
-
----
-
-## 🌐 Smart QR & Wear OS Web Share
-
-* **Web / QR Share on Wear OS:** Moved `LocalWebServer` into `:core` so your **watch can now host local Web / QR sessions directly** via the new `WearQrScreen` and QR FAB, complete with Wi-Fi keep-alive.
-* **Built-In QR Scanner & Smart Routing:** Phone now includes a native **CameraX QR scanner** and `JoinQrSession` intent handling—scanning a K-Share QR code opens natively in the app when installed, or falls back seamlessly to the browser.
-* **Redesigned Material 3 Expressive Web UI:** Extracted and rebuilt the local browser interface (`WebShareUi`) with expressive cookie-badge branding, cleaner layouts, and improved `WebShareSheet` animations and SHA-256 fingerprint presentation.
+- **KSL2 Mutually Authenticated LAN Handshake:** Upgraded the direct LAN control channel to `KSL2`. Both sender and receiver sign a SHA-256 transcript binding ephemeral ECDH (P-256) keys, device IDs, and session nonces using their Android Keystore-backed `DeviceIdentity`. Pinned (trusted) peers enforce strict public key matching.
+  - *Backward Compatibility:* Legacy `KSL1` requests are rejected on LAN to prevent protocol downgrade attacks; connections with older app versions automatically fall back to Nearby Connections.
+- **Incoming File Header Limits (`TransferProtocol`):** V1, V2/V2E, and V3E transfers now validate incoming file metadata before writing to disk—enforcing a maximum of **2,000 files per session**, **64 GB per file**, **255-character filename cap**, and path traversal sanitization.
+- **AES-256-GCM Stream Integrity (`TransferCrypto`):** Separated truncated 4-byte frame headers from clean stream EOF so cut or corrupted ciphertext frames always fail fast instead of terminating silently.
+- **ZIP & APK Bundle Safety (`ZipSafety` & `ApkBundleInstaller`):** Added Zip Slip (path traversal) protection, entry count caps, and byte-copy limits when extracting `.zip`, `.apks`, `.xapk`, and `.apkm` archives.
+- **Scoped Network Security (`network_security_config.xml`):** Replaced global `usesCleartextTraffic="true"` with a domain-scoped policy that keeps local Wi-Fi/Hotspot QR sessions working while strictly blocking cleartext HTTP for `github.com` and `githubusercontent.com`.
+- **Local Web Server Guard (`LocalWebSecurity`):** Isolated and hardened IP-based PIN lockout (5 failed attempts), access request rate limiting (`HTTP 429`), TTL-bound approval/denial records, and strict HTTP header/URI size limits.
 
 ---
 
-## 📊 Transfer Statistics & Phone UI Polish
+## ✅ Automated Unit Tests & CI/CD
 
-* **Transfer Statistics (Optional):** Enable in Settings to track total data volume, transfer counts, live speed, ETA, and success charts (`TransferStats`).
-* **Expressive Home & Navigation Polish:**
-  * Added **Pull-to-Refresh** on the home screen.
-  * Rebuilt `HomeBottomDock` with expressive spring/motion animations and modularized home UI components (`TransferListUi`, `HomeSheets`, `HomeGlyphs`).
-  * Upgraded top/bottom edge transitions with progressive frosted glass blur (`Fades.kt`) and smoother `SheetScrollFadeBox` easing.
-  * Reorganized **Settings** into 5 clear groups (*Appearance, Transfer & Performance, Security & Web Sharing, Device Identity, Updates & About*).
+Added **7 emulator-free JVM unit test suites** wired directly into GitHub Actions (`build.yml` and `release.yml`) before APK assembly. Any security or protocol regression automatically blocks the build and release pipeline:
+
+- **`:core`:** `TransferCryptoTest`, `LanHandshakeTest`, `TransferProtocolTest`, `LocalWebServerTest`, `ResumeStoreTest`
+- **`:phone`:** `ZipSafetyTest`, `AppUpdaterTest`
 
 ---
 
-## 🚀 Performance, APK Size & Fixes
+## 🧱 Modular Architecture
 
-* **R8 Minification & Resource Shrinking:** Enabled code and resource shrinking with tailored ProGuard rules on both Phone and Watch release builds, drastically reducing APK size.
-* **Baseline Profiles (`baseline-prof.txt`):** Added Profile Installer and baseline profiles to both `:phone` and `:wear` for faster cold starts and smoother scrolling right after install.
-* **Faster Startup:** Lazy-initialized `KShareEngine`, `LocalWebServer`, and cached `DeviceIdentity` key lookups; moved shortcut registration and Wear version sync to background threads.
-* **Watch Updater & State Fixes:** `WearVersionSync` now publishes sanitized watch device names alongside version info (fixing garbled names in the Dual-Card Updater), and Wear OS transfer completion states are handled more reliably.
-* **CI Improvements:** Updated build workflows to upload Phone and Watch APKs separately.
+Refactored the largest monolithic files into focused, responsibility-based components without breaking existing APIs or UX:
+
+- **`:core`:** `KShareEngine` (`TransferProtocol`, `LanHandshake`, `WifiTransferTransport`), `LocalWebServer` (`LocalWebSecurity`), `ResumeStore` (pure JVM-compatible metadata storage)
+- **`:phone`:** `FileManager` (`FileManagerModels`, `FileManagerComponents`, `FileManagerSheets`), `SettingsScreen` (`SettingsComponents`, `SettingsSheets`), `QrSessionUi` (`QrScannerOverlay`, `QrSessionClient`), `AppUpdater` (`UpdateVerifier`)
+- **`:wear`:** `WearApp` (`WearGlyphs`, `WearCommonUi`, `WearTextAndNote`, `WearTransferScreens`, `WearFilesScreen`)
+
+---
+
+## 📦 Downloads & Verification
+
+- **Phone:** `K-Share-phone-2.6.0.apk`
+- **Wear OS Watch:** `K-Share-watch-2.6.0.apk`
+- **Checksums:** `SHA256SUMS.txt` (automatically verified by the in-app updater)
