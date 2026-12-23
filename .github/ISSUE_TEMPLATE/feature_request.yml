@@ -1,0 +1,43 @@
+name: ✨ Feature Request
+description: Suggest a new feature, UI improvement, or enhancement for K-Share.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Have an idea to make **K-Share** even better? Share the details below!
+
+  - type: dropdown
+    id: target
+    attributes:
+      label: Target Platform
+      options:
+        - Phone (Android)
+        - Watch (Wear OS)
+        - Both Phone & Watch
+        - Web / QR Browser UI
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem or use case does this solve?
+      placeholder: "It would be really helpful when I'm trying to..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed Solution
+      description: Describe how you'd like this feature to work.
+    validations:
+      required: true
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional Context / Mockups (Optional)
+      description: Add any screenshots, examples, or extra notes here.
