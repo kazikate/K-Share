@@ -17,6 +17,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -62,7 +63,7 @@ class LanHandshakeTest {
     }
 
     @Test
-    fun mutualHandshakeDerivesIdenticalSessionKeyAndCode() {
+    fun mutualHandshakeDerivesIdenticalSessionKeyAndSixDigitCode() {
         val clientId = TestIdentity()
         val serverId = TestIdentity()
         val (clientIo, serverIo) = createPipeStreams()
@@ -108,7 +109,7 @@ class LanHandshakeTest {
             assertArrayEquals(serverRes!!.sessionKey.encoded, clientRes!!.sessionKey.encoded)
             assertEquals(serverRes.authDigits, clientRes.authDigits)
             assertEquals(serverRes.authDigits, clientShownCode)
-            assertTrue(serverRes.authDigits.matches(Regex("\\d{4}")))
+            assertTrue(serverRes.authDigits.matches(Regex("\\d{6}")))
             assertEquals(serverRes.transcriptHash, clientRes.transcriptHash)
         } finally {
             exec.shutdownNow()
@@ -205,7 +206,6 @@ class LanHandshakeTest {
 
             assertNull(serverFuture.get(5, TimeUnit.SECONDS))
             assertNotNull(clientFuture.get(5, TimeUnit.SECONDS))
-            // Sunucu istemciye LAN_STATUS_REJECT yazmış olmalı
             assertEquals(TransferProtocol.LAN_STATUS_REJECT, clientIo.first.readInt())
         } finally {
             exec.shutdownNow()
@@ -253,6 +253,130 @@ class LanHandshakeTest {
             }
 
             assertNull(clientFuture.get(5, TimeUnit.SECONDS))
+        } finally {
+            exec.shutdownNow()
+        }
+    }
+
+    @Test
+    fun transcriptHashChangesWhenNonceOrPeerIdTampered() {
+        val base = LanHandshake.computeTranscriptHash(
+            senderDeviceId = "P:sender01",
+            receiverDeviceId = "P:receiver01",
+            senderEcdhPub = "pubA",
+            receiverEcdhPub = "pubB",
+            senderNonce = "nonceSender1234567890",
+            receiverNonce = "nonceReceiver12345678",
+        )
+        val tamperedNonce = LanHandshake.computeTranscriptHash(
+            senderDeviceId = "P:sender01",
+            receiverDeviceId = "P:receiver01",
+            senderEcdhPub = "pubA",
+            receiverEcdhPub = "pubB",
+            senderNonce = "nonceSender1234567891",
+            receiverNonce = "nonceReceiver12345678",
+        )
+        val tamperedId = LanHandshake.computeTranscriptHash(
+            senderDeviceId = "P:sender02",
+            receiverDeviceId = "P:receiver01",
+            senderEcdhPub = "pubA",
+            receiverEcdhPub = "pubB",
+            senderNonce = "nonceSender1234567890",
+            receiverNonce = "nonceReceiver12345678",
+        )
+        assertNotEquals(base, tamperedNonce)
+        assertNotEquals(base, tamperedId)
+    }
+
+    @Test
+    fun serverRejectsTamperedClientSignature() {
+        val clientId = TestIdentity()
+        val serverId = TestIdentity()
+        val (clientIo, serverIo) = createPipeStreams()
+        val exec = Executors.newFixedThreadPool(2)
+
+        try {
+            val serverFuture = exec.submit<LanHandshakeResult?> {
+                LanHandshake.performServerHandshake(
+                    inp = serverIo.first,
+                    out = serverIo.second,
+                    writeLock = Any(),
+                    myDeviceId = "P:receiver01",
+                    random = SecureRandom(),
+                    pinnedKeyLookup = { null },
+                    localIdentityPub = { serverId.pubBase64 },
+                    signer = serverId::sign,
+                    verifier = TestIdentity::verify,
+                )
+            }
+            val clientFuture = exec.submit<LanHandshakeResult?> {
+                LanHandshake.performClientHandshake(
+                    inp = clientIo.first,
+                    out = clientIo.second,
+                    writeLock = Any(),
+                    myDeviceId = "P:sender01",
+                    myDeviceName = "Galaxy Phone",
+                    expectedPeerDeviceId = "P:receiver01",
+                    random = SecureRandom(),
+                    pinnedKeyLookup = { null },
+                    onAuthDigits = {},
+                    localIdentityPub = { clientId.pubBase64 },
+                    signer = { clientId.sign("TAMPERED_TRANSCRIPT") },
+                    verifier = TestIdentity::verify,
+                )
+            }
+
+            assertNull(serverFuture.get(5, TimeUnit.SECONDS))
+            assertNotNull(clientFuture.get(5, TimeUnit.SECONDS))
+            assertEquals(TransferProtocol.LAN_STATUS_REJECT, clientIo.first.readInt())
+        } finally {
+            exec.shutdownNow()
+        }
+    }
+
+    @Test
+    fun clientRejectsTamperedServerSignature() {
+        val clientId = TestIdentity()
+        val serverId = TestIdentity()
+        val (clientIo, serverIo) = createPipeStreams()
+        val exec = Executors.newFixedThreadPool(2)
+
+        try {
+            val serverFuture = exec.submit<LanHandshakeResult?> {
+                runCatching {
+                    LanHandshake.performServerHandshake(
+                        inp = serverIo.first,
+                        out = serverIo.second,
+                        writeLock = Any(),
+                        myDeviceId = "P:receiver01",
+                        random = SecureRandom(),
+                        pinnedKeyLookup = { null },
+                        localIdentityPub = { serverId.pubBase64 },
+                        signer = { serverId.sign("TAMPERED_SERVER_TRANSCRIPT") },
+                        verifier = TestIdentity::verify,
+                    )
+                }.getOrNull()
+            }
+            val clientFuture = exec.submit<LanHandshakeResult?> {
+                LanHandshake.performClientHandshake(
+                    inp = clientIo.first,
+                    out = clientIo.second,
+                    writeLock = Any(),
+                    myDeviceId = "P:sender01",
+                    myDeviceName = "Galaxy Phone",
+                    expectedPeerDeviceId = "P:receiver01",
+                    random = SecureRandom(),
+                    pinnedKeyLookup = { null },
+                    onAuthDigits = {},
+                    localIdentityPub = { clientId.pubBase64 },
+                    signer = clientId::sign,
+                    verifier = TestIdentity::verify,
+                )
+            }
+
+            assertNull(clientFuture.get(5, TimeUnit.SECONDS))
+            clientIo.second.close()
+            assertNull(serverFuture.get(5, TimeUnit.SECONDS))
         } finally {
             exec.shutdownNow()
         }
