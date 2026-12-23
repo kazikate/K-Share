@@ -17,6 +17,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -286,6 +287,31 @@ class LanHandshakeTest {
         )
         assertNotEquals(base, tamperedNonce)
         assertNotEquals(base, tamperedId)
+    }
+
+    @Test
+    fun lengthPrefixedTranscriptPreventsDelimiterCollision() {
+        val encA = LanHandshake.encodeTranscriptFields(listOf("KSHARE_KSL2", "ABC|DEF", "GHI"))
+        val encB = LanHandshake.encodeTranscriptFields(listOf("KSHARE_KSL2", "ABC", "DEF|GHI"))
+        assertFalse(encA.contentEquals(encB))
+
+        val hashA = LanHandshake.computeTranscriptHash(
+            senderDeviceId = "ABC|DEF",
+            receiverDeviceId = "GHI",
+            senderEcdhPub = "pubA",
+            receiverEcdhPub = "pubB",
+            senderNonce = "nonceSender1234567890",
+            receiverNonce = "nonceReceiver12345678",
+        )
+        val hashB = LanHandshake.computeTranscriptHash(
+            senderDeviceId = "ABC",
+            receiverDeviceId = "DEF|GHI",
+            senderEcdhPub = "pubA",
+            receiverEcdhPub = "pubB",
+            senderNonce = "nonceSender1234567890",
+            receiverNonce = "nonceReceiver12345678",
+        )
+        assertNotEquals(hashA, hashB)
     }
 
     @Test
