@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v2.1.0)'
+        description: 'Release tag (e.g. v2.6.0)'
         required: true
         type: string
 
@@ -29,8 +29,6 @@ jobs:
           java-version: 17
 
       - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: 9.3.1
 
       - name: Decode keystore
         env:
@@ -69,14 +67,16 @@ jobs:
           echo "KSHARE_VERSION_CODE=$((100 + CODE * 2 + 1))" >> "$GITHUB_ENV"
 
       - name: Run Unit Tests
-        run: gradle :core:testDebugUnitTest :phone:testDebugUnitTest --stacktrace
+        run: |
+          chmod +x gradlew
+          ./gradlew :core:testDebugUnitTest :phone:testDebugUnitTest --stacktrace
 
       - name: Build Release APKs
         env:
           KSHARE_KEYSTORE_PASSWORD: ${{ secrets.KSHARE_KEYSTORE_PASSWORD }}
           KSHARE_KEY_ALIAS: ${{ secrets.KSHARE_KEY_ALIAS }}
           KSHARE_KEY_PASSWORD: ${{ secrets.KSHARE_KEY_PASSWORD }}
-        run: gradle :phone:assembleRelease :wear:assembleRelease --stacktrace
+        run: ./gradlew :phone:assembleRelease :wear:assembleRelease --stacktrace
 
       - name: Prepare release assets
         run: |
