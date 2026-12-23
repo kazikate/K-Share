@@ -4,26 +4,22 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-
-    <!-- 9 köşeli Material rozet (cookie) çerçeve / zemin -->
     <path
         android:fillColor="@android:color/system_accent1_200"
-        android:pathData="M54,14 C59,14 62,21 67,22 C72,23 78,19 82,23 C86,27 82,33 83,38 C84,43 91,46 91,51 C91,56 84,59 83,64 C82,69 86,75 82,79 C78,83 72,79 67,80 C62,81 59,88 54,88 C49,88 46,81 41,80 C36,79 30,83 26,79 C22,75 26,69 25,64 C24,59 17,56 17,51 C17,46 24,43 25,38 C26,33 22,27 26,23 C30,19 36,23 41,22 C46,21 49,14 54,14 Z" />
-
-    <!-- Dinamik K-Share ikon çizgileri -->
+        android:pathData="M84.91,46.20 C88.00,50.94 88.00,57.06 84.91,61.80 L84.91,61.80 C83.71,63.64 82.96,65.72 82.69,67.89 L82.69,67.89 C82.02,73.51 78.08,78.20 72.66,79.85 L72.66,79.85 C70.57,80.48 68.65,81.59 67.05,83.09 L67.05,83.09 C62.92,86.96 56.89,88.02 51.68,85.80 L51.68,85.80 C49.67,84.94 47.49,84.55 45.30,84.67 L45.30,84.67 C39.65,84.98 34.35,81.92 31.79,76.87 L31.79,76.87 C30.80,74.92 29.37,73.22 27.62,71.90 L27.62,71.90 C23.09,68.51 21.00,62.75 22.28,57.24 L22.28,57.24 C22.78,55.11 22.78,52.89 22.28,50.76 L22.28,50.76 C21.00,45.25 23.09,39.49 27.62,36.10 L27.62,36.10 C29.37,34.78 30.80,33.08 31.79,31.13 L31.79,31.13 C34.35,26.08 39.65,23.02 45.30,23.33 L45.30,23.33 C47.49,23.45 49.67,23.06 51.68,22.20 L51.68,22.20 C56.89,19.98 62.92,21.04 67.05,24.91 L67.05,24.91 C68.65,26.41 70.57,27.52 72.66,28.15 L72.66,28.15 C78.08,29.80 82.02,34.49 82.69,40.11 L82.69,40.11 C82.96,42.28 83.71,44.36 84.91,46.20 Z" />
     <path
-        android:pathData="M40.37,49.04 A14.5,14.5 0 0,1 61.25,41.44"
-        android:strokeWidth="5.2"
+        android:fillColor="#00000000"
+        android:pathData="M41.83,49.57 A12.95,12.95 0 0 1 60.47,42.79"
         android:strokeColor="@android:color/system_accent1_800"
-        android:strokeLineCap="round" />
-
+        android:strokeLineCap="round"
+        android:strokeWidth="5.49" />
     <path
-        android:pathData="M67.63,58.96 A14.5,14.5 0 0,1 46.75,66.56"
-        android:strokeWidth="5.2"
+        android:fillColor="#00000000"
+        android:pathData="M66.17,58.43 A12.95,12.95 0 0 1 47.53,65.21"
         android:strokeColor="@android:color/system_accent1_800"
-        android:strokeLineCap="round" />
-
+        android:strokeLineCap="round"
+        android:strokeWidth="5.49" />
     <path
         android:fillColor="@android:color/system_accent1_800"
-        android:pathData="M54,50.2 A3.8,3.8 0 1,0 54,57.8 A3.8,3.8 0 1,0 54,50.2 Z" />
+        android:pathData="M50.47,54 a3.53,3.53 0 1,0 7.06,0 a3.53,3.53 0 1,0 -7.06,0 Z" />
 </vector>
