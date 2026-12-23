@@ -34,7 +34,6 @@ import java.security.cert.X509Certificate
 import java.security.spec.ECGenParameterSpec
 import java.util.Date
 import java.util.Locale
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.Semaphore
@@ -95,20 +94,6 @@ data class WebServerState(
     val error: String? = null,
 )
 
-private class HeaderLimitExceededException : IOException("HTTP headers exceed safety limit")
-
-private class PinRateState(
-    var attempts: Int = 0,
-    var lockedUntilMs: Long = 0L,
-    var lastSeenMs: Long = 0L,
-)
-
-private class AccessRequestRateState(
-    var windowStartedMs: Long,
-    var requests: Int = 0,
-    var lastSeenMs: Long,
-)
-
 /**
  * Telefon ve Wear OS için ortak yerel Web / Akıllı QR sunucusu.
  * HEAD / Range (206), medya önizleme, canlı indirme takibi, tek seferlik paylaşım,
@@ -132,11 +117,7 @@ class LocalWebServer(private val ctx: Context) {
     @Volatile private var expiresAtMs: Long = 0L
 
     private val activeDownloads = AtomicInteger(0)
-    private val pinRates = ConcurrentHashMap<String, PinRateState>()
-    private val pendingAccess = ConcurrentHashMap<String, WebAccessRequest>()
-    private val approvedClients = ConcurrentHashMap<String, Long>()
-    private val deniedClients = ConcurrentHashMap<String, Long>()
-    private val accessRequestRates = ConcurrentHashMap<String, AccessRequestRateState>()
+    private val guard = WebAccessGuard()
 
     private val clientSlots = Semaphore(MAX_CONCURRENT_CLIENTS)
     private val acceptExecutor by lazy {
@@ -157,13 +138,9 @@ class LocalWebServer(private val ctx: Context) {
         allowUpload = allowUploads
         lastUris = uris
         sharedFiles = uris.mapIndexed { idx, uri -> resolveSharedFile(ctx, uri, idx) }
-        token = generateToken()
-        pinCode = generatePin()
-        pinRates.clear()
-        accessRequestRates.clear()
-        pendingAccess.clear()
-        approvedClients.clear()
-        deniedClients.clear()
+        token = WebHttpUtils.generateToken()
+        pinCode = WebHttpUtils.generatePin()
+        guard.clearAll()
         startInternal(durationSeconds, preserveSession = false)
     }
 
@@ -180,11 +157,11 @@ class LocalWebServer(private val ctx: Context) {
                 oneTime = oneTime,
                 httpsEnabled = httpsEnabled,
                 requireApproval = requireApproval,
-                pendingRequests = if (preserveSession) sortedPendingRequests() else emptyList(),
+                pendingRequests = if (preserveSession) guard.sortedPendingRequests() else emptyList(),
                 sharedCount = sharedFiles.size,
                 downloadCount = if (preserveSession) prevState.downloadCount else 0,
                 received = if (preserveSession) prevState.received else emptyList(),
-                error = webTr(
+                error = WebHttpUtils.webTr(
                     "Wi-Fi veya Hotspot bağlantısı bulunamadı.",
                     "No Wi-Fi or Hotspot connection found.",
                 ),
@@ -196,12 +173,12 @@ class LocalWebServer(private val ctx: Context) {
         if (ss == null) {
             certFingerprint = null
             val errMsg = if (httpsEnabled) {
-                webTr(
+                WebHttpUtils.webTr(
                     "HTTPS (TLS) sunucusu başlatılamadı. Güvenlik için şifresiz HTTP'ye geçilmedi.",
                     "Failed to start HTTPS (TLS) server. Did not fall back to unencrypted HTTP.",
                 )
             } else {
-                webTr("Yerel sunucu başlatılamadı.", "Failed to start local server.")
+                WebHttpUtils.webTr("Yerel sunucu başlatılamadı.", "Failed to start local server.")
             }
             _state.value = WebServerState(
                 running = false,
@@ -211,7 +188,7 @@ class LocalWebServer(private val ctx: Context) {
                 oneTime = oneTime,
                 httpsEnabled = httpsEnabled,
                 requireApproval = requireApproval,
-                pendingRequests = if (preserveSession) sortedPendingRequests() else emptyList(),
+                pendingRequests = if (preserveSession) guard.sortedPendingRequests() else emptyList(),
                 certFingerprint = null,
                 sharedCount = sharedFiles.size,
                 downloadCount = if (preserveSession) prevState.downloadCount else 0,
@@ -249,7 +226,7 @@ class LocalWebServer(private val ctx: Context) {
             oneTime = oneTime,
             httpsEnabled = httpsEnabled,
             requireApproval = requireApproval,
-            pendingRequests = if (preserveSession) sortedPendingRequests() else emptyList(),
+            pendingRequests = if (preserveSession) guard.sortedPendingRequests() else emptyList(),
             certFingerprint = certFingerprint,
             sharedCount = sharedFiles.size,
             remainingSeconds = durationSeconds,
@@ -260,7 +237,7 @@ class LocalWebServer(private val ctx: Context) {
         timerTask?.cancel(false)
         timerTask = scheduler.scheduleAtFixedRate(
             {
-                cleanupAccessRecords(System.currentTimeMillis())
+                guard.cleanupAccessRecords(System.currentTimeMillis())
                 val rem = ((expiresAtMs - System.currentTimeMillis()) / 1000L).toInt()
                 if (rem <= 0) {
                     stop()
@@ -377,9 +354,9 @@ class LocalWebServer(private val ctx: Context) {
     fun setPinEnabled(enabled: Boolean) {
         pinEnabled = enabled
         if (enabled && pinCode.isEmpty()) {
-            pinCode = generatePin()
+            pinCode = WebHttpUtils.generatePin()
         }
-        pinRates.clear()
+        guard.clearPinRates()
         _state.update { it.copy(pinEnabled = enabled, pinCode = if (enabled) pinCode else null) }
     }
 
@@ -391,35 +368,24 @@ class LocalWebServer(private val ctx: Context) {
     fun setRequireApproval(enabled: Boolean) {
         requireApproval = enabled
         if (!enabled) {
-            val now = System.currentTimeMillis()
-            pendingAccess.keys.forEach { addBoundedRecord(approvedClients, it, now, MAX_APPROVED_CLIENTS) }
-            pendingAccess.clear()
-            deniedClients.clear()
+            guard.approveAllPending()
         }
         _state.update {
             it.copy(
                 requireApproval = enabled,
-                pendingRequests = sortedPendingRequests(),
+                pendingRequests = guard.sortedPendingRequests(),
             )
         }
     }
 
     fun approveRequest(requestId: String) {
-        val now = System.currentTimeMillis()
-        cleanupAccessRecords(now)
-        pendingAccess.remove(requestId)
-        deniedClients.remove(requestId)
-        addBoundedRecord(approvedClients, requestId, now, MAX_APPROVED_CLIENTS)
-        _state.update { it.copy(pendingRequests = sortedPendingRequests()) }
+        guard.approve(requestId)
+        _state.update { it.copy(pendingRequests = guard.sortedPendingRequests()) }
     }
 
     fun denyRequest(requestId: String) {
-        val now = System.currentTimeMillis()
-        cleanupAccessRecords(now)
-        pendingAccess.remove(requestId)
-        approvedClients.remove(requestId)
-        addBoundedRecord(deniedClients, requestId, now, MAX_DENIED_CLIENTS)
-        _state.update { it.copy(pendingRequests = sortedPendingRequests()) }
+        guard.deny(requestId)
+        _state.update { it.copy(pendingRequests = guard.sortedPendingRequests()) }
     }
 
     fun setHttpsEnabled(enabled: Boolean) {
@@ -447,11 +413,7 @@ class LocalWebServer(private val ctx: Context) {
         serverSocket = null
         certFingerprint = null
         activeDownloads.set(0)
-        pinRates.clear()
-        accessRequestRates.clear()
-        pendingAccess.clear()
-        approvedClients.clear()
-        deniedClients.clear()
+        guard.clearAll()
         runCatching { ss?.close() }
         _state.update {
             it.copy(
@@ -466,94 +428,13 @@ class LocalWebServer(private val ctx: Context) {
         }
     }
 
-    private fun sortedPendingRequests(): List<WebAccessRequest> =
-        pendingAccess.values.sortedByDescending { it.requestedAt }
-
-    private fun cleanupAccessRecords(now: Long = System.currentTimeMillis()) {
-        approvedClients.entries.removeIf { now - it.value >= APPROVED_CLIENT_TTL_MS }
-        deniedClients.entries.removeIf { now - it.value >= DENIED_CLIENT_TTL_MS }
-        synchronized(accessRequestRates) {
-            accessRequestRates.entries.removeIf { now - it.value.lastSeenMs >= ACCESS_RATE_STATE_TTL_MS }
-        }
-    }
-
-    private fun addBoundedRecord(
-        records: ConcurrentHashMap<String, Long>,
-        id: String,
-        now: Long,
-        maximum: Int,
-    ) {
-        synchronized(records) {
-            records[id] = now
-            while (records.size > maximum) {
-                val oldest = records.entries.minByOrNull { it.value } ?: break
-                records.remove(oldest.key, oldest.value)
-            }
-        }
-    }
-
-    /** IP bazlı sabit pencereli erişim isteği hız sınırı. */
-    private fun allowAccessRequest(clientIp: String, now: Long): Boolean {
-        synchronized(accessRequestRates) {
-            accessRequestRates.entries.removeIf {
-                now - it.value.lastSeenMs >= ACCESS_RATE_STATE_TTL_MS
-            }
-
-            var state = accessRequestRates[clientIp]
-            if (state == null) {
-                if (accessRequestRates.size >= MAX_TRACKED_ACCESS_IPS) return false
-                state = AccessRequestRateState(now, 0, now)
-                accessRequestRates[clientIp] = state
-            }
-
-            if (now - state.windowStartedMs >= ACCESS_RATE_WINDOW_MS) {
-                state.windowStartedMs = now
-                state.requests = 0
-            }
-            state.lastSeenMs = now
-            if (state.requests >= MAX_ACCESS_REQUESTS_PER_WINDOW) return false
-            state.requests++
-            return true
-        }
-    }
-
-    private fun getPinRate(clientIp: String, now: Long): PinRateState {
-        pinRates[clientIp]?.let { existing ->
-            synchronized(existing) { existing.lastSeenMs = now }
-            return existing
-        }
-        synchronized(pinRates) {
-            pinRates[clientIp]?.let { existing ->
-                synchronized(existing) { existing.lastSeenMs = now }
-                return existing
-            }
-            if (pinRates.size >= MAX_TRACKED_PIN_IPS) {
-                pinRates.entries.removeIf { (_, st) ->
-                    synchronized(st) { st.lockedUntilMs <= now && st.attempts == 0 }
-                }
-            }
-            if (pinRates.size >= MAX_TRACKED_PIN_IPS) {
-                val victim = pinRates.entries
-                    .filter { (_, st) -> synchronized(st) { st.lockedUntilMs <= now } }
-                    .minByOrNull { (_, st) -> synchronized(st) { st.lastSeenMs } }
-                    ?: pinRates.entries.minByOrNull { (_, st) -> synchronized(st) { st.lockedUntilMs } }
-                if (victim != null) {
-                    pinRates.remove(victim.key)
-                }
-            }
-            val created = PinRateState(lastSeenMs = now)
-            pinRates[clientIp] = created
-            return created
-        }
-    }
-
     private fun acceptLoop(ss: ServerSocket) {
         while (!ss.isClosed && serverSocket === ss) {
             val client = runCatching { ss.accept() }.getOrNull() ?: break
             if (!clientSlots.tryAcquire()) {
                 runCatching {
                     client.soTimeout = 2_000
-                    sendText(
+                    WebHttpUtils.sendText(
                         client.getOutputStream(),
                         "503 Service Unavailable",
                         "text/plain; charset=utf-8",
@@ -578,38 +459,14 @@ class LocalWebServer(private val ctx: Context) {
         }
     }
 
-    private fun readCookie(headers: Map<String, String>, name: String): String? {
-        val cookieHeader = headers["cookie"].orEmpty()
-        val prefix = "$name="
-        for (part in cookieHeader.split(';')) {
-            val kv = part.trim()
-            if (kv.startsWith(prefix)) {
-                return kv.removePrefix(prefix).trim().ifEmpty { null }
-            }
-        }
-        return null
-    }
-
     private fun isPinAuthorized(headers: Map<String, String>): Boolean {
         if (!pinEnabled) return true
         val expected = pinCode
         val fromHeader = headers["x-kshare-pin"]?.trim()
-        if (fromHeader != null && constantTimeEquals(fromHeader, expected)) return true
-        val fromCookie = readCookie(headers, "kshare_pin")
-        if (fromCookie != null && constantTimeEquals(fromCookie, expected)) return true
+        if (fromHeader != null && WebHttpUtils.constantTimeEquals(fromHeader, expected)) return true
+        val fromCookie = WebHttpUtils.readCookie(headers, "kshare_pin")
+        if (fromCookie != null && WebHttpUtils.constantTimeEquals(fromCookie, expected)) return true
         return false
-    }
-
-    private fun clientApprovalStatus(headers: Map<String, String>): String {
-        if (!requireApproval) return "approved"
-        val cid = readCookie(headers, "kshare_client") ?: return "none"
-        cleanupAccessRecords()
-        return when {
-            approvedClients.containsKey(cid) -> "approved"
-            pendingAccess.containsKey(cid) -> "pending"
-            deniedClients.containsKey(cid) -> "denied"
-            else -> "none"
-        }
     }
 
     private fun handleClient(socket: Socket) {
@@ -620,49 +477,31 @@ class LocalWebServer(private val ctx: Context) {
                 val input = BufferedInputStream(s.getInputStream(), 65_536)
                 val output = s.getOutputStream()
 
-                val requestLine = try {
-                    readAsciiLine(input, MAX_HEADER_LINE_BYTES)
-                } catch (_: HeaderLimitExceededException) {
-                    sendText(output, "414 URI Too Long", "text/plain; charset=utf-8", "Request line too long")
-                    return
-                } ?: return
-
-                val parts = requestLine.split(' ')
-                if (parts.size < 2) return
-                val method = parts[0].uppercase(Locale.ROOT)
-                val fullPath = parts[1]
-
-                val headers = HashMap<String, String>()
-                var headerCount = 0
-                var totalHeaderBytes = requestLine.length
-                try {
-                    while (true) {
-                        val line = readAsciiLine(input, MAX_HEADER_LINE_BYTES) ?: break
-                        if (line.isEmpty()) break
-                        headerCount++
-                        totalHeaderBytes += line.length
-                        if (headerCount > MAX_HEADER_COUNT || totalHeaderBytes > MAX_TOTAL_HEADER_BYTES) {
-                            throw HeaderLimitExceededException()
-                        }
-                        val colon = line.indexOf(':')
-                        if (colon > 0) {
-                            headers[line.substring(0, colon).trim().lowercase(Locale.ROOT)] =
-                                line.substring(colon + 1).trim()
-                        }
+                val parsed = WebHttpUtils.parseRequest(input)
+                val req = when (parsed) {
+                    is ParsedHttpRequest.Ok -> parsed
+                    ParsedHttpRequest.UriTooLong -> {
+                        WebHttpUtils.sendText(output, "414 URI Too Long", "text/plain; charset=utf-8", "Request line too long")
+                        return
                     }
-                } catch (_: HeaderLimitExceededException) {
-                    sendText(output, "431 Request Header Fields Too Large", "text/plain; charset=utf-8", "Headers too large")
-                    return
+                    ParsedHttpRequest.HeadersTooLarge -> {
+                        WebHttpUtils.sendText(output, "431 Request Header Fields Too Large", "text/plain; charset=utf-8", "Headers too large")
+                        return
+                    }
+                    ParsedHttpRequest.Empty, ParsedHttpRequest.Malformed -> return
                 }
 
+                val method = req.method
+                val fullPath = req.fullPath
+                val headers = req.headers
                 s.soTimeout = TRANSFER_TIMEOUT_MS
 
                 val pathOnly = fullPath.substringBefore('?')
                 val queryStr = fullPath.substringAfter('?', "")
                 val prefix = "/$token"
 
-                if (!constantTimePrefixMatch(pathOnly, prefix)) {
-                    sendText(output, "403 Forbidden", "text/plain; charset=utf-8", "Forbidden")
+                if (!WebHttpUtils.constantTimePrefixMatch(pathOnly, prefix)) {
+                    WebHttpUtils.sendText(output, "403 Forbidden", "text/plain; charset=utf-8", "Forbidden")
                     return
                 }
 
@@ -670,58 +509,21 @@ class LocalWebServer(private val ctx: Context) {
                 val isHead = method == "HEAD"
 
                 if ((method == "GET" || isHead) && subPath == "/") {
-                    sendText(output, "200 OK", "text/html; charset=utf-8", buildHtmlPage(), headOnly = isHead)
+                    WebHttpUtils.sendText(output, "200 OK", "text/html; charset=utf-8", buildWebShareHtml(httpsEnabled), headOnly = isHead)
                     output.flush()
                     runCatching { s.shutdownOutput() }
                     return
                 }
 
                 if (method == "POST" && subPath == "/api/auth") {
-                    val now = System.currentTimeMillis()
-                    val rate = getPinRate(clientIp, now)
-                    val locked = synchronized(rate) { now < rate.lockedUntilMs }
-                    if (locked) {
-                        sendText(output, "429 Too Many Requests", "application/json; charset=utf-8", "{\"ok\":false,\"locked\":true}")
-                        output.flush()
-                        runCatching { s.shutdownOutput() }
-                        return
-                    }
-                    val len = (headers["content-length"]?.toIntOrNull() ?: 0).coerceIn(0, 128)
-                    val buf = ByteArray(len)
-                    var readTotal = 0
-                    while (readTotal < len) {
-                        val r = input.read(buf, readTotal, len - readTotal)
-                        if (r <= 0) break
-                        readTotal += r
-                    }
-                    val entered = String(buf, 0, readTotal, StandardCharsets.UTF_8).trim()
-                    if (!pinEnabled || constantTimeEquals(entered, pinCode)) {
-                        synchronized(rate) {
-                            rate.attempts = 0
-                            rate.lockedUntilMs = 0L
-                            rate.lastSeenMs = now
-                        }
-                        val secureAttr = if (httpsEnabled) "; Secure" else ""
-                        val extra = "Set-Cookie: kshare_pin=$pinCode; Path=$prefix; HttpOnly; SameSite=Lax$secureAttr\r\n"
-                        sendText(output, "200 OK", "application/json; charset=utf-8", "{\"ok\":true}", extraHeaders = extra)
-                    } else {
-                        synchronized(rate) {
-                            rate.attempts += 1
-                            rate.lastSeenMs = now
-                            if (rate.attempts >= MAX_PIN_ATTEMPTS) {
-                                rate.lockedUntilMs = now + PIN_LOCKOUT_MS
-                                rate.attempts = 0
-                            }
-                        }
-                        sendText(output, "401 Unauthorized", "application/json; charset=utf-8", "{\"ok\":false}")
-                    }
+                    handlePinAuth(clientIp, headers, input, output, prefix)
                     output.flush()
                     runCatching { s.shutdownOutput() }
                     return
                 }
 
                 if (!isPinAuthorized(headers)) {
-                    sendText(
+                    WebHttpUtils.sendText(
                         output,
                         "401 Unauthorized",
                         "application/json; charset=utf-8",
@@ -734,64 +536,16 @@ class LocalWebServer(private val ctx: Context) {
                 }
 
                 if (method == "POST" && subPath == "/api/request-access") {
-                    if (!requireApproval) {
-                        sendText(output, "200 OK", "application/json; charset=utf-8", "{\"status\":\"approved\"}")
-                        output.flush()
-                        runCatching { s.shutdownOutput() }
-                        return
-                    }
-                    val now = System.currentTimeMillis()
-                    cleanupAccessRecords(now)
-                    val existingCid = readCookie(headers, "kshare_client")
-                    if (existingCid != null && approvedClients.containsKey(existingCid)) {
-                        sendText(output, "200 OK", "application/json; charset=utf-8", "{\"status\":\"approved\"}")
-                        output.flush()
-                        runCatching { s.shutdownOutput() }
-                        return
-                    }
-                    val cid = if (existingCid != null && existingCid.length in 8..32 && existingCid.all { it.isLetterOrDigit() }) {
-                        existingCid
-                    } else {
-                        generateClientId()
-                    }
-                    if (!allowAccessRequest(clientIp, now)) {
-                        sendText(output, "429 Too Many Requests", "application/json; charset=utf-8", "{\"status\":\"rate_limited\"}", extraHeaders = "Retry-After: 60\r\n")
-                        output.flush()
-                        runCatching { s.shutdownOutput() }
-                        return
-                    }
-                    deniedClients.remove(cid)
-                    if (!pendingAccess.containsKey(cid)) {
-                        pendingAccess.entries.removeIf { it.value.ip == clientIp }
-                        if (pendingAccess.size >= MAX_PENDING_REQUESTS) {
-                            val oldest = pendingAccess.values.minByOrNull { it.requestedAt }
-                            if (oldest != null) pendingAccess.remove(oldest.id)
-                        }
-                        val customClient = headers["x-kshare-client"]
-                            ?.replace(Regex("[\\u0000-\\u001F\\u007F]"), "")
-                            ?.trim()
-                            ?.take(40)
-                            ?.ifEmpty { null }
-                        val label = customClient ?: parseUserAgentLabel(headers["user-agent"])
-                        pendingAccess[cid] = WebAccessRequest(
-                            id = cid,
-                            ip = clientIp,
-                            clientLabel = label,
-                            requestedAt = System.currentTimeMillis(),
-                        )
-                        _state.update { it.copy(pendingRequests = sortedPendingRequests()) }
-                    }
-                    val secureAttr = if (httpsEnabled) "; Secure" else ""
-                    val extra = "Set-Cookie: kshare_client=$cid; Path=$prefix; HttpOnly; SameSite=Lax$secureAttr\r\n"
-                    sendText(output, "200 OK", "application/json; charset=utf-8", "{\"status\":\"pending\"}", extraHeaders = extra)
+                    handleRequestAccess(clientIp, headers, output, prefix)
                     output.flush()
                     runCatching { s.shutdownOutput() }
                     return
                 }
 
+                val clientId = WebHttpUtils.readCookie(headers, "kshare_client")
                 if ((method == "GET" || isHead) && subPath == "/api/approval-status") {
-                    val status = clientApprovalStatus(headers)
-                    sendText(
+                    val status = guard.statusOf(clientId, requireApproval)
+                    WebHttpUtils.sendText(
                         output,
                         "200 OK",
                         "application/json; charset=utf-8",
@@ -803,9 +557,9 @@ class LocalWebServer(private val ctx: Context) {
                     return
                 }
 
-                val approvalStatus = clientApprovalStatus(headers)
+                val approvalStatus = guard.statusOf(clientId, requireApproval)
                 if (approvalStatus != "approved") {
-                    sendText(
+                    WebHttpUtils.sendText(
                         output,
                         "403 Forbidden",
                         "application/json; charset=utf-8",
@@ -819,13 +573,13 @@ class LocalWebServer(private val ctx: Context) {
 
                 when {
                     (method == "GET" || isHead) && subPath == "/api/files" -> {
-                        sendText(output, "200 OK", "application/json; charset=utf-8", buildFilesJson(), headOnly = isHead)
+                        WebHttpUtils.sendText(output, "200 OK", "application/json; charset=utf-8", buildFilesJson(), headOnly = isHead)
                     }
                     (method == "GET" || isHead) && subPath.startsWith("/file/") -> {
                         val idx = subPath.removePrefix("/file/").substringBefore('/').toIntOrNull()
                         val item = idx?.let { sharedFiles.getOrNull(it) }
                         if (item == null) {
-                            sendText(output, "404 Not Found", "text/plain; charset=utf-8", "Not found", headOnly = isHead)
+                            WebHttpUtils.sendText(output, "404 Not Found", "text/plain; charset=utf-8", "Not found", headOnly = isHead)
                         } else {
                             streamFile(output, item, headers["range"], headOnly = isHead, inline = false)
                         }
@@ -834,7 +588,7 @@ class LocalWebServer(private val ctx: Context) {
                         val idx = subPath.removePrefix("/raw/").substringBefore('/').toIntOrNull()
                         val item = idx?.let { sharedFiles.getOrNull(it) }
                         if (item == null) {
-                            sendText(output, "404 Not Found", "text/plain; charset=utf-8", "Not found", headOnly = isHead)
+                            WebHttpUtils.sendText(output, "404 Not Found", "text/plain; charset=utf-8", "Not found", headOnly = isHead)
                         } else {
                             streamFile(output, item, headers["range"], headOnly = isHead, inline = true)
                         }
@@ -843,74 +597,166 @@ class LocalWebServer(private val ctx: Context) {
                         streamZip(output, headOnly = isHead)
                     }
                     method == "POST" && subPath == "/upload" -> {
-                        if (!allowUpload) {
-                            sendText(output, "403 Forbidden", "text/plain; charset=utf-8", "Uploads disabled")
-                            return
-                        }
-                        val len = headers["content-length"]?.toLongOrNull()
-                        if (len == null || len < 0L) {
-                            sendText(output, "411 Length Required", "application/json; charset=utf-8", "{\"ok\":false}")
-                            return
-                        }
-                        if (len > MAX_UPLOAD_BYTES) {
-                            sendText(output, "413 Payload Too Large", "application/json; charset=utf-8", "{\"ok\":false}")
-                            return
-                        }
-                        val rawName = headers["x-file-name"]
-                            ?: queryParam(queryStr, "name")
-                            ?: "file_${System.currentTimeMillis()}"
-                        val decodedName = runCatching {
-                            URLDecoder.decode(rawName, "UTF-8")
-                        }.getOrDefault(rawName)
-                        val saved = saveUploadedStream(input, decodedName, len)
-                        if (saved != null) {
-                            _state.update { st -> st.copy(received = listOf(saved) + st.received) }
-                            sendText(output, "200 OK", "application/json; charset=utf-8", "{\"ok\":true}")
-                        } else {
-                            sendText(output, "400 Bad Request", "application/json; charset=utf-8", "{\"ok\":false}")
-                        }
+                        handleUpload(headers, queryStr, input, output)
                     }
                     method == "POST" && subPath == "/text" -> {
-                        if (!allowUpload) {
-                            sendText(output, "403 Forbidden", "text/plain; charset=utf-8", "Uploads disabled")
-                            return
-                        }
-                        val len = headers["content-length"]?.toIntOrNull()
-                        if (len == null || len < 0 || len > MAX_TEXT_BYTES) {
-                            sendText(output, "413 Payload Too Large", "application/json; charset=utf-8", "{\"ok\":false}")
-                            return
-                        }
-                        val buf = ByteArray(len)
-                        var readTotal = 0
-                        while (readTotal < len) {
-                            val r = input.read(buf, readTotal, len - readTotal)
-                            if (r <= 0) break
-                            readTotal += r
-                        }
-                        if (readTotal != len) {
-                            sendText(output, "400 Bad Request", "application/json; charset=utf-8", "{\"ok\":false}")
-                            return
-                        }
-                        val text = String(buf, 0, readTotal, StandardCharsets.UTF_8).trim()
-                        if (text.isNotEmpty()) {
-                            val item = WebReceivedItem(
-                                id = System.nanoTime(),
-                                name = webTr("Metin / Bağlantı", "Text / Link"),
-                                size = text.length.toLong(),
-                                text = text,
-                            )
-                            _state.update { st -> st.copy(received = listOf(item) + st.received) }
-                        }
-                        sendText(output, "200 OK", "application/json; charset=utf-8", "{\"ok\":true}")
+                        handleTextUpload(headers, input, output)
                     }
                     else -> {
-                        sendText(output, "404 Not Found", "text/plain; charset=utf-8", "Not found", headOnly = isHead)
+                        WebHttpUtils.sendText(output, "404 Not Found", "text/plain; charset=utf-8", "Not found", headOnly = isHead)
                     }
                 }
                 output.flush()
                 runCatching { s.shutdownOutput() }
             }
         }
+    }
+
+    private fun handlePinAuth(
+        clientIp: String,
+        headers: Map<String, String>,
+        input: InputStream,
+        output: OutputStream,
+        prefix: String,
+    ) {
+        val now = System.currentTimeMillis()
+        if (guard.isPinLocked(clientIp, now)) {
+            WebHttpUtils.sendText(output, "429 Too Many Requests", "application/json; charset=utf-8", "{\"ok\":false,\"locked\":true}")
+            return
+        }
+        val len = (headers["content-length"]?.toIntOrNull() ?: 0).coerceIn(0, 128)
+        val buf = ByteArray(len)
+        var readTotal = 0
+        while (readTotal < len) {
+            val r = input.read(buf, readTotal, len - readTotal)
+            if (r <= 0) break
+            readTotal += r
+        }
+        val entered = String(buf, 0, readTotal, StandardCharsets.UTF_8).trim()
+        if (!pinEnabled || WebHttpUtils.constantTimeEquals(entered, pinCode)) {
+            guard.recordPinSuccess(clientIp, now)
+            val secureAttr = if (httpsEnabled) "; Secure" else ""
+            val extra = "Set-Cookie: kshare_pin=$pinCode; Path=$prefix; HttpOnly; SameSite=Lax$secureAttr\r\n"
+            WebHttpUtils.sendText(output, "200 OK", "application/json; charset=utf-8", "{\"ok\":true}", extraHeaders = extra)
+        } else {
+            guard.recordPinFailure(clientIp, now)
+            WebHttpUtils.sendText(output, "401 Unauthorized", "application/json; charset=utf-8", "{\"ok\":false}")
+        }
+    }
+
+    private fun handleRequestAccess(
+        clientIp: String,
+        headers: Map<String, String>,
+        output: OutputStream,
+        prefix: String,
+    ) {
+        if (!requireApproval) {
+            WebHttpUtils.sendText(output, "200 OK", "application/json; charset=utf-8", "{\"status\":\"approved\"}")
+            return
+        }
+        val now = System.currentTimeMillis()
+        val existingCid = WebHttpUtils.readCookie(headers, "kshare_client")
+        if (existingCid != null && guard.isApproved(existingCid, now)) {
+            WebHttpUtils.sendText(output, "200 OK", "application/json; charset=utf-8", "{\"status\":\"approved\"}")
+            return
+        }
+        val cid = if (existingCid != null && existingCid.length in 8..32 && existingCid.all { it.isLetterOrDigit() }) {
+            existingCid
+        } else {
+            WebHttpUtils.generateClientId()
+        }
+        if (!guard.allowAccessRequest(clientIp, now)) {
+            WebHttpUtils.sendText(
+                output,
+                "429 Too Many Requests",
+                "application/json; charset=utf-8",
+                "{\"status\":\"rate_limited\"}",
+                extraHeaders = "Retry-After: 60\r\n",
+            )
+            return
+        }
+        val customClient = headers["x-kshare-client"]
+            ?.replace(Regex("[\\u0000-\\u001F\\u007F]"), "")
+            ?.trim()
+            ?.take(40)
+            ?.ifEmpty { null }
+        val label = customClient ?: WebHttpUtils.parseUserAgentLabel(headers["user-agent"])
+        if (guard.addPendingRequest(cid, clientIp, label, now)) {
+            _state.update { it.copy(pendingRequests = guard.sortedPendingRequests()) }
+        }
+        val secureAttr = if (httpsEnabled) "; Secure" else ""
+        val extra = "Set-Cookie: kshare_client=$cid; Path=$prefix; HttpOnly; SameSite=Lax$secureAttr\r\n"
+        WebHttpUtils.sendText(output, "200 OK", "application/json; charset=utf-8", "{\"status\":\"pending\"}", extraHeaders = extra)
+    }
+
+    private fun handleUpload(
+        headers: Map<String, String>,
+        queryStr: String,
+        input: InputStream,
+        output: OutputStream,
+    ) {
+        if (!allowUpload) {
+            WebHttpUtils.sendText(output, "403 Forbidden", "text/plain; charset=utf-8", "Uploads disabled")
+            return
+        }
+        val len = headers["content-length"]?.toLongOrNull()
+        if (len == null || len < 0L) {
+            WebHttpUtils.sendText(output, "411 Length Required", "application/json; charset=utf-8", "{\"ok\":false}")
+            return
+        }
+        if (len > MAX_UPLOAD_BYTES) {
+            WebHttpUtils.sendText(output, "413 Payload Too Large", "application/json; charset=utf-8", "{\"ok\":false}")
+            return
+        }
+        val rawName = headers["x-file-name"]
+            ?: WebHttpUtils.queryParam(queryStr, "name")
+            ?: "file_${System.currentTimeMillis()}"
+        val decodedName = runCatching { URLDecoder.decode(rawName, "UTF-8") }.getOrDefault(rawName)
+        val saved = saveUploadedStream(input, decodedName, len)
+        if (saved != null) {
+            _state.update { st -> st.copy(received = listOf(saved) + st.received) }
+            WebHttpUtils.sendText(output, "200 OK", "application/json; charset=utf-8", "{\"ok\":true}")
+        } else {
+            WebHttpUtils.sendText(output, "400 Bad Request", "application/json; charset=utf-8", "{\"ok\":false}")
+        }
+    }
+
+    private fun handleTextUpload(
+        headers: Map<String, String>,
+        input: InputStream,
+        output: OutputStream,
+    ) {
+        if (!allowUpload) {
+            WebHttpUtils.sendText(output, "403 Forbidden", "text/plain; charset=utf-8", "Uploads disabled")
+            return
+        }
+        val len = headers["content-length"]?.toIntOrNull()
+        if (len == null || len < 0 || len > MAX_TEXT_BYTES) {
+            WebHttpUtils.sendText(output, "413 Payload Too Large", "application/json; charset=utf-8", "{\"ok\":false}")
+            return
+        }
+        val buf = ByteArray(len)
+        var readTotal = 0
+        while (readTotal < len) {
+            val r = input.read(buf, readTotal, len - readTotal)
+            if (r <= 0) break
+            readTotal += r
+        }
+        if (readTotal != len) {
+            WebHttpUtils.sendText(output, "400 Bad Request", "application/json; charset=utf-8", "{\"ok\":false}")
+            return
+        }
+        val text = String(buf, 0, readTotal, StandardCharsets.UTF_8).trim()
+        if (text.isNotEmpty()) {
+            val item = WebReceivedItem(
+                id = System.nanoTime(),
+                name = WebHttpUtils.webTr("Metin / Bağlantı", "Text / Link"),
+                size = text.length.toLong(),
+                text = text,
+            )
+            _state.update { st -> st.copy(received = listOf(item) + st.received) }
+        }
+        WebHttpUtils.sendText(output, "200 OK", "application/json; charset=utf-8", "{\"ok\":true}")
     }
 
     private fun streamFile(
@@ -975,7 +821,7 @@ class LocalWebServer(private val ctx: Context) {
         }
 
         val stream = openUriStream(ctx, item.uri) ?: run {
-            sendText(output, "404 Not Found", "text/plain; charset=utf-8", "File unavailable")
+            WebHttpUtils.sendText(output, "404 Not Found", "text/plain; charset=utf-8", "File unavailable")
             return
         }
 
@@ -988,7 +834,7 @@ class LocalWebServer(private val ctx: Context) {
             stream.use { ins ->
                 output.write(sb.toString().toByteArray(StandardCharsets.UTF_8))
                 if (start > 0L) {
-                    skipFully(ins, start)
+                    WebHttpUtils.skipFully(ins, start)
                 }
                 val buffer = ByteArray(65_536)
                 var remaining = contentLen
@@ -1074,7 +920,7 @@ class LocalWebServer(private val ctx: Context) {
 
     private fun saveUploadedStream(input: InputStream, rawName: String, expectedLength: Long): WebReceivedItem? {
         if (expectedLength < 0L || expectedLength > MAX_UPLOAD_BYTES) return null
-        val cleanName = sanitizeUploadName(rawName)
+        val cleanName = WebHttpUtils.sanitizeUploadName(rawName)
 
         val resolver = ctx.contentResolver
         val values = ContentValues().apply {
@@ -1119,13 +965,11 @@ class LocalWebServer(private val ctx: Context) {
 
     private fun buildFilesJson(): String {
         val items = sharedFiles.mapIndexed { idx, f ->
-            val previewPart = f.textPreview?.let { ",\"preview\":\"${jsonEscape(it)}\"" } ?: ""
-            "{\"index\":$idx,\"name\":\"${jsonEscape(f.name)}\",\"size\":\"${jsonEscape(FileStore.sizeText(f.size))}\",\"rawSize\":${f.size},\"media\":\"${f.mediaType}\"$previewPart}"
+            val previewPart = f.textPreview?.let { ",\"preview\":\"${WebHttpUtils.jsonEscape(it)}\"" } ?: ""
+            "{\"index\":$idx,\"name\":\"${WebHttpUtils.jsonEscape(f.name)}\",\"size\":\"${WebHttpUtils.jsonEscape(FileStore.sizeText(f.size))}\",\"rawSize\":${f.size},\"media\":\"${f.mediaType}\"$previewPart}"
         }.joinToString(",")
         return "{\"allowUpload\":$allowUpload,\"https\":$httpsEnabled,\"files\":[$items]}"
     }
-
-    private fun buildHtmlPage(): String = buildWebShareHtml(httpsEnabled)
 
     private companion object {
         const val TLS_KEY_ALIAS = "kshare_local_https"
@@ -1133,129 +977,9 @@ class LocalWebServer(private val ctx: Context) {
         const val MAX_CONCURRENT_CLIENTS = 16
         const val HEADER_TIMEOUT_MS = 15_000
         const val TRANSFER_TIMEOUT_MS = 60_000
-        const val MAX_HEADER_LINE_BYTES = 4_096
-        const val MAX_HEADER_COUNT = 64
-        const val MAX_TOTAL_HEADER_BYTES = 16_384
         const val MAX_UPLOAD_BYTES = 4L * 1024L * 1024L * 1024L
         const val MAX_TEXT_BYTES = 64 * 1024
-        const val MAX_PIN_ATTEMPTS = 5
-        const val PIN_LOCKOUT_MS = 30_000L
-        const val MAX_TRACKED_PIN_IPS = 256
-        const val MAX_PENDING_REQUESTS = 20
-        const val MAX_APPROVED_CLIENTS = 100
-        const val MAX_DENIED_CLIENTS = 100
-        const val APPROVED_CLIENT_TTL_MS = 30 * 60 * 1000L
-        const val DENIED_CLIENT_TTL_MS = 5 * 60 * 1000L
-        const val ACCESS_RATE_WINDOW_MS = 60_000L
-        const val MAX_ACCESS_REQUESTS_PER_WINDOW = 5
-        const val MAX_TRACKED_ACCESS_IPS = 256
-        const val ACCESS_RATE_STATE_TTL_MS = 10 * 60 * 1000L
     }
-}
-
-private fun parseUserAgentLabel(ua: String?): String {
-    val s = ua.orEmpty().lowercase(Locale.ROOT)
-    val os = when {
-        "iphone" in s -> "iPhone"
-        "ipad" in s -> "iPad"
-        "android" in s -> "Android"
-        "windows" in s -> "Windows"
-        "mac os" in s || "macintosh" in s -> "macOS"
-        "linux" in s -> "Linux"
-        else -> webTr("Tarayıcı", "Browser")
-    }
-    val browser = when {
-        "edg/" in s -> "Edge"
-        "opr/" in s || "opera" in s -> "Opera"
-        "samsungbrowser" in s -> "Samsung Internet"
-        "firefox" in s -> "Firefox"
-        "chrome" in s || "crios" in s -> "Chrome"
-        "safari" in s -> "Safari"
-        else -> ""
-    }
-    return if (browser.isNotEmpty()) "$os · $browser" else os
-}
-
-private fun generateClientId(): String {
-    val chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
-    val rnd = SecureRandom()
-    return (1..20).map { chars[rnd.nextInt(chars.length)] }.joinToString("")
-}
-
-private fun constantTimeEquals(a: String, b: String): Boolean =
-    MessageDigest.isEqual(a.toByteArray(StandardCharsets.UTF_8), b.toByteArray(StandardCharsets.UTF_8))
-
-private fun constantTimePrefixMatch(path: String, prefix: String): Boolean {
-    if (path.length < prefix.length) return false
-    if (path.length > prefix.length && path[prefix.length] != '/') return false
-    return constantTimeEquals(path.substring(0, prefix.length), prefix)
-}
-
-private fun sanitizeUploadName(rawName: String): String {
-    val clean = rawName
-        .replace('\\', '/')
-        .substringAfterLast('/')
-        .replace(Regex("[\\u0000-\\u001F\\u007F\\u202A-\\u202E\\u2066-\\u2069]"), "")
-        .replace(Regex("[<>:\"/\\\\|?*]"), "_")
-        .trim()
-        .trimStart('.')
-        .trim()
-    return if (clean.isEmpty() || clean == "." || clean == "..") {
-        "file_${System.currentTimeMillis()}"
-    } else {
-        clean.take(180)
-    }
-}
-
-private fun detectMimeAndMedia(name: String): Pair<String, String> =
-    when (name.substringAfterLast('.', "").lowercase(Locale.ROOT)) {
-        "jpg", "jpeg" -> "image/jpeg" to "image"
-        "png" -> "image/png" to "image"
-        "webp" -> "image/webp" to "image"
-        "gif" -> "image/gif" to "image"
-        "bmp" -> "image/bmp" to "image"
-        "svg" -> "image/svg+xml" to "image"
-        "mp4", "m4v" -> "video/mp4" to "video"
-        "webm" -> "video/webm" to "video"
-        "mov" -> "video/quicktime" to "video"
-        "mkv" -> "video/x-matroska" to "video"
-        "3gp" -> "video/3gpp" to "video"
-        "mp3" -> "audio/mpeg" to "audio"
-        "m4a" -> "audio/mp4" to "audio"
-        "wav" -> "audio/wav" to "audio"
-        "ogg", "opus" -> "audio/ogg" to "audio"
-        "flac" -> "audio/flac" to "audio"
-        "txt", "md", "log", "json", "csv" -> "text/plain; charset=utf-8" to "text"
-        else -> "application/octet-stream" to "other"
-    }
-
-private fun skipFully(ins: InputStream, bytesToSkip: Long) {
-    var remaining = bytesToSkip
-    val buf = ByteArray(16_384)
-    while (remaining > 0L) {
-        val skipped = ins.skip(remaining)
-        if (skipped > 0L) {
-            remaining -= skipped
-        } else {
-            val n = ins.read(buf, 0, minOf(buf.size.toLong(), remaining).toInt())
-            if (n <= 0) break
-            remaining -= n
-        }
-    }
-}
-
-private fun webTr(trText: String, enText: String): String =
-    if (Locale.getDefault().language == "tr") trText else enText
-
-private fun generateToken(): String {
-    val chars = "abcdefghjkmnpqrstuvwxyz23456789"
-    val rnd = SecureRandom()
-    return (1..10).map { chars[rnd.nextInt(chars.length)] }.joinToString("")
-}
-
-private fun generatePin(): String {
-    val rnd = SecureRandom()
-    return String.format(Locale.US, "%04d", rnd.nextInt(10_000))
 }
 
 private fun findLocalIpv4(): String? {
@@ -1297,7 +1021,7 @@ private fun resolveSharedFile(ctx: Context, uri: Uri, index: Int): WebSharedFile
         }
         (n?.ifBlank { null } ?: uri.lastPathSegment?.substringAfterLast('/') ?: "file_$index") to s
     }
-    val (mime, media) = detectMimeAndMedia(name)
+    val (mime, media) = WebHttpUtils.detectMimeAndMedia(name)
     val preview = readTextPreview(ctx, uri, name, size)
     return WebSharedFile(
         uri = uri,
@@ -1335,63 +1059,3 @@ private fun openUriStream(ctx: Context, uri: Uri): InputStream? {
     }
     return runCatching { ctx.contentResolver.openInputStream(uri) }.getOrNull()
 }
-
-private fun readAsciiLine(input: InputStream, maxBytes: Int): String? {
-    val out = ByteArrayOutputStream()
-    var prev = -1
-    while (true) {
-        val b = input.read()
-        if (b == -1) {
-            return if (out.size() == 0) null else out.toString("UTF-8")
-        }
-        if (b == '\n'.code) {
-            val bytes = out.toByteArray()
-            val len = if (prev == '\r'.code && bytes.isNotEmpty()) bytes.size - 1 else bytes.size
-            return String(bytes, 0, len, StandardCharsets.UTF_8)
-        }
-        if (out.size() >= maxBytes) {
-            throw HeaderLimitExceededException()
-        }
-        out.write(b)
-        prev = b
-    }
-}
-
-private fun sendText(
-    output: OutputStream,
-    status: String,
-    contentType: String,
-    body: String,
-    headOnly: Boolean = false,
-    extraHeaders: String = "",
-) {
-    val bytes = body.toByteArray(StandardCharsets.UTF_8)
-    val header = "HTTP/1.1 $status\r\n" +
-        "Content-Type: $contentType\r\n" +
-        "Content-Length: ${bytes.size}\r\n" +
-        "X-Content-Type-Options: nosniff\r\n" +
-        "Cache-Control: no-store\r\n" +
-        extraHeaders +
-        "Connection: close\r\n\r\n"
-    output.write(header.toByteArray(StandardCharsets.UTF_8))
-    if (!headOnly) output.write(bytes)
-    output.flush()
-}
-
-private fun queryParam(query: String, key: String): String? {
-    if (query.isEmpty()) return null
-    for (pair in query.split('&')) {
-        val eq = pair.indexOf('=')
-        if (eq > 0 && pair.substring(0, eq) == key) {
-            return pair.substring(eq + 1)
-        }
-    }
-    return null
-}
-
-private fun jsonEscape(s: String): String =
-    s.replace("\\", "\\\\")
-        .replace("\"", "\\\"")
-        .replace("\n", "\\n")
-        .replace("\r", "")
-        .replace("\t", "\\t")
