@@ -1,0 +1,7 @@
+v2.6.0 - Security, Testing & Modular Architecture
+
+- KSL2 mutually authenticated LAN handshake with SHA-256 transcript signing & 6-digit codes
+- 6-digit Web/QR PIN, per-IP lockout & rate limiting (LocalWebSecurity)
+- Strict file header limits, AES-256-GCM EOF checks & Zip-Slip/zip-bomb protection
+- Domain-scoped network security config & Android 12+/14+ package installer updates
+- 7 JVM unit test suites in CI & modularized core/phone/wear architecture
