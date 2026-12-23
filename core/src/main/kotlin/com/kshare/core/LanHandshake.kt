@@ -103,7 +103,7 @@ internal object LanHandshake {
             ((mdCode[1].toInt() and 0xFF) shl 16) or
             ((mdCode[2].toInt() and 0xFF) shl 8) or
             (mdCode[3].toInt() and 0xFF)
-        val digits = String.format(Locale.US, "%04d", rawInt % 10_000)
+        val digits = String.format(Locale.US, "%06d", rawInt % 1_000_000)
 
         return SecretKeySpec(mdKey, "AES") to digits
     }
