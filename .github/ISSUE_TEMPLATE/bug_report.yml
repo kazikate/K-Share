@@ -1,0 +1,94 @@
+name: 🐛 Bug Report
+description: Report a crash, transfer issue, or unexpected behavior in K-Share.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping improve **K-Share**! Please fill out the details below so I can reproduce and fix the issue quickly.
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Affected Platform
+      description: Where did the issue happen?
+      options:
+        - Phone (Android)
+        - Watch (Wear OS)
+        - Phone ↔ Phone Transfer
+        - Phone ↔ Watch Transfer
+        - Web / QR Share (Browser)
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Feature / Area
+      options:
+        - LAN Discovery / KSL2 Handshake
+        - Wi-Fi Transfer (V3E / Pause & Resume)
+        - Nearby / Bluetooth Fallback
+        - Web / QR Share & QR Scanner
+        - Package Installer (APK / APKS / XAPK / APKM / Root / Shizuku)
+        - File Manager & ZIP Extract
+        - In-App Updater
+        - UI / Theme / Splash Screen
+        - Other
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: K-Share Version
+      description: Found in Settings → About (mention both Phone & Watch versions if applicable).
+      placeholder: "e.g. Phone v2.6.0 / Watch v2.6.0"
+    validations:
+      required: true
+
+  - type: input
+    id: device
+    attributes:
+      label: Device Model & OS Version
+      placeholder: "e.g. Galaxy S23 Ultra (Android 15) / Galaxy Watch 7 (Wear OS 5)"
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What Happened?
+      description: Describe the bug clearly and what you expected to happen instead.
+      placeholder: "When I try to..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      placeholder: |
+        1. Open K-Share on...
+        2. Tap on...
+        3. See error...
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Screenshots or Logs (Optional)
+      description: Paste any error message, logcat output, or drag & drop screenshots here.
+      render: text
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Pre-submission Checklist
+      options:
+        - label: I tested on the latest release of K-Share (both devices updated if transferring).
+          required: true
+        - label: I checked existing issues to make sure this isn't a duplicate.
+          required: true
