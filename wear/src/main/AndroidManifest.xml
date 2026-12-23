@@ -11,7 +11,13 @@
         </intent>
     </queries>
 
-    <!-- K-Share'in kurduğu uygulamaları sistem onayı olmadan sessizce güncellemek için (Android 12+ / Wear OS 4+) -->
+    <!-- LAN keşfi ve Wi-Fi ağ durumu -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+
+    <!-- APK kurulumu ve K-Share'in kurduğu uygulamaları sessizce güncellemek için (Android 12+ / Wear OS 4+) -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
 
     <!-- Ambient (AOD) ve arka plan aktarım koruması -->
@@ -106,6 +112,7 @@
             android:name=".WearVersionListenerService"
             android:exported="true">
             <intent-filter>
+                <action android:name="android.intent.action.gms.wearable.MESSAGE_RECEIVED" tools:node="remove" />
                 <action android:name="com.google.android.gms.wearable.MESSAGE_RECEIVED" />
                 <data
                     android:host="*"
