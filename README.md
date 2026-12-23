@@ -125,6 +125,8 @@ Built with **Material 3 Expressive**, it brings dynamic colors, progressive fros
 <a id="installation"></a>
 ## 📥 Installation
 
+[<img src="https://raw.githubusercontent.com/ImranR98/Obtainium/main/assets/graphics/badge_obtainium.png" alt="Get it on Obtainium" height="54">](https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/kazikate/K-Share)
+
 Download the APKs you need from the [Releases](https://github.com/kazikate/K-Share/releases/latest) page:
 * **Phone:** `K-Share-phone-<version>.apk` *(install on each phone for phone-to-phone transfers)*
 * **Watch:** `K-Share-watch-<version>.apk`
