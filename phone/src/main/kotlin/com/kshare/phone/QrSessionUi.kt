@@ -2,37 +2,22 @@
 
 package com.kshare.phone
 
-import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
-import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
-import android.os.Environment
-import android.provider.MediaStore
-import android.provider.OpenableColumns
 import android.widget.Toast
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.camera.core.CameraSelector
-import androidx.camera.core.ImageAnalysis
-import androidx.camera.core.Preview
-import androidx.camera.lifecycle.ProcessCameraProvider
-import androidx.camera.view.PreviewView
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -40,7 +25,6 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -51,7 +35,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.BottomSheetDefaults
@@ -59,7 +42,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.LoadingIndicator
@@ -70,7 +52,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -82,9 +63,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -96,699 +74,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
-import androidx.core.content.ContextCompat
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.google.zxing.BarcodeFormat
-import com.google.zxing.BinaryBitmap
-import com.google.zxing.DecodeHintType
-import com.google.zxing.MultiFormatReader
-import com.google.zxing.PlanarYUVLuminanceSource
-import com.google.zxing.common.HybridBinarizer
 import com.kshare.core.FileActions
-import java.io.BufferedInputStream
-import java.io.ByteArrayOutputStream
-import java.io.IOException
-import java.io.InputStream
-import java.net.Inet4Address
-import java.net.InetAddress
-import java.net.InetSocketAddress
-import java.net.Socket
-import java.net.SocketTimeoutException
-import java.net.URL
-import java.net.URLEncoder
-import java.nio.charset.StandardCharsets
-import java.security.MessageDigest
-import java.security.SecureRandom
-import java.security.cert.CertificateException
-import java.security.cert.X509Certificate
-import java.util.Locale
-import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicBoolean
-import javax.net.ssl.SSLContext
-import javax.net.ssl.SSLSocket
-import javax.net.ssl.X509TrustManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import org.json.JSONObject
-
-private fun qrTr(trText: String, enText: String): String =
-    if (Locale.getDefault().language == "tr") trText else enText
 
 private val QrUrlPattern = Regex("https?://[^\\s]+", RegexOption.IGNORE_CASE)
-
-// ---------- QR Tarayıcı (CameraX + ZXing) ----------
-
-@Composable
-fun QrScannerOverlay(
-    onScanned: (String) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val ctx = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
-    val haptic = LocalHapticFeedback.current
-    val scheme = MaterialTheme.colorScheme
-
-    BackHandler(onBack = onDismiss)
-
-    var hasCameraPerm by remember {
-        mutableStateOf(
-            ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED,
-        )
-    }
-    val permLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission(),
-    ) { granted -> hasCameraPerm = granted }
-
-    LaunchedEffect(Unit) {
-        if (!hasCameraPerm) permLauncher.launch(Manifest.permission.CAMERA)
-    }
-
-    val handled = remember { AtomicBoolean(false) }
-    val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
-    val cameraProviderRef = remember { mutableStateOf<ProcessCameraProvider?>(null) }
-
-    DisposableEffect(Unit) {
-        onDispose {
-            runCatching { cameraProviderRef.value?.unbindAll() }
-            analysisExecutor.shutdown()
-        }
-    }
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black),
-    ) {
-        if (hasCameraPerm) {
-            AndroidView(
-                modifier = Modifier.fillMaxSize(),
-                factory = { viewCtx ->
-                    val previewView = PreviewView(viewCtx).apply {
-                        scaleType = PreviewView.ScaleType.FILL_CENTER
-                    }
-                    val future = ProcessCameraProvider.getInstance(viewCtx)
-                    future.addListener(
-                        {
-                            val provider = runCatching { future.get() }.getOrNull() ?: return@addListener
-                            cameraProviderRef.value = provider
-                            val preview = Preview.Builder().build().also {
-                                it.surfaceProvider = previewView.surfaceProvider
-                            }
-                            val reader = MultiFormatReader().apply {
-                                setHints(
-                                    mapOf(
-                                        DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE),
-                                        DecodeHintType.TRY_HARDER to true,
-                                    ),
-                                )
-                            }
-                            val analysis = ImageAnalysis.Builder()
-                                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                                .build()
-                            analysis.setAnalyzer(analysisExecutor) { image ->
-                                try {
-                                    if (handled.get()) return@setAnalyzer
-                                    val plane = image.planes[0]
-                                    val w = image.width
-                                    val h = image.height
-                                    val rowStride = plane.rowStride
-                                    val buf = plane.buffer
-                                    val data = ByteArray(w * h)
-                                    if (rowStride == w) {
-                                        buf.get(data, 0, w * h)
-                                    } else {
-                                        val row = ByteArray(rowStride)
-                                        for (y in 0 until h) {
-                                            val toRead = minOf(rowStride, buf.remaining())
-                                            if (toRead <= 0) break
-                                            buf.get(row, 0, toRead)
-                                            System.arraycopy(row, 0, data, y * w, minOf(w, toRead))
-                                        }
-                                    }
-                                    val src = PlanarYUVLuminanceSource(data, w, h, 0, 0, w, h, false)
-                                    val result = runCatching {
-                                        reader.decodeWithState(BinaryBitmap(HybridBinarizer(src)))
-                                    }.getOrNull()
-                                    val text = result?.text?.trim()
-                                    if (!text.isNullOrEmpty()) {
-                                        val resolved = extractKShareSessionUrl(text)
-                                        if (resolved != null && handled.compareAndSet(false, true)) {
-                                            previewView.post {
-                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                onScanned(resolved)
-                                            }
-                                        }
-                                    }
-                                } finally {
-                                    image.close()
-                                }
-                            }
-                            runCatching {
-                                provider.unbindAll()
-                                provider.bindToLifecycle(
-                                    lifecycleOwner,
-                                    CameraSelector.DEFAULT_BACK_CAMERA,
-                                    preview,
-                                    analysis,
-                                )
-                            }
-                        },
-                        ContextCompat.getMainExecutor(viewCtx),
-                    )
-                    previewView
-                },
-            )
-
-            Box(
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .size(250.dp)
-                    .border(2.5.dp, scheme.primary, RoundedCornerShape(28.dp)),
-            )
-
-            Surface(
-                shape = CircleShape,
-                color = Color.Black.copy(alpha = 0.65f),
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-                    .padding(bottom = 44.dp),
-            ) {
-                Text(
-                    text = qrTr("K-Share QR kodunu çerçeveye hizala", "Align the K-Share QR code in the frame"),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Color.White,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
-                )
-            }
-        } else {
-            Column(
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .padding(horizontal = 32.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                Text(
-                    text = qrTr("QR kod taramak için kamera izni gerekli", "Camera permission is required to scan QR codes"),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = Color.White,
-                    textAlign = TextAlign.Center,
-                )
-                Button(onClick = { permLauncher.launch(Manifest.permission.CAMERA) }) {
-                    Text(qrTr("İzin Ver", "Grant Permission"))
-                }
-            }
-        }
-
-        Row(
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Surface(shape = CircleShape, color = Color.Black.copy(alpha = 0.6f)) {
-                Text(
-                    text = qrTr("QR Tara", "Scan QR"),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color.White,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                )
-            }
-            FilledTonalIconButton(onClick = onDismiss) {
-                Icon(Icons.Filled.Close, contentDescription = qrTr("Kapat", "Close"))
-            }
-        }
-    }
-}
-
-// ---------- Yerel Oturum İstemcisi (Doğrudan TCP / TLS Soket) ----------
-
-private data class ParsedSessionUrl(
-    val host: String,
-    val port: Int,
-    val tokenPrefix: String,
-    val isHttps: Boolean,
-    val certFingerprintHex: String?,
-)
-
-private data class RawHttpResponse(
-    val statusCode: Int,
-    val contentLength: Long,
-    val body: String,
-)
-
-private data class RemoteFileItem(
-    val index: Int,
-    val name: String,
-    val sizeText: String,
-    val rawSize: Long,
-    val media: String,
-    val preview: String?,
-)
-
-private sealed interface SessionFetchResult {
-    data class Ready(val allowUpload: Boolean, val files: List<RemoteFileItem>) : SessionFetchResult
-    data object PinRequired : SessionFetchResult
-    data class ApprovalRequired(val status: String) : SessionFetchResult
-    data class Error(val message: String) : SessionFetchResult
-}
-
-internal fun extractKShareSessionUrl(raw: String): String? {
-    val trimmed = raw.trim()
-    if (trimmed.startsWith("kshare://join", ignoreCase = true)) {
-        val inner = runCatching { Uri.parse(trimmed).getQueryParameter("url") }.getOrNull()?.trim()
-        if (!inner.isNullOrEmpty()) return extractKShareSessionUrl(inner)
-        return null
-    }
-    return parseSessionUrl(trimmed)?.let { trimmed }
-}
-
-private fun parseSessionUrl(raw: String): ParsedSessionUrl? {
-    val trimmed = raw.trim()
-    val frag = trimmed.substringAfter('#', "")
-    val withoutFrag = trimmed.substringBefore('#').substringBefore('?').trimEnd('/')
-    val url = runCatching { URL(withoutFrag) }.getOrNull() ?: return null
-    val proto = url.protocol.lowercase(Locale.US)
-    if (proto != "http" && proto != "https") return null
-    val host = url.host ?: return null
-    val addr = runCatching { InetAddress.getByName(host) }.getOrNull() ?: return null
-    if (addr !is Inet4Address || !addr.isSiteLocalAddress) return null
-    val token = url.path?.trim('/').orEmpty()
-    if (token.isEmpty() || '/' in token) return null
-    val port = if (url.port > 0) url.port else if (proto == "https") 443 else 80
-
-    var fpHex: String? = null
-    if (frag.isNotEmpty()) {
-        for (part in frag.split('&')) {
-            if (part.startsWith("fp=")) {
-                val candidate = part.removePrefix("fp=").replace(":", "").lowercase(Locale.US)
-                if (candidate.length == 64 && candidate.all { it in '0'..'9' || it in 'a'..'f' }) {
-                    fpHex = candidate
-                }
-            }
-        }
-    }
-    return ParsedSessionUrl(
-        host = host,
-        port = port,
-        tokenPrefix = "/$token",
-        isHttps = proto == "https",
-        certFingerprintHex = fpHex,
-    )
-}
-
-private class QrSessionClient(
-    private val ctx: Context,
-    private val session: ParsedSessionUrl,
-    private val clientName: String,
-) {
-    private val cookies = LinkedHashMap<String, String>()
-
-    private val asciiClientHeader: String = "K-Share - $clientName"
-        .map { ch -> if (ch.code in 0x20..0x7E) ch else ' ' }
-        .joinToString("")
-        .replace(Regex("\\s+"), " ")
-        .trim()
-        .ifEmpty { "K-Share App" }
-        .take(40)
-
-    private val pinnedSslContext: SSLContext? by lazy {
-        val fp = session.certFingerprintHex ?: return@lazy null
-        val expectedBytes = hexToBytes(fp) ?: return@lazy null
-        val tm = object : X509TrustManager {
-            override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
-            override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {
-                val leaf = chain?.firstOrNull() ?: throw CertificateException("Empty certificate chain")
-                val actual = MessageDigest.getInstance("SHA-256").digest(leaf.encoded)
-                if (!MessageDigest.isEqual(actual, expectedBytes)) {
-                    throw CertificateException("Certificate fingerprint mismatch")
-                }
-            }
-            override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
-        }
-        SSLContext.getInstance("TLS").apply {
-            init(null, arrayOf(tm), SecureRandom())
-        }
-    }
-
-    private fun openSocket(readTimeoutMs: Int = 8_000): Socket {
-        val raw = Socket()
-        raw.tcpNoDelay = true
-        raw.connect(InetSocketAddress(session.host, session.port), 4_000)
-        raw.soTimeout = readTimeoutMs
-        if (!session.isHttps) return raw
-
-        val sslCtx = pinnedSslContext ?: run {
-            runCatching { raw.close() }
-            throw IOException(
-                qrTr(
-                    "HTTPS oturumu için sertifika parmak izi eksik. QR kodu yeniden okut.",
-                    "Missing certificate fingerprint for HTTPS session. Rescan the QR code.",
-                ),
-            )
-        }
-        val ssl = sslCtx.socketFactory.createSocket(raw, session.host, session.port, true) as SSLSocket
-        ssl.soTimeout = readTimeoutMs
-        ssl.startHandshake()
-        return ssl
-    }
-
-    private fun buildCookieHeader(): String? = synchronized(cookies) {
-        if (cookies.isEmpty()) null
-        else cookies.entries.joinToString("; ") { "${it.key}=${it.value}" }
-    }
-
-    private fun recordSetCookie(headerValue: String) {
-        val kv = headerValue.substringBefore(';').trim()
-        val eq = kv.indexOf('=')
-        if (eq > 0) {
-            synchronized(cookies) {
-                cookies[kv.substring(0, eq).trim()] = kv.substring(eq + 1).trim()
-            }
-        }
-    }
-
-    private fun readAsciiLine(input: InputStream): String? {
-        val out = ByteArrayOutputStream()
-        var prev = -1
-        while (true) {
-            val b = input.read()
-            if (b == -1) return if (out.size() == 0) null else out.toString("UTF-8")
-            if (b == '\n'.code) {
-                val bytes = out.toByteArray()
-                val len = if (prev == '\r'.code && bytes.isNotEmpty()) bytes.size - 1 else bytes.size
-                return String(bytes, 0, len, StandardCharsets.UTF_8)
-            }
-            out.write(b)
-            prev = b
-        }
-    }
-
-    private fun readResponseHead(input: InputStream): Pair<Int, Long> {
-        val statusLine = readAsciiLine(input) ?: throw IOException("Empty HTTP response")
-        val statusCode = statusLine.split(' ').getOrNull(1)?.toIntOrNull() ?: throw IOException("Invalid HTTP status")
-        var contentLength = -1L
-        while (true) {
-            val line = readAsciiLine(input) ?: break
-            if (line.isEmpty()) break
-            val colon = line.indexOf(':')
-            if (colon > 0) {
-                val k = line.substring(0, colon).trim().lowercase(Locale.US)
-                val v = line.substring(colon + 1).trim()
-                if (k == "set-cookie") recordSetCookie(v)
-                else if (k == "content-length") contentLength = v.toLongOrNull() ?: -1L
-            }
-        }
-        return statusCode to contentLength
-    }
-
-    private fun readBodyBytes(input: InputStream, contentLength: Long): ByteArray {
-        val out = ByteArrayOutputStream()
-        val buf = ByteArray(8_192)
-        if (contentLength >= 0L) {
-            var remaining = contentLength
-            while (remaining > 0L) {
-                val n = input.read(buf, 0, minOf(buf.size.toLong(), remaining).toInt())
-                if (n <= 0) break
-                out.write(buf, 0, n)
-                remaining -= n
-            }
-        } else {
-            while (true) {
-                val n = input.read(buf)
-                if (n <= 0) break
-                out.write(buf, 0, n)
-            }
-        }
-        return out.toByteArray()
-    }
-
-    private fun executeRequest(
-        method: String,
-        subPath: String,
-        bodyBytes: ByteArray? = null,
-        extraHeaders: Map<String, String> = emptyMap(),
-        readTimeoutMs: Int = 8_000,
-    ): RawHttpResponse {
-        return openSocket(readTimeoutMs).use { sock ->
-            val out = sock.getOutputStream()
-            val sb = StringBuilder()
-                .append(method).append(' ').append(session.tokenPrefix).append(subPath).append(" HTTP/1.1\r\n")
-                .append("Host: ").append(session.host).append(':').append(session.port).append("\r\n")
-                .append("X-KShare-Client: ").append(asciiClientHeader).append("\r\n")
-                .append("Connection: close\r\n")
-            buildCookieHeader()?.let { sb.append("Cookie: ").append(it).append("\r\n") }
-            for ((k, v) in extraHeaders) {
-                sb.append(k).append(": ").append(v).append("\r\n")
-            }
-            if (bodyBytes != null || method == "POST") {
-                sb.append("Content-Length: ").append(bodyBytes?.size ?: 0).append("\r\n")
-            }
-            sb.append("\r\n")
-            out.write(sb.toString().toByteArray(StandardCharsets.UTF_8))
-            if (bodyBytes != null && bodyBytes.isNotEmpty()) {
-                out.write(bodyBytes)
-            }
-            out.flush()
-
-            val ins = BufferedInputStream(sock.getInputStream(), 16_384)
-            val (code, len) = readResponseHead(ins)
-            val body = String(readBodyBytes(ins, len), StandardCharsets.UTF_8)
-            RawHttpResponse(code, len, body)
-        }
-    }
-
-    fun fetchFiles(): SessionFetchResult {
-        return try {
-            val resp = executeRequest("GET", "/api/files")
-            when (resp.statusCode) {
-                200 -> {
-                    val root = JSONObject(resp.body)
-                    val allowUp = root.optBoolean("allowUpload", false)
-                    val arr = root.optJSONArray("files")
-                    val items = ArrayList<RemoteFileItem>()
-                    if (arr != null) {
-                        for (i in 0 until arr.length()) {
-                            val o = arr.getJSONObject(i)
-                            items += RemoteFileItem(
-                                index = o.optInt("index", i),
-                                name = o.optString("name", "file_$i"),
-                                sizeText = o.optString("size", ""),
-                                rawSize = o.optLong("rawSize", -1L),
-                                media = o.optString("media", "other"),
-                                preview = o.optString("preview", "").ifEmpty { null },
-                            )
-                        }
-                    }
-                    SessionFetchResult.Ready(allowUp, items)
-                }
-                401 -> SessionFetchResult.PinRequired
-                403 -> {
-                    val json = runCatching { JSONObject(resp.body) }.getOrNull()
-                    if (json?.optBoolean("approvalRequired", false) == true) {
-                        SessionFetchResult.ApprovalRequired(json.optString("status", "none"))
-                    } else {
-                        SessionFetchResult.Error(qrTr("Erişim reddedildi veya oturum süresi doldu.", "Access denied or session expired."))
-                    }
-                }
-                else -> SessionFetchResult.Error("HTTP ${resp.statusCode}")
-            }
-        } catch (_: SocketTimeoutException) {
-            SessionFetchResult.Error(
-                qrTr(
-                    "Cihaza ulaşılamadı (${session.host}:${session.port}). İki cihazın aynı Wi-Fi'da ve karşı QR ekranının açık olduğundan emin ol.",
-                    "Could not reach device (${session.host}:${session.port}). Ensure both devices are on the same Wi-Fi and the QR screen is open.",
-                ),
-            )
-        } catch (e: Exception) {
-            SessionFetchResult.Error(e.message ?: qrTr("Bağlantı kurulamadı.", "Connection failed."))
-        }
-    }
-
-    fun submitPin(pin: String): Pair<Boolean, Boolean> {
-        return try {
-            val resp = executeRequest("POST", "/api/auth", pin.toByteArray(StandardCharsets.UTF_8))
-            (resp.statusCode == 200) to (resp.statusCode == 429)
-        } catch (_: Exception) {
-            false to false
-        }
-    }
-
-    fun requestAccess(): String {
-        return try {
-            val resp = executeRequest("POST", "/api/request-access", ByteArray(0))
-            if (resp.statusCode == 429) return "rate_limited"
-            if (resp.statusCode == 401) return "pin_required"
-            runCatching { JSONObject(resp.body).optString("status", "pending") }.getOrDefault("pending")
-        } catch (_: Exception) {
-            "error"
-        }
-    }
-
-    fun pollApprovalStatus(): String {
-        return try {
-            val resp = executeRequest("GET", "/api/approval-status")
-            if (resp.statusCode == 401) return "pin_required"
-            runCatching { JSONObject(resp.body).optString("status", "pending") }.getOrDefault("pending")
-        } catch (_: Exception) {
-            "error"
-        }
-    }
-
-    fun downloadFile(item: RemoteFileItem, onProgress: (Float) -> Unit): Uri? {
-        val encodedName = URLEncoder.encode(item.name, "UTF-8").replace("+", "%20")
-        val resolver = ctx.contentResolver
-        var savedUri: Uri? = null
-        return try {
-            openSocket(readTimeoutMs = 60_000).use { sock ->
-                val out = sock.getOutputStream()
-                val sb = StringBuilder()
-                    .append("GET ").append(session.tokenPrefix).append("/file/").append(item.index).append('/').append(encodedName).append(" HTTP/1.1\r\n")
-                    .append("Host: ").append(session.host).append(':').append(session.port).append("\r\n")
-                    .append("X-KShare-Client: ").append(asciiClientHeader).append("\r\n")
-                    .append("Connection: close\r\n")
-                buildCookieHeader()?.let { sb.append("Cookie: ").append(it).append("\r\n") }
-                sb.append("\r\n")
-                out.write(sb.toString().toByteArray(StandardCharsets.UTF_8))
-                out.flush()
-
-                val ins = BufferedInputStream(sock.getInputStream(), 65_536)
-                val (code, len) = readResponseHead(ins)
-                if (code != 200) return null
-                val total = len.takeIf { it > 0L } ?: item.rawSize
-                val values = ContentValues().apply {
-                    put(MediaStore.MediaColumns.DISPLAY_NAME, item.name)
-                    put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/K-Share")
-                    put(MediaStore.MediaColumns.IS_PENDING, 1)
-                }
-                savedUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return null
-                var downloaded = 0L
-                resolver.openOutputStream(savedUri)?.use { fileOut ->
-                    val buf = ByteArray(65_536)
-                    var remaining = len
-                    while (remaining < 0L || remaining > 0L) {
-                        val toRead = if (remaining < 0L) buf.size else minOf(buf.size.toLong(), remaining).toInt()
-                        val n = ins.read(buf, 0, toRead)
-                        if (n <= 0) break
-                        fileOut.write(buf, 0, n)
-                        downloaded += n
-                        if (remaining > 0L) remaining -= n
-                        if (total > 0L) {
-                            onProgress((downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f))
-                        }
-                    }
-                    fileOut.flush()
-                } ?: throw IOException("Output stream unavailable")
-
-                val done = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
-                resolver.update(savedUri, done, null, null)
-                onProgress(1f)
-                savedUri
-            }
-        } catch (_: Exception) {
-            savedUri?.let { runCatching { resolver.delete(it, null, null) } }
-            null
-        }
-    }
-
-    fun uploadFile(uri: Uri, onProgress: (Float) -> Unit): Boolean {
-        val (name, size) = queryNameAndSize(ctx, uri)
-        if (size < 0L) return false
-        val encoded = URLEncoder.encode(name, "UTF-8").replace("+", "%20")
-        return try {
-            openSocket(readTimeoutMs = 60_000).use { sock ->
-                val out = sock.getOutputStream()
-                val sb = StringBuilder()
-                    .append("POST ").append(session.tokenPrefix).append("/upload?name=").append(encoded).append(" HTTP/1.1\r\n")
-                    .append("Host: ").append(session.host).append(':').append(session.port).append("\r\n")
-                    .append("X-KShare-Client: ").append(asciiClientHeader).append("\r\n")
-                    .append("X-File-Name: ").append(encoded).append("\r\n")
-                    .append("Content-Length: ").append(size).append("\r\n")
-                    .append("Connection: close\r\n")
-                buildCookieHeader()?.let { sb.append("Cookie: ").append(it).append("\r\n") }
-                sb.append("\r\n")
-                out.write(sb.toString().toByteArray(StandardCharsets.UTF_8))
-
-                val fileIn = ctx.contentResolver.openInputStream(uri) ?: return false
-                fileIn.use { input ->
-                    val buf = ByteArray(65_536)
-                    var sent = 0L
-                    while (true) {
-                        val n = input.read(buf)
-                        if (n <= 0) break
-                        out.write(buf, 0, n)
-                        sent += n
-                        if (size > 0L) {
-                            onProgress((sent.toFloat() / size.toFloat()).coerceIn(0f, 1f))
-                        }
-                    }
-                }
-                out.flush()
-
-                val ins = BufferedInputStream(sock.getInputStream(), 8_192)
-                val (code, _) = readResponseHead(ins)
-                code in 200..299
-            }
-        } catch (_: Exception) {
-            false
-        }
-    }
-
-    fun sendText(text: String): Boolean {
-        return try {
-            val resp = executeRequest("POST", "/text", text.toByteArray(StandardCharsets.UTF_8))
-            resp.statusCode in 200..299
-        } catch (_: Exception) {
-            false
-        }
-    }
-}
-
-private fun queryNameAndSize(ctx: Context, uri: Uri): Pair<String, Long> {
-    var name: String? = null
-    var size = -1L
-    runCatching {
-        ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)
-            ?.use { c ->
-                if (c.moveToFirst()) {
-                    val ni = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                    val si = c.getColumnIndex(OpenableColumns.SIZE)
-                    if (ni >= 0) name = c.getString(ni)
-                    if (si >= 0) size = c.getLong(si)
-                }
-            }
-    }
-    if (size < 0L) {
-        size = runCatching {
-            ctx.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize }
-        }.getOrNull() ?: -1L
-    }
-    val finalName = name?.ifBlank { null }
-        ?: uri.lastPathSegment?.substringAfterLast('/')
-        ?: "file_${System.currentTimeMillis()}"
-    return finalName to size
-}
-
-private fun hexToBytes(hex: String): ByteArray? {
-    if (hex.length % 2 != 0) return null
-    return runCatching {
-        ByteArray(hex.length / 2) { i ->
-            hex.substring(i * 2, i * 2 + 2).toInt(16).toByte()
-        }
-    }.getOrNull()
-}
-
-// ---------- Uygulama İçi QR Oturum Ekranı ----------
-
 private enum class JoinPhase { Loading, Pin, Waiting, Denied, Ready, Error }
 
 @Composable
@@ -890,8 +183,6 @@ fun QrJoinSheet(
             val st = withContext(Dispatchers.IO) { c.pollApprovalStatus() }
             when (st) {
                 "approved" -> {
-                    // refreshSession() phase'i Loading yapar; bu efekt phase'e bağlı olduğu için
-                    // doğrudan çağrılırsa kendi coroutine'i iptal olur ve ekran "bağlanılıyor"da kalır.
                     scope.launch { refreshSession() }
                     break
                 }
@@ -1356,29 +647,5 @@ fun QrJoinSheet(
                 Text(qrTr("Kapat", "Close"), fontWeight = FontWeight.SemiBold)
             }
         }
-    }
-}
-
-@Composable
-internal fun QrScanGlyph(size: androidx.compose.ui.unit.Dp, color: Color) {
-    Canvas(Modifier.size(size)) {
-        val w = this.size.width
-        val h = this.size.height
-        val sw = w * 0.105f
-        val c = w * 0.24f
-        val p = w * 0.14f
-        drawLine(color, Offset(p, p + c), Offset(p, p), sw, StrokeCap.Round)
-        drawLine(color, Offset(p, p), Offset(p + c, p), sw, StrokeCap.Round)
-
-        drawLine(color, Offset(w - p - c, p), Offset(w - p, p), sw, StrokeCap.Round)
-        drawLine(color, Offset(w - p, p), Offset(w - p, p + c), sw, StrokeCap.Round)
-
-        drawLine(color, Offset(p, h - p - c), Offset(p, h - p), sw, StrokeCap.Round)
-        drawLine(color, Offset(p, h - p), Offset(p + c, h - p), sw, StrokeCap.Round)
-
-        drawLine(color, Offset(w - p - c, h - p), Offset(w - p, h - p), sw, StrokeCap.Round)
-        drawLine(color, Offset(w - p, h - p), Offset(w - p, h - p - c), sw, StrokeCap.Round)
-
-        drawLine(color, Offset(w * 0.22f, h * 0.50f), Offset(w * 0.78f, h * 0.50f), sw, StrokeCap.Round)
     }
 }
