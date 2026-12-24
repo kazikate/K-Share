@@ -88,7 +88,7 @@ import java.util.Locale
 
 internal enum class TvSection { Receive, Send, Files, Stats, Settings }
 
-internal fun tvTr(trText: String, enText: String): String =
+internal fun tvUiTr(trText: String, enText: String): String =
     if (Locale.getDefault().language == "tr") trText else enText
 
 internal fun isInstallablePackage(name: String): Boolean {
@@ -400,7 +400,7 @@ private fun TvNavRail(
             Spacer(Modifier.height(4.dp))
 
             TvNavItem(
-                label = tvTr("Al", "Receive"),
+                label = tvUiTr("Al", "Receive"),
                 icon = Icons.Filled.Home,
                 selected = selected == TvSection.Receive,
                 modifier = Modifier.focusRequester(firstFocus),
@@ -408,28 +408,28 @@ private fun TvNavRail(
             )
 
             TvNavItem(
-                label = if (selectedCount > 0) tvTr("Gönder ($selectedCount)", "Send ($selectedCount)") else tvTr("Gönder", "Send"),
+                label = if (selectedCount > 0) tvUiTr("Gönder ($selectedCount)", "Send ($selectedCount)") else tvUiTr("Gönder", "Send"),
                 icon = Icons.AutoMirrored.Filled.Send,
                 selected = selected == TvSection.Send,
                 onClick = { onSelect(TvSection.Send) },
             )
 
             TvNavItem(
-                label = tvTr("Dosya Gezgini", "File Explorer"),
+                label = tvUiTr("Dosya Gezgini", "File Explorer"),
                 icon = Icons.Filled.List,
                 selected = selected == TvSection.Files,
                 onClick = { onSelect(TvSection.Files) },
             )
 
             TvNavItem(
-                label = tvTr("İstatistikler", "Statistics"),
+                label = tvUiTr("İstatistikler", "Statistics"),
                 icon = Icons.Filled.Info,
                 selected = selected == TvSection.Stats,
                 onClick = { onSelect(TvSection.Stats) },
             )
 
             TvNavItem(
-                label = tvTr("Ayarlar", "Settings"),
+                label = tvUiTr("Ayarlar", "Settings"),
                 icon = Icons.Filled.Settings,
                 selected = selected == TvSection.Settings,
                 onClick = { onSelect(TvSection.Settings) },
@@ -512,7 +512,7 @@ internal fun TvIncomingOverlay(
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 Text(
-                    text = tvTr("Gelen Aktarım İsteği", "Incoming Transfer Request"),
+                    text = tvUiTr("Gelen Aktarım İsteği", "Incoming Transfer Request"),
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold,
                     color = scheme.onSurface,
@@ -546,7 +546,7 @@ internal fun TvIncomingOverlay(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     TvActionPill(
-                        label = tvTr("Reddet", "Decline"),
+                        label = tvUiTr("Reddet", "Decline"),
                         icon = Icons.Filled.Close,
                         containerColor = scheme.errorContainer,
                         contentColor = scheme.onErrorContainer,
@@ -554,7 +554,7 @@ internal fun TvIncomingOverlay(
                         modifier = Modifier.weight(1f),
                     )
                     TvActionPill(
-                        label = tvTr("Kabul Et", "Accept"),
+                        label = tvUiTr("Kabul Et", "Accept"),
                         icon = Icons.Filled.Check,
                         containerColor = scheme.primary,
                         contentColor = scheme.onPrimary,
@@ -566,7 +566,7 @@ internal fun TvIncomingOverlay(
                 }
 
                 TvActionPill(
-                    label = tvTr("Bu Cihaza Güven ve Kabul Et", "Trust Device & Accept"),
+                    label = tvUiTr("Bu Cihaza Güven ve Kabul Et", "Trust Device & Accept"),
                     icon = Icons.Filled.Lock,
                     containerColor = scheme.secondaryContainer,
                     contentColor = scheme.onSecondaryContainer,
