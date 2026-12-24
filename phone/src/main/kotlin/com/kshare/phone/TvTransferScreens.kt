@@ -94,14 +94,14 @@ internal fun TvReceiveScreen(
                             Text(
                                 text = when (state.stage) {
                                     Stage.Transferring -> if (state.paused) {
-                                        tvTr("Aktarım Duraklatıldı", "Transfer Paused")
+                                        tvUiTr("Aktarım Duraklatıldı", "Transfer Paused")
                                     } else {
-                                        tvTr("Dosya Alınıyor…", "Receiving Files…")
+                                        tvUiTr("Dosya Alınıyor…", "Receiving Files…")
                                     }
-                                    Stage.Advertising -> tvTr("Almaya Hazır (LAN + Nearby)", "Ready to Receive (LAN + Nearby)")
-                                    Stage.Connecting -> tvTr("Bağlanılıyor…", "Connecting…")
-                                    Stage.Done -> tvTr("Aktarım Tamamlandı", "Transfer Complete")
-                                    else -> tvTr("Alıcı Başlatılıyor…", "Starting Receiver…")
+                                    Stage.Advertising -> tvUiTr("Almaya Hazır (LAN + Nearby)", "Ready to Receive (LAN + Nearby)")
+                                    Stage.Connecting -> tvUiTr("Bağlanılıyor…", "Connecting…")
+                                    Stage.Done -> tvUiTr("Aktarım Tamamlandı", "Transfer Complete")
+                                    else -> tvUiTr("Alıcı Başlatılıyor…", "Starting Receiver…")
                                 },
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold,
@@ -112,7 +112,7 @@ internal fun TvReceiveScreen(
                                 text = if (lanEndpoint != null) {
                                     "$deviceName · ${lanEndpoint.ip}:${lanEndpoint.port}"
                                 } else {
-                                    tvTr("$deviceName · Nearby aktif, Wi-Fi bekleniyor", "$deviceName · Nearby active, waiting for Wi-Fi")
+                                    tvUiTr("$deviceName · Nearby aktif, Wi-Fi bekleniyor", "$deviceName · Nearby active, waiting for Wi-Fi")
                                 },
                                 style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                                 color = scheme.onSurfaceVariant,
@@ -124,14 +124,14 @@ internal fun TvReceiveScreen(
 
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         TvActionPill(
-                            label = tvTr("Yenile", "Refresh"),
+                            label = tvUiTr("Yenile", "Refresh"),
                             icon = Icons.Filled.Refresh,
                             containerColor = scheme.secondaryContainer,
                             contentColor = scheme.onSecondaryContainer,
                             onClick = onRestartReceive,
                         )
                         TvActionPill(
-                            label = tvTr("Web / Tarayıcı QR", "Web / Browser QR"),
+                            label = tvUiTr("Web / Tarayıcı QR", "Web / Browser QR"),
                             icon = Icons.Filled.Share,
                             containerColor = scheme.tertiaryContainer,
                             contentColor = scheme.onTertiaryContainer,
@@ -159,14 +159,14 @@ internal fun TvReceiveScreen(
             if (state.stage == Stage.Transferring) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     TvActionPill(
-                        label = if (state.paused) tvTr("Devam Et", "Resume") else tvTr("Duraklat", "Pause"),
+                        label = if (state.paused) tvUiTr("Devam Et", "Resume") else tvUiTr("Duraklat", "Pause"),
                         icon = Icons.Filled.PlayArrow,
                         containerColor = scheme.primaryContainer,
                         contentColor = scheme.onPrimaryContainer,
                         onClick = onTogglePause,
                     )
                     TvActionPill(
-                        label = tvTr("İptal Et", "Cancel"),
+                        label = tvUiTr("İptal Et", "Cancel"),
                         icon = Icons.Filled.Close,
                         containerColor = scheme.errorContainer,
                         contentColor = scheme.onErrorContainer,
@@ -177,7 +177,7 @@ internal fun TvReceiveScreen(
 
             if (state.transfers.isNotEmpty()) {
                 Text(
-                    text = tvTr("Aktarım Kuyruğu", "Transfer Queue"),
+                    text = tvUiTr("Aktarım Kuyruğu", "Transfer Queue"),
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
                     color = scheme.primary,
@@ -199,7 +199,7 @@ internal fun TvReceiveScreen(
                 }
             } else {
                 Text(
-                    text = tvTr("Son Alınan Dosyalar", "Recently Received"),
+                    text = tvUiTr("Son Alınan Dosyalar", "Recently Received"),
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
                     color = scheme.primary,
@@ -215,7 +215,7 @@ internal fun TvReceiveScreen(
                     ) {
                         Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(24.dp)) {
                             Text(
-                                text = tvTr(
+                                text = tvUiTr(
                                     "Henüz alınan dosya yok. Telefonundan Nearby/LAN ile gönder veya sağdaki QR kodu okut.",
                                     "No received files yet. Send via Nearby/LAN from your phone or scan the QR code on the right.",
                                 ),
@@ -266,7 +266,7 @@ internal fun TvReceiveScreen(
                                         color = if (isApk) scheme.primary else scheme.secondaryContainer,
                                     ) {
                                         Text(
-                                            text = if (isApk) tvTr("Kur", "Install") else tvTr("Aç", "Open"),
+                                            text = if (isApk) tvUiTr("Kur", "Install") else tvUiTr("Aç", "Open"),
                                             style = MaterialTheme.typography.labelMedium,
                                             fontWeight = FontWeight.SemiBold,
                                             color = if (isApk) scheme.onPrimary else scheme.onSecondaryContainer,
@@ -297,14 +297,14 @@ internal fun TvReceiveScreen(
                 verticalArrangement = Arrangement.Center,
             ) {
                 Text(
-                    text = tvTr("Hızlı Eşleşme (QR)", "Quick Pair (QR)"),
+                    text = tvUiTr("Hızlı Eşleşme (QR)", "Quick Pair (QR)"),
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     color = scheme.onSurface,
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = tvTr(
+                    text = tvUiTr(
                         "İstersen telefon kamerasıyla okutup doğrudan LAN bağlantısı kur",
                         "Optionally scan with your phone camera for direct LAN pairing",
                     ),
@@ -346,7 +346,7 @@ internal fun TvReceiveScreen(
                         ) {
                             LoadingIndicator(Modifier.size(44.dp))
                             Text(
-                                text = tvTr("Yerel ağ bekleniyor…", "Waiting for local Wi-Fi…"),
+                                text = tvUiTr("Yerel ağ bekleniyor…", "Waiting for local Wi-Fi…"),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = scheme.onSurfaceVariant,
                             )
@@ -403,16 +403,16 @@ internal fun TvSendScreen(
             ) {
                 Column(Modifier.weight(1f)) {
                     Text(
-                        text = tvTr("TV'den Dosya Gönder", "Send Files from TV"),
+                        text = tvUiTr("TV'den Dosya Gönder", "Send Files from TV"),
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                         color = scheme.onSurface,
                     )
                     Text(
                         text = if (selectedUris.isEmpty()) {
-                            tvTr("Önce Dosya Gezgini'nden dosya seç", "Select files from File Explorer first")
+                            tvUiTr("Önce Dosya Gezgini'nden dosya seç", "Select files from File Explorer first")
                         } else {
-                            tvTr("${selectedUris.size} dosya seçildi · Aşağıdan hedef cihazı seç", "${selectedUris.size} file(s) selected · Pick a target device below")
+                            tvUiTr("${selectedUris.size} dosya seçildi · Aşağıdan hedef cihazı seç", "${selectedUris.size} file(s) selected · Pick a target device below")
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = scheme.onSurfaceVariant,
@@ -420,7 +420,7 @@ internal fun TvSendScreen(
                 }
 
                 TvActionPill(
-                    label = tvTr("Dosya Seç", "Pick Files"),
+                    label = tvUiTr("Dosya Seç", "Pick Files"),
                     icon = Icons.Filled.Add,
                     containerColor = scheme.primary,
                     contentColor = scheme.onPrimary,
@@ -429,14 +429,14 @@ internal fun TvSendScreen(
 
                 if (selectedUris.isNotEmpty()) {
                     TvActionPill(
-                        label = tvTr("Web QR", "Web QR"),
+                        label = tvUiTr("Web QR", "Web QR"),
                         icon = Icons.Filled.Share,
                         containerColor = scheme.tertiaryContainer,
                         contentColor = scheme.onTertiaryContainer,
                         onClick = onOpenWebShare,
                     )
                     TvActionPill(
-                        label = tvTr("Temizle", "Clear"),
+                        label = tvUiTr("Temizle", "Clear"),
                         icon = Icons.Filled.Close,
                         containerColor = scheme.errorContainer,
                         contentColor = scheme.onErrorContainer,
@@ -445,7 +445,7 @@ internal fun TvSendScreen(
                 }
 
                 TvActionPill(
-                    label = tvTr("Tara", "Scan"),
+                    label = tvUiTr("Tara", "Scan"),
                     icon = Icons.Filled.Refresh,
                     containerColor = scheme.secondaryContainer,
                     contentColor = scheme.onSecondaryContainer,
@@ -477,7 +477,7 @@ internal fun TvSendScreen(
                 if (state.outgoingCode != null) {
                     Surface(shape = CircleShape, color = scheme.primaryContainer) {
                         Text(
-                            text = tvTr("Doğrulama Kodu: ${state.outgoingCode}", "Code: ${state.outgoingCode}"),
+                            text = tvUiTr("Doğrulama Kodu: ${state.outgoingCode}", "Code: ${state.outgoingCode}"),
                             style = MaterialTheme.typography.labelLarge.copy(fontFamily = FontFamily.Monospace),
                             fontWeight = FontWeight.Bold,
                             color = scheme.onPrimaryContainer,
@@ -487,7 +487,7 @@ internal fun TvSendScreen(
                 }
                 if (state.stage == Stage.Transferring) {
                     TvActionPill(
-                        label = if (state.paused) tvTr("Devam Et", "Resume") else tvTr("Duraklat", "Pause"),
+                        label = if (state.paused) tvUiTr("Devam Et", "Resume") else tvUiTr("Duraklat", "Pause"),
                         icon = Icons.Filled.PlayArrow,
                         containerColor = scheme.primaryContainer,
                         contentColor = scheme.onPrimaryContainer,
@@ -495,7 +495,7 @@ internal fun TvSendScreen(
                     )
                 }
                 TvActionPill(
-                    label = tvTr("İptal Et", "Cancel"),
+                    label = tvUiTr("İptal Et", "Cancel"),
                     icon = Icons.Filled.Close,
                     containerColor = scheme.errorContainer,
                     contentColor = scheme.onErrorContainer,
@@ -513,7 +513,7 @@ internal fun TvSendScreen(
             }
         } else {
             Text(
-                text = tvTr("Yakındaki Cihazlar (LAN + Nearby)", "Nearby Devices (LAN + Nearby)"),
+                text = tvUiTr("Yakındaki Cihazlar (LAN + Nearby)", "Nearby Devices (LAN + Nearby)"),
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold,
                 color = scheme.primary,
@@ -536,13 +536,13 @@ internal fun TvSendScreen(
                         LoadingIndicator(Modifier.size(48.dp))
                         Spacer(Modifier.height(14.dp))
                         Text(
-                            text = tvTr("Yakındaki K-Share cihazları aranıyor…", "Searching for nearby K-Share devices…"),
+                            text = tvUiTr("Yakındaki K-Share cihazları aranıyor…", "Searching for nearby K-Share devices…"),
                             style = MaterialTheme.typography.titleMedium,
                             color = scheme.onSurface,
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            text = tvTr("Karşı cihazda K-Share Al sekmesinin açık olduğundan emin ol", "Make sure the Receive tab is open on the target device"),
+                            text = tvUiTr("Karşı cihazda K-Share Al sekmesinin açık olduğundan emin ol", "Make sure the Receive tab is open on the target device"),
                             style = MaterialTheme.typography.bodySmall,
                             color = scheme.onSurfaceVariant,
                         )
@@ -580,7 +580,7 @@ internal fun TvSendScreen(
                                         color = tint,
                                     )
                                     Text(
-                                        text = if (peer.isWatch) "Wear OS" else tvTr("K-Share Cihazı", "K-Share Device"),
+                                        text = if (peer.isWatch) "Wear OS" else tvUiTr("K-Share Cihazı", "K-Share Device"),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = tint.copy(alpha = 0.78f),
                                     )
@@ -636,11 +636,11 @@ internal fun TvTransferCard(
                     )
                     Text(
                         text = if (item.finished) {
-                            "${FileStore.sizeText(item.total.coerceAtLeast(item.done))} · ${tvTr("Tamamlandı", "Completed")}"
+                            "${FileStore.sizeText(item.total.coerceAtLeast(item.done))} · ${tvUiTr("Tamamlandı", "Completed")}"
                         } else if (item.total > 0L) {
                             "${FileStore.sizeText(item.done)} / ${FileStore.sizeText(item.total)} (%${(progress * 100).toInt()})"
                         } else {
-                            tvTr("Aktarılıyor…", "Transferring…")
+                            tvUiTr("Aktarılıyor…", "Transferring…")
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = scheme.onSurfaceVariant,
@@ -649,7 +649,7 @@ internal fun TvTransferCard(
 
                 if (item.finished && !item.sending && item.uri != null) {
                     TvActionPill(
-                        label = if (isApk) tvTr("Kur", "Install") else tvTr("Aç", "Open"),
+                        label = if (isApk) tvUiTr("Kur", "Install") else tvUiTr("Aç", "Open"),
                         icon = Icons.Filled.PlayArrow,
                         containerColor = scheme.primary,
                         contentColor = scheme.onPrimary,
