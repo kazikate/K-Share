@@ -6,15 +6,24 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
@@ -75,6 +84,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -141,11 +151,11 @@ fun TvApp(
 
     var section by remember { mutableStateOf(TvSection.Receive) }
     var webQrMode by remember { mutableStateOf(false) }
+    var viewingMedia by remember { mutableStateOf<TvMediaItem?>(null) }
     var showUpdateSheet by remember { mutableStateOf(false) }
     var showNameSheet by remember { mutableStateOf(false) }
     var showPrivilegeSheet by remember { mutableStateOf(false) }
 
-    // Çıkış animasyonu sırasında içeriğin kaybolmaması için son gelen isteği tut
     var lastIncoming by remember { mutableStateOf<IncomingRequest?>(null) }
     val showIncomingOverlay = state.incoming != null &&
         !settings.autoAccept &&
@@ -156,6 +166,20 @@ fun TvApp(
 
     val permissionsGranted = remember(section) { KSharePermissions.granted(ctx) }
     val pendingInstall by PackageInstallBus.pending.collectAsStateWithLifecycle()
+
+    fun openFileSmart(uri: Uri, name: String) {
+        when {
+            isImageFile(name) -> viewingMedia = TvMediaItem(uri, name, isVideo = false)
+            isVideoFile(name) -> viewingMedia = TvMediaItem(uri, name, isVideo = true)
+            else -> FileActions.openUri(ctx, uri, name)?.let {
+                Toast.makeText(ctx, it, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    BackHandler(enabled = webQrMode && viewingMedia == null) {
+        webQrMode = false
+    }
 
     LaunchedEffect(Unit) {
         onReady()
@@ -197,17 +221,18 @@ fun TvApp(
         if (state.received.isNotEmpty()) vm.refreshFiles()
     }
 
-    val appVersion = remember(ctx) {
+    val pkgInfo = remember(ctx) {
         runCatching {
-            val info = if (Build.VERSION.SDK_INT >= 33) {
+            if (Build.VERSION.SDK_INT >= 33) {
                 ctx.packageManager.getPackageInfo(ctx.packageName, PackageManager.PackageInfoFlags.of(0L))
             } else {
                 @Suppress("DEPRECATION")
                 ctx.packageManager.getPackageInfo(ctx.packageName, 0)
             }
-            info.versionName?.trim().orEmpty()
-        }.getOrDefault("")
+        }.getOrNull()
     }
+    val appVersion = pkgInfo?.versionName?.trim().orEmpty()
+    val appVersionCode = pkgInfo?.longVersionCode ?: 0L
 
     Box(
         modifier = Modifier
@@ -239,8 +264,8 @@ fun TvApp(
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = 20.dp, vertical = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(18.dp),
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     TvNavRail(
                         selected = section,
@@ -275,17 +300,14 @@ fun TvApp(
                                 onOpenWebShare = { webQrMode = true },
                                 onTogglePause = { vm.togglePause() },
                                 onCancelTransfer = { vm.cancel() },
-                                onOpenFile = { uri, name ->
-                                    FileActions.openUri(ctx, uri, name)?.let {
-                                        Toast.makeText(ctx, it, Toast.LENGTH_LONG).show()
-                                    }
-                                },
+                                onOpenFile = ::openFileSmart,
                             )
                             TvSection.Send -> TvSendScreen(
                                 state = state,
                                 selectedUris = selectedUris,
                                 onRefreshPeers = { vm.startSending() },
                                 onPickFromExplorer = { section = TvSection.Files },
+                                onRemoveSelected = { vm.remove(it) },
                                 onClearSelected = { vm.clearSelected() },
                                 onSendToPeer = { peer -> vm.sendTo(peer) },
                                 onOpenWebShare = { webQrMode = true },
@@ -299,11 +321,7 @@ fun TvApp(
                                     vm.setSelected(uris)
                                     section = TvSection.Send
                                 },
-                                onOpenFile = { uri, name ->
-                                    FileActions.openUri(ctx, uri, name)?.let {
-                                        Toast.makeText(ctx, it, Toast.LENGTH_LONG).show()
-                                    }
-                                },
+                                onOpenFile = ::openFileSmart,
                             )
                             TvSection.Stats -> TvStatsScreen(
                                 store = statsStore,
@@ -317,6 +335,7 @@ fun TvApp(
                                 permissionsGranted = permissionsGranted,
                                 isRealTv = isRealTv,
                                 appVersion = appVersion,
+                                appVersionCode = appVersionCode,
                                 onParallelChange = { vm.setParallelEnabled(it) },
                                 onEditName = { showNameSheet = true },
                                 onOpenPrivilegeSheet = { showPrivilegeSheet = true },
@@ -329,16 +348,28 @@ fun TvApp(
             }
         }
 
-        // Gelen Bağlantı Onay Katmanı (M3 Expressive Animasyonlu)
+        // Gelen Bağlantı Onay Katmanı: Arka plan (dim) yumuşakça kararır, pop-up ayrı ölçeklenir
+        AnimatedVisibility(
+            visible = showIncomingOverlay && lastIncoming != null,
+            enter = fadeIn(tween(240)),
+            exit = fadeOut(tween(180)),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.72f)),
+            )
+        }
         AnimatedVisibility(
             visible = showIncomingOverlay && lastIncoming != null,
             enter = fadeIn(motion.defaultEffectsSpec()) +
                 scaleIn(spring(dampingRatio = 0.72f, stiffness = 380f), initialScale = 0.88f),
             exit = fadeOut(motion.fastEffectsSpec()) +
                 scaleOut(motion.fastSpatialSpec(), targetScale = 0.92f),
+            modifier = Modifier.align(Alignment.Center),
         ) {
             lastIncoming?.let { req ->
-                TvIncomingOverlay(
+                TvIncomingCard(
                     request = req,
                     onAccept = { vm.accept() },
                     onTrustAndAccept = {
@@ -346,6 +377,20 @@ fun TvApp(
                         vm.accept()
                     },
                     onDecline = { vm.decline() },
+                )
+            }
+        }
+
+        // Tam Ekran TV Medya Oynatıcı (Resim & Video)
+        AnimatedVisibility(
+            visible = viewingMedia != null,
+            enter = fadeIn(motion.defaultEffectsSpec()) + scaleIn(spring(dampingRatio = 0.80f, stiffness = 380f), initialScale = 0.94f),
+            exit = fadeOut(motion.fastEffectsSpec()),
+        ) {
+            viewingMedia?.let { media ->
+                TvMediaViewerOverlay(
+                    item = media,
+                    onDismiss = { viewingMedia = null },
                 )
             }
         }
@@ -389,6 +434,9 @@ fun TvApp(
     }
 }
 
+/**
+ * Odak gelince genişleyen, sağ içeriğe geçince sadece ikonlara daralan M3 Expressive TV NavRail.
+ */
 @Composable
 private fun TvNavRail(
     selected: TvSection,
@@ -399,6 +447,32 @@ private fun TvNavRail(
 ) {
     val scheme = MaterialTheme.colorScheme
     val firstFocus = remember { FocusRequester() }
+    var railFocused by remember { mutableStateOf(false) }
+
+    val railWidth by animateDpAsState(
+        targetValue = if (railFocused) 206.dp else 76.dp,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 380f),
+        label = "tvRailWidth",
+    )
+
+    val spinTransition = rememberInfiniteTransition(label = "tvRailLogoSpin")
+    val spin by spinTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(durationMillis = 22_000, easing = LinearEasing)),
+        label = "spin",
+    )
+    val badgeShape = remember { SettingsPolygonShape(settingsBadgePolygon) }
+    val logoContainerColor by animateColorAsState(
+        targetValue = if (isActive) scheme.primaryContainer else scheme.surfaceContainerHighest,
+        animationSpec = tween(300),
+        label = "railLogoBg",
+    )
+    val logoContentColor by animateColorAsState(
+        targetValue = if (isActive) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+        animationSpec = tween(300),
+        label = "railLogoFg",
+    )
 
     LaunchedEffect(Unit) {
         runCatching { firstFocus.requestFocus() }
@@ -408,42 +482,56 @@ private fun TvNavRail(
         shape = RoundedCornerShape(28.dp),
         color = scheme.surfaceContainerLow,
         modifier = Modifier
-            .width(210.dp)
-            .fillMaxHeight(),
+            .width(railWidth)
+            .fillMaxHeight()
+            .onFocusChanged { railFocused = it.hasFocus },
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+                .padding(horizontal = 10.dp, vertical = 14.dp),
+            horizontalAlignment = if (railFocused) Alignment.Start else Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
-                Text(
-                    text = "K-Share TV",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = scheme.onSurface,
-                )
-                Spacer(Modifier.height(3.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
+            // Dönen K-Share Logosu (Durum rengi entegre)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = if (railFocused) 6.dp else 0.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = if (railFocused) Arrangement.Start else Arrangement.Center,
+            ) {
+                Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
                     Box(
-                        modifier = Modifier
-                            .size(8.dp)
-                            .background(
-                                if (isActive) scheme.primary else scheme.outline,
-                                CircleShape,
-                            ),
+                        Modifier
+                            .fillMaxSize()
+                            .graphicsLayer { rotationZ = spin }
+                            .clip(badgeShape)
+                            .background(logoContainerColor),
                     )
-                    Text(
-                        text = deviceName,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = scheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    LogoGlyph(24.dp, logoContentColor)
+                }
+                AnimatedVisibility(
+                    visible = railFocused,
+                    enter = fadeIn(tween(180)) + expandHorizontally(),
+                    exit = fadeOut(tween(120)) + shrinkHorizontally(),
+                ) {
+                    Column(Modifier.padding(start = 10.dp)) {
+                        Text(
+                            text = "K-Share",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = scheme.onSurface,
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = deviceName,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (isActive) scheme.primary else scheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
 
@@ -451,6 +539,7 @@ private fun TvNavRail(
 
             TvNavItem(
                 label = tvUiTr("Al", "Receive"),
+                expanded = railFocused,
                 selected = selected == TvSection.Receive,
                 modifier = Modifier.focusRequester(firstFocus),
                 glyph = { color -> TvReceiveGlyph(20.dp, color) },
@@ -459,20 +548,23 @@ private fun TvNavRail(
 
             TvNavItem(
                 label = if (selectedCount > 0) tvUiTr("Gönder ($selectedCount)", "Send ($selectedCount)") else tvUiTr("Gönder", "Send"),
+                expanded = railFocused,
                 selected = selected == TvSection.Send,
                 glyph = { color -> TvSendGlyph(20.dp, color) },
                 onClick = { onSelect(TvSection.Send) },
             )
 
             TvNavItem(
-                label = tvUiTr("Dosyalar", "File Explorer"),
+                label = tvUiTr("Dosyalar", "Files"),
+                expanded = railFocused,
                 selected = selected == TvSection.Files,
                 glyph = { color -> TvFolderGlyph(20.dp, color) },
                 onClick = { onSelect(TvSection.Files) },
             )
 
             TvNavItem(
-                label = tvUiTr("İstatistikler", "Statistics"),
+                label = tvUiTr("İstatistikler", "Stats"),
+                expanded = railFocused,
                 selected = selected == TvSection.Stats,
                 glyph = { color -> StatsBarGlyph(20.dp, color) },
                 onClick = { onSelect(TvSection.Stats) },
@@ -480,6 +572,7 @@ private fun TvNavRail(
 
             TvNavItem(
                 label = tvUiTr("Ayarlar", "Settings"),
+                expanded = railFocused,
                 selected = selected == TvSection.Settings,
                 glyph = { color -> Icon(Icons.Filled.Settings, contentDescription = null, tint = color, modifier = Modifier.size(20.dp)) },
                 onClick = { onSelect(TvSection.Settings) },
@@ -491,6 +584,7 @@ private fun TvNavRail(
 @Composable
 private fun TvNavItem(
     label: String,
+    expanded: Boolean,
     selected: Boolean,
     glyph: @Composable (Color) -> Unit,
     onClick: () -> Unit,
@@ -513,25 +607,32 @@ private fun TvNavItem(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .padding(horizontal = if (expanded) 14.dp else 0.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = if (expanded) Arrangement.Start else Arrangement.Center,
         ) {
             glyph(tint)
-            Text(
-                text = label,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = if (selected || focused) FontWeight.SemiBold else FontWeight.Medium,
-                color = tint,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            AnimatedVisibility(
+                visible = expanded,
+                enter = fadeIn(tween(160)) + expandHorizontally(),
+                exit = fadeOut(tween(100)) + shrinkHorizontally(),
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = if (selected || focused) FontWeight.SemiBold else FontWeight.Medium,
+                    color = tint,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(start = 12.dp),
+                )
+            }
         }
     }
 }
 
 @Composable
-internal fun TvIncomingOverlay(
+internal fun TvIncomingCard(
     request: IncomingRequest,
     onAccept: () -> Unit,
     onTrustAndAccept: () -> Unit,
@@ -544,86 +645,79 @@ internal fun TvIncomingOverlay(
         runCatching { acceptFocus.requestFocus() }
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.72f)),
-        contentAlignment = Alignment.Center,
+    Surface(
+        shape = RoundedCornerShape(30.dp),
+        color = scheme.surfaceContainerHigh,
+        tonalElevation = 8.dp,
+        modifier = Modifier.width(460.dp),
     ) {
-        Surface(
-            shape = RoundedCornerShape(30.dp),
-            color = scheme.surfaceContainerHigh,
-            tonalElevation = 8.dp,
-            modifier = Modifier.width(460.dp),
+        Column(
+            modifier = Modifier.padding(26.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Column(
-                modifier = Modifier.padding(26.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+            Text(
+                text = tvUiTr("Gelen Aktarım İsteği", "Incoming Transfer Request"),
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                color = scheme.onSurface,
+            )
+            Text(
+                text = request.name,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = scheme.primary,
+            )
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = scheme.surfaceContainerHighest,
             ) {
                 Text(
-                    text = tvUiTr("Gelen Aktarım İsteği", "Incoming Transfer Request"),
-                    style = MaterialTheme.typography.headlineSmall,
+                    text = request.code,
+                    style = MaterialTheme.typography.headlineMedium.copy(
+                        fontFamily = FontFamily.Monospace,
+                        letterSpacing = 6.sp,
+                    ),
                     fontWeight = FontWeight.Bold,
                     color = scheme.onSurface,
-                )
-                Text(
-                    text = request.name,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = scheme.primary,
-                )
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = scheme.surfaceContainerHighest,
-                ) {
-                    Text(
-                        text = request.code,
-                        style = MaterialTheme.typography.headlineMedium.copy(
-                            fontFamily = FontFamily.Monospace,
-                            letterSpacing = 6.sp,
-                        ),
-                        fontWeight = FontWeight.Bold,
-                        color = scheme.onSurface,
-                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 10.dp),
-                    )
-                }
-
-                Spacer(Modifier.height(2.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    TvActionPill(
-                        label = tvUiTr("Reddet", "Decline"),
-                        icon = Icons.Filled.Close,
-                        containerColor = scheme.errorContainer,
-                        contentColor = scheme.onErrorContainer,
-                        onClick = onDecline,
-                        modifier = Modifier.weight(1f),
-                    )
-                    TvActionPill(
-                        label = tvUiTr("Kabul Et", "Accept"),
-                        icon = Icons.Filled.Check,
-                        containerColor = scheme.primary,
-                        contentColor = scheme.onPrimary,
-                        onClick = onAccept,
-                        modifier = Modifier
-                            .weight(1f)
-                            .focusRequester(acceptFocus),
-                    )
-                }
-
-                TvActionPill(
-                    label = tvUiTr("Bu Cihaza Güven ve Kabul Et", "Trust Device & Accept"),
-                    icon = Icons.Filled.Lock,
-                    containerColor = scheme.secondaryContainer,
-                    contentColor = scheme.onSecondaryContainer,
-                    onClick = onTrustAndAccept,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 10.dp),
                 )
             }
+
+            Spacer(Modifier.height(2.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                TvActionPill(
+                    label = tvUiTr("Reddet", "Decline"),
+                    icon = Icons.Filled.Close,
+                    containerColor = scheme.errorContainer,
+                    contentColor = scheme.onErrorContainer,
+                    onClick = onDecline,
+                    modifier = Modifier.weight(1f),
+                )
+                TvActionPill(
+                    label = tvUiTr("Kabul Et", "Accept"),
+                    icon = Icons.Filled.Check,
+                    containerColor = scheme.primary,
+                    contentColor = scheme.onPrimary,
+                    onClick = onAccept,
+                    modifier = Modifier
+                        .weight(1f)
+                        .focusRequester(acceptFocus),
+                )
+            }
+
+            TvActionPill(
+                label = tvUiTr("Bu Cihaza Güven ve Kabul Et", "Trust Device & Accept"),
+                icon = Icons.Filled.Lock,
+                containerColor = scheme.secondaryContainer,
+                contentColor = scheme.onSecondaryContainer,
+                onClick = onTrustAndAccept,
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
     }
 }
@@ -646,7 +740,7 @@ internal fun TvActionPill(
         modifier = modifier,
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 15.dp, vertical = 10.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center,
         ) {
@@ -670,18 +764,42 @@ internal fun TvActionPill(
 }
 
 @Composable
-internal fun TvToggleRow(
+internal fun TvStackToggleRow(
+    pos: SegmentPos,
     title: String,
     subtitle: String,
     checked: Boolean,
+    highlightSubtitle: Boolean = false,
     onToggle: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val morphSpring = spring<Dp>(dampingRatio = 0.72f, stiffness = 460f)
+    var focused by remember { mutableStateOf(false) }
+
+    val detached = checked || focused
+    val topR by animateDpAsState(
+        targetValue = if (detached || pos == SegmentPos.Single || pos == SegmentPos.Top) 24.dp else 6.dp,
+        animationSpec = morphSpring,
+        label = "tvStackTopR",
+    )
+    val botR by animateDpAsState(
+        targetValue = if (detached || pos == SegmentPos.Single || pos == SegmentPos.Bottom) 24.dp else 6.dp,
+        animationSpec = morphSpring,
+        label = "tvStackBotR",
+    )
+    val shape = RoundedCornerShape(
+        topStart = topR.coerceAtLeast(0.dp),
+        topEnd = topR.coerceAtLeast(0.dp),
+        bottomStart = botR.coerceAtLeast(0.dp),
+        bottomEnd = botR.coerceAtLeast(0.dp),
+    )
+
     TvFocusableCard(
         onClick = onToggle,
-        shape = RoundedCornerShape(20.dp),
+        shape = shape,
         containerColor = scheme.surfaceContainerLow,
-        focusedContainerColor = scheme.primaryContainer.copy(alpha = 0.45f),
+        focusedContainerColor = scheme.primaryContainer.copy(alpha = 0.48f),
+        onFocusState = { focused = it },
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
@@ -701,7 +819,9 @@ internal fun TvToggleRow(
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
-                    color = scheme.onSurfaceVariant,
+                    color = if (highlightSubtitle) scheme.primary else scheme.onSurfaceVariant,
+                    fontWeight = if (highlightSubtitle) FontWeight.Bold else FontWeight.Normal,
+                    letterSpacing = if (highlightSubtitle) 1.5.sp else 0.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -721,9 +841,6 @@ internal fun TvToggleRow(
     }
 }
 
-/**
- * Dinamik temaya uyumlu, köşeli taşma (square ripple) yapmayan M3 Expressive D-Pad kartı.
- */
 @Composable
 internal fun TvFocusableCard(
     onClick: () -> Unit,
@@ -731,12 +848,13 @@ internal fun TvFocusableCard(
     containerColor: Color,
     focusedContainerColor: Color,
     modifier: Modifier = Modifier,
+    onFocusState: ((Boolean) -> Unit)? = null,
     content: @Composable (focused: Boolean) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     var focused by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(
-        targetValue = if (focused) 1.025f else 1f,
+        targetValue = if (focused) 1.022f else 1f,
         animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
         label = "tvFocusScale",
     )
@@ -757,7 +875,10 @@ internal fun TvFocusableCard(
         modifier = modifier
             .scale(scale)
             .clip(shape)
-            .onFocusChanged { focused = it.isFocused }
+            .onFocusChanged {
+                focused = it.isFocused
+                onFocusState?.invoke(it.isFocused)
+            }
             .focusable()
             .clickable(onClick = onClick),
     ) {
@@ -840,29 +961,26 @@ internal fun TvWatchGlyph(size: Dp, color: Color) {
         val w = this.size.width
         val h = this.size.height
         val sw = w * 0.095f
-        // Üst ve alt kayışlar
         drawRoundRect(
-            color = color.copy(alpha = 0.7f),
-            topLeft = Offset(w * 0.34f, h * 0.06f),
-            size = Size(w * 0.32f, h * 0.18f),
+            color = color.copy(alpha = 0.65f),
+            topLeft = Offset(w * 0.34f, h * 0.05f),
+            size = Size(w * 0.32f, h * 0.16f),
             cornerRadius = CornerRadius(w * 0.08f, w * 0.08f),
         )
         drawRoundRect(
-            color = color.copy(alpha = 0.7f),
-            topLeft = Offset(w * 0.34f, h * 0.76f),
-            size = Size(w * 0.32f, h * 0.18f),
+            color = color.copy(alpha = 0.65f),
+            topLeft = Offset(w * 0.34f, h * 0.79f),
+            size = Size(w * 0.32f, h * 0.16f),
             cornerRadius = CornerRadius(w * 0.08f, w * 0.08f),
         )
-        // Yuvarlak saat gövdesi
         drawCircle(
             color = color,
-            radius = w * 0.30f,
+            radius = w * 0.31f,
             center = Offset(w * 0.5f, h * 0.5f),
             style = Stroke(width = sw),
         )
-        // Akrep / yelkovan
-        drawLine(color, Offset(w * 0.5f, h * 0.5f), Offset(w * 0.5f, h * 0.36f), strokeWidth = sw * 0.85f, cap = StrokeCap.Round)
-        drawLine(color, Offset(w * 0.5f, h * 0.5f), Offset(w * 0.62f, h * 0.54f), strokeWidth = sw * 0.85f, cap = StrokeCap.Round)
+        drawLine(color, Offset(w * 0.5f, h * 0.5f), Offset(w * 0.5f, h * 0.35f), strokeWidth = sw * 0.85f, cap = StrokeCap.Round)
+        drawLine(color, Offset(w * 0.5f, h * 0.5f), Offset(w * 0.63f, h * 0.55f), strokeWidth = sw * 0.85f, cap = StrokeCap.Round)
     }
 }
 
