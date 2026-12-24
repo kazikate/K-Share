@@ -29,10 +29,10 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -72,6 +72,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
@@ -85,7 +86,9 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -277,14 +280,17 @@ fun TvApp(
             .background(scheme.background)
             .safeDrawingPadding(),
     ) {
-        // Arka plan içeriği: Pop-up veya Medya Oynatıcı açıkken odaklanmayı tamamen kapatır
+        // Yalnızca overlay gerçekten açıkken arka plan odağını kapat (asla canFocus = true set etme!)
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .focusProperties {
-                    canFocus = !overlayBlocksFocus
-                    enter = { if (overlayBlocksFocus) FocusRequester.Cancel else FocusRequester.Default }
-                },
+                .then(
+                    if (overlayBlocksFocus) {
+                        Modifier.focusProperties { canFocus = false }
+                    } else {
+                        Modifier
+                    },
+                ),
         ) {
             AnimatedContent(
                 targetState = webQrMode,
@@ -397,7 +403,7 @@ fun TvApp(
             }
         }
 
-        // Gelen Bağlantı Onay Katmanı: Dim ayrı kararır, pop-up ayrı ölçeklenir ve odak dışarı kaçamaz
+        // Gelen Bağlantı Onay Katmanı: Dim ayrı kararır, pop-up ayrı ölçeklenir
         AnimatedVisibility(
             visible = showIncomingOverlay && lastIncoming != null,
             enter = fadeIn(tween(240)),
@@ -430,13 +436,13 @@ fun TvApp(
             }
         }
 
-        // Tam Ekran TV Medya Oynatıcı (Düzgün M3 açılış ve kapanış animasyonu)
+        // Tam Ekran TV Medya Oynatıcı (M3 açılış ve kapanış animasyonu)
         AnimatedVisibility(
             visible = viewingMedia != null && lastMedia != null,
             enter = fadeIn(motion.defaultEffectsSpec()) +
-                scaleIn(spring(dampingRatio = 0.80f, stiffness = 360f), initialScale = 0.92f),
+                scaleIn(spring(dampingRatio = 0.82f, stiffness = 360f), initialScale = 0.92f),
             exit = fadeOut(motion.fastEffectsSpec()) +
-                scaleOut(spring(dampingRatio = 0.84f, stiffness = 400f), targetScale = 0.92f),
+                scaleOut(spring(dampingRatio = 0.86f, stiffness = 400f), targetScale = 0.92f),
         ) {
             lastMedia?.let { (mediaList, startIndex) ->
                 TvMediaViewerOverlay(
@@ -924,7 +930,7 @@ internal fun TvStackToggleRow(
 }
 
 /**
- * Tek tıklamalı, tüm buton renklerinde yüksek kontrast odak halkalı M3 Expressive D-Pad kartı.
+ * Tek tıklamalı, butonu küçültmeyen dış odak halkalı (outer halo) M3 Expressive D-Pad kartı.
  */
 @Composable
 internal fun TvFocusableCard(
@@ -948,35 +954,52 @@ internal fun TvFocusableCard(
         animationSpec = tween(160),
         label = "tvFocusBg",
     )
-    val smartBorderColor = when (focusedContainerColor) {
-        scheme.primary -> scheme.onPrimary
-        scheme.primaryContainer -> scheme.onPrimaryContainer
-        scheme.secondaryContainer -> scheme.onSecondaryContainer
-        scheme.tertiary -> scheme.onTertiary
-        scheme.tertiaryContainer -> scheme.onTertiaryContainer
-        scheme.errorContainer -> scheme.error
-        scheme.error -> scheme.onError
+    val ringAlpha by animateFloatAsState(
+        targetValue = if (focused) 1f else 0f,
+        animationSpec = tween(140),
+        label = "tvFocusRingAlpha",
+    )
+    val ringColor = when (focusedContainerColor) {
+        scheme.error, scheme.errorContainer -> scheme.error
+        scheme.tertiary, scheme.tertiaryContainer -> scheme.tertiary
         else -> scheme.primary
     }
-    val borderColor by animateColorAsState(
-        targetValue = if (focused) smartBorderColor else Color.Transparent,
-        animationSpec = tween(150),
-        label = "tvFocusBorder",
-    )
 
     Surface(
         shape = shape,
         color = bg,
-        border = if (focused) BorderStroke(2.5.dp, borderColor) else null,
         tonalElevation = if (focused) 6.dp else 0.dp,
         modifier = modifier
             .scale(scale)
-            .clip(shape)
+            .drawWithContent {
+                drawContent()
+                if (ringAlpha > 0.01f) {
+                    val gap = 2.dp.toPx()
+                    val strokeW = 2.5.dp.toPx()
+                    val expand = gap + strokeW / 2f
+                    val outline = shape.createOutline(
+                        size = Size(size.width + expand * 2f, size.height + expand * 2f),
+                        layoutDirection = layoutDirection,
+                        density = this,
+                    )
+                    translate(left = -expand, top = -expand) {
+                        drawOutline(
+                            outline = outline,
+                            color = ringColor.copy(alpha = ringAlpha),
+                            style = Stroke(width = strokeW),
+                        )
+                    }
+                }
+            }
             .onFocusChanged {
                 focused = it.isFocused
                 onFocusState?.invoke(it.isFocused)
             }
-            .clickable(onClick = onClick),
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+            ),
     ) {
         content(focused)
     }
