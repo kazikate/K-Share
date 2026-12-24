@@ -1,7 +1,9 @@
 package com.kshare.phone
 
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -59,7 +61,22 @@ class MainActivity : ComponentActivity() {
         kotlin.concurrent.thread(name = "kshare-shortcuts") { registerShortcuts() }
         handleIntent(intent)
         val settings = AppSettings(this)
-        setContent { KShareTheme(settings) { PhoneApp(vm, settings, onReady = splashGate::release) } }
+        val appVersion = resolveAppVersionName()
+        setContent {
+            KShareTheme(settings) {
+                PhoneApp(vm, settings, onReady = splashGate::release)
+                if (appVersion.isNotEmpty()) {
+                    AutoUpdateCheckHost(
+                        currentVersion = appVersion,
+                        onSendWearApk = { uri ->
+                            vm.setSelected(listOf(uri))
+                            vm.setTab(Tab.Send)
+                            KShareLaunchBus.emit(KShareLaunchAction.OpenSendWithFiles)
+                        },
+                    )
+                }
+            }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -67,6 +84,16 @@ class MainActivity : ComponentActivity() {
         setIntent(intent)
         handleIntent(intent)
     }
+
+    private fun resolveAppVersionName(): String = runCatching {
+        val info = if (Build.VERSION.SDK_INT >= 33) {
+            packageManager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0L))
+        } else {
+            @Suppress("DEPRECATION")
+            packageManager.getPackageInfo(packageName, 0)
+        }
+        info.versionName?.trim().orEmpty()
+    }.getOrDefault("")
 
     private fun handleIntent(intent: Intent) {
         val dataUri = intent.data
