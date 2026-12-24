@@ -66,6 +66,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -108,7 +109,9 @@ import com.kshare.core.KSharePermissions
 import com.kshare.core.KShareViewModel
 import com.kshare.core.LocalWebServer
 import com.kshare.core.Stage
+import java.io.File
 import java.util.Locale
+import kotlinx.coroutines.launch
 
 internal enum class TvSection { Receive, Send, Files, Stats, Settings }
 
@@ -132,6 +135,7 @@ fun TvApp(
 ) {
     val ctx = LocalContext.current
     val view = LocalView.current
+    val scope = rememberCoroutineScope()
     val scheme = MaterialTheme.colorScheme
     val motion = MaterialTheme.motionScheme
 
@@ -176,19 +180,36 @@ fun TvApp(
     val pendingInstall by PackageInstallBus.pending.collectAsStateWithLifecycle()
 
     fun openFileSmart(uri: Uri, name: String, siblings: List<Pair<Uri, String>> = listOf(uri to name)) {
-        if (isImageFile(name) || isVideoFile(name)) {
-            val mediaList = siblings.mapNotNull { (u, n) ->
-                when {
-                    isImageFile(n) -> TvMediaItem(u, n, isVideo = false)
-                    isVideoFile(n) -> TvMediaItem(u, n, isVideo = true)
-                    else -> null
+        when {
+            ApkBundleInstaller.isPackage(name) -> {
+                scope.launch {
+                    val err = ApkBundleInstaller.installUri(ctx, uri, name)
+                    if (err != null) {
+                        val file = if (uri.scheme == "file") uri.path?.let(::File) else null
+                        PackageInstallBus.pending.value = InstallRequest(
+                            uri = uri,
+                            file = file,
+                            displayName = name,
+                            forcedMode = AppSettings.INSTALLER_KSHARE,
+                        )
+                    }
                 }
-            }.ifEmpty { listOf(TvMediaItem(uri, name, isVideo = isVideoFile(name))) }
-            val idx = mediaList.indexOfFirst { it.uri == uri }.coerceAtLeast(0)
-            viewingMedia = mediaList to idx
-        } else {
-            FileActions.openUri(ctx, uri, name)?.let {
-                Toast.makeText(ctx, it, Toast.LENGTH_LONG).show()
+            }
+            isImageFile(name) || isVideoFile(name) -> {
+                val mediaList = siblings.mapNotNull { (u, n) ->
+                    when {
+                        isImageFile(n) -> TvMediaItem(u, n, isVideo = false)
+                        isVideoFile(n) -> TvMediaItem(u, n, isVideo = true)
+                        else -> null
+                    }
+                }.ifEmpty { listOf(TvMediaItem(uri, name, isVideo = isVideoFile(name))) }
+                val idx = mediaList.indexOfFirst { it.uri == uri }.coerceAtLeast(0)
+                viewingMedia = mediaList to idx
+            }
+            else -> {
+                FileActions.openUri(ctx, uri, name)?.let {
+                    Toast.makeText(ctx, it, Toast.LENGTH_LONG).show()
+                }
             }
         }
     }
