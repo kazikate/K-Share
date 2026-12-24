@@ -1,7 +1,9 @@
 package com.kshare.phone
 
+import android.app.UiModeManager
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -57,14 +59,21 @@ class MainActivity : ComponentActivity() {
         installKShareSplash(splashGate)
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        // Sistem servisine yapılan çağrılar ilk karenin önüne geçmesin
-        kotlin.concurrent.thread(name = "kshare-shortcuts") { registerShortcuts() }
+        val isTv = isTvDevice()
+        if (!isTv) {
+            // Sistem servisine yapılan çağrılar ilk karenin önüne geçmesin
+            kotlin.concurrent.thread(name = "kshare-shortcuts") { registerShortcuts() }
+        }
         handleIntent(intent)
         val settings = AppSettings(this)
         val appVersion = resolveAppVersionName()
         setContent {
             KShareTheme(settings) {
-                PhoneApp(vm, settings, onReady = splashGate::release)
+                if (isTv) {
+                    TvApp(vm, settings, onReady = splashGate::release)
+                } else {
+                    PhoneApp(vm, settings, onReady = splashGate::release)
+                }
                 if (appVersion.isNotEmpty()) {
                     AutoUpdateCheckHost(
                         currentVersion = appVersion,
@@ -83,6 +92,12 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleIntent(intent)
+    }
+
+    private fun isTvDevice(): Boolean {
+        val uiMode = getSystemService(UiModeManager::class.java)?.currentModeType
+        return uiMode == Configuration.UI_MODE_TYPE_TELEVISION ||
+            packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
     }
 
     private fun resolveAppVersionName(): String = runCatching {
