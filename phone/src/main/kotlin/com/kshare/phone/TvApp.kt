@@ -151,7 +151,7 @@ fun TvApp(
 
     var section by remember { mutableStateOf(TvSection.Receive) }
     var webQrMode by remember { mutableStateOf(false) }
-    var viewingMedia by remember { mutableStateOf<TvMediaItem?>(null) }
+    var viewingMedia by remember { mutableStateOf<Pair<List<TvMediaItem>, Int>?>(null) }
     var showUpdateSheet by remember { mutableStateOf(false) }
     var showNameSheet by remember { mutableStateOf(false) }
     var showPrivilegeSheet by remember { mutableStateOf(false) }
@@ -167,11 +167,19 @@ fun TvApp(
     val permissionsGranted = remember(section) { KSharePermissions.granted(ctx) }
     val pendingInstall by PackageInstallBus.pending.collectAsStateWithLifecycle()
 
-    fun openFileSmart(uri: Uri, name: String) {
-        when {
-            isImageFile(name) -> viewingMedia = TvMediaItem(uri, name, isVideo = false)
-            isVideoFile(name) -> viewingMedia = TvMediaItem(uri, name, isVideo = true)
-            else -> FileActions.openUri(ctx, uri, name)?.let {
+    fun openFileSmart(uri: Uri, name: String, siblings: List<Pair<Uri, String>> = listOf(uri to name)) {
+        if (isImageFile(name) || isVideoFile(name)) {
+            val mediaList = siblings.mapNotNull { (u, n) ->
+                when {
+                    isImageFile(n) -> TvMediaItem(u, n, isVideo = false)
+                    isVideoFile(n) -> TvMediaItem(u, n, isVideo = true)
+                    else -> null
+                }
+            }.ifEmpty { listOf(TvMediaItem(uri, name, isVideo = isVideoFile(name))) }
+            val idx = mediaList.indexOfFirst { it.uri == uri }.coerceAtLeast(0)
+            viewingMedia = mediaList to idx
+        } else {
+            FileActions.openUri(ctx, uri, name)?.let {
                 Toast.makeText(ctx, it, Toast.LENGTH_LONG).show()
             }
         }
@@ -300,7 +308,9 @@ fun TvApp(
                                 onOpenWebShare = { webQrMode = true },
                                 onTogglePause = { vm.togglePause() },
                                 onCancelTransfer = { vm.cancel() },
-                                onOpenFile = ::openFileSmart,
+                                onOpenFile = { uri, name ->
+                                    openFileSmart(uri, name, files.map { it.uri to it.name })
+                                },
                             )
                             TvSection.Send -> TvSendScreen(
                                 state = state,
@@ -348,7 +358,7 @@ fun TvApp(
             }
         }
 
-        // Gelen Bağlantı Onay Katmanı: Arka plan (dim) yumuşakça kararır, pop-up ayrı ölçeklenir
+        // Gelen Bağlantı Onay Katmanı: Dim ayrı kararır, pop-up ayrı ölçeklenir
         AnimatedVisibility(
             visible = showIncomingOverlay && lastIncoming != null,
             enter = fadeIn(tween(240)),
@@ -387,9 +397,15 @@ fun TvApp(
             enter = fadeIn(motion.defaultEffectsSpec()) + scaleIn(spring(dampingRatio = 0.80f, stiffness = 380f), initialScale = 0.94f),
             exit = fadeOut(motion.fastEffectsSpec()),
         ) {
-            viewingMedia?.let { media ->
+            viewingMedia?.let { (mediaList, startIndex) ->
                 TvMediaViewerOverlay(
-                    item = media,
+                    items = mediaList,
+                    initialIndex = startIndex,
+                    onShare = { uri ->
+                        viewingMedia = null
+                        vm.setSelected(listOf(uri))
+                        section = TvSection.Send
+                    },
                     onDismiss = { viewingMedia = null },
                 )
             }
@@ -434,9 +450,6 @@ fun TvApp(
     }
 }
 
-/**
- * Odak gelince genişleyen, sağ içeriğe geçince sadece ikonlara daralan M3 Expressive TV NavRail.
- */
 @Composable
 private fun TvNavRail(
     selected: TvSection,
@@ -493,7 +506,6 @@ private fun TvNavRail(
             horizontalAlignment = if (railFocused) Alignment.Start else Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            // Dönen K-Share Logosu (Durum rengi entegre)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -841,6 +853,10 @@ internal fun TvStackToggleRow(
     }
 }
 
+/**
+ * Akıllı yüksek kontrast odak halkalı M3 Expressive D-Pad kartı:
+ * Primary renkli butonlarda onPrimary (parlak kontrast), Error butonlarda error, diğerlerinde primary çerçeve kullanır.
+ */
 @Composable
 internal fun TvFocusableCard(
     onClick: () -> Unit,
@@ -854,7 +870,7 @@ internal fun TvFocusableCard(
     val scheme = MaterialTheme.colorScheme
     var focused by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(
-        targetValue = if (focused) 1.022f else 1f,
+        targetValue = if (focused) 1.028f else 1f,
         animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
         label = "tvFocusScale",
     )
@@ -862,8 +878,14 @@ internal fun TvFocusableCard(
         targetValue = if (focused) focusedContainerColor else containerColor,
         label = "tvFocusBg",
     )
+    val smartBorderColor = when (focusedContainerColor) {
+        scheme.primary -> scheme.onPrimary
+        scheme.errorContainer -> scheme.error
+        scheme.error -> scheme.onError
+        else -> scheme.primary
+    }
     val borderColor by animateColorAsState(
-        targetValue = if (focused) scheme.primary else Color.Transparent,
+        targetValue = if (focused) smartBorderColor else Color.Transparent,
         label = "tvFocusBorder",
     )
 
