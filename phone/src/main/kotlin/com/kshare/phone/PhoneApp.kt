@@ -202,6 +202,33 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
         PhoneTextViewerBus.close()
     }
 
+    fun handlePairLanUri(rawUri: String): Boolean {
+        val uri = runCatching { Uri.parse(rawUri.trim()) }.getOrNull() ?: return false
+        if (uri.scheme != "kshare" || uri.host != "pair") return false
+        val ip = uri.getQueryParameter("ip")?.trim().orEmpty()
+        val port = uri.getQueryParameter("port")?.toIntOrNull() ?: 0
+        val peerId = uri.getQueryParameter("id")?.trim().orEmpty()
+        val peerName = uri.getQueryParameter("name")?.trim().orEmpty().ifEmpty { ip }
+        if (ip.isEmpty() || port !in 1..65535) return false
+
+        val savedUris = vm.selected.value
+        closeAllOverlays()
+        vm.setTab(Tab.Send)
+        if (savedUris.isNotEmpty()) {
+            val peer = vm.registerDirectLanPeer(ip, port, peerId, peerName)
+            chosen = peer
+            vm.sendDirectLan(ip, port, peerId, peerName)
+        } else {
+            if (vm.state.value.stage != Stage.Connecting && vm.state.value.stage != Stage.Transferring) {
+                restartSearch()
+            }
+            val peer = vm.registerDirectLanPeer(ip, port, peerId, peerName)
+            pendingPeer = peer
+            fabMenuOpen = true
+        }
+        return true
+    }
+
     val launchEvent by KShareLaunchBus.pending.collectAsStateWithLifecycle()
     LaunchedEffect(launchEvent) {
         val ev = launchEvent ?: return@LaunchedEffect
@@ -245,6 +272,9 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                 if (!target.isNullOrEmpty()) {
                     joinQrUrl = target
                 }
+            }
+            KShareLaunchAction.PairLanPeer -> {
+                ev.payload?.let { handlePairLanUri(it) }
             }
         }
         KShareLaunchBus.consume(ev.id)
@@ -918,7 +948,9 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
             QrScannerOverlay(
                 onScanned = { scannedUrl ->
                     showQrScanner = false
-                    joinQrUrl = scannedUrl
+                    if (!handlePairLanUri(scannedUrl)) {
+                        joinQrUrl = scannedUrl
+                    }
                 },
                 onDismiss = { showQrScanner = false },
             )
