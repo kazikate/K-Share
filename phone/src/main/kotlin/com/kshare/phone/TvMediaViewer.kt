@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalComposeUiApi::class)
 
 package com.kshare.phone
 
@@ -7,8 +7,8 @@ import android.media.MediaPlayer
 import android.net.Uri
 import android.widget.VideoView
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -16,6 +16,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -40,6 +42,8 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -53,8 +57,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
@@ -64,9 +71,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -77,12 +82,12 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import java.util.Locale
-import kotlin.math.sin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -166,27 +171,54 @@ private fun TvVideoPlayerContent(
     val scheme = MaterialTheme.colorScheme
     val motion = MaterialTheme.motionScheme
 
-    var videoViewRef by remember(item.uri) { mutableStateOf<VideoView?>(null) }
-    var mediaPlayerRef by remember(item.uri) { mutableStateOf<MediaPlayer?>(null) }
+    var videoViewRef by remember { mutableStateOf<VideoView?>(null) }
+    var mediaPlayerRef by remember { mutableStateOf<MediaPlayer?>(null) }
     var playing by remember(item.uri) { mutableStateOf(true) }
     var durationMs by remember(item.uri) { mutableIntStateOf(0) }
     var positionMs by remember(item.uri) { mutableIntStateOf(0) }
     var pendingSeekMs by remember(item.uri) { mutableStateOf<Int?>(null) }
-    var seekFocused by remember(item.uri) { mutableStateOf(false) }
+    var seekFocused by remember { mutableStateOf(false) }
     var playbackSpeed by remember(item.uri) { mutableFloatStateOf(1.0f) }
-    var showMoreMenu by remember(item.uri) { mutableStateOf(false) }
+    var showMoreMenu by remember { mutableStateOf(false) }
 
+    val prevFocus = remember { FocusRequester() }
     val playPauseFocus = remember { FocusRequester() }
+    val nextFocus = remember { FocusRequester() }
+    val moreFocus = remember { FocusRequester() }
+    val seekFocus = remember { FocusRequester() }
+    val menuShareFocus = remember { FocusRequester() }
+    val speedFocuses = remember { List(5) { FocusRequester() } }
+    val speeds = remember { listOf(0.5f, 1.0f, 1.25f, 1.5f, 2.0f) }
 
     BackHandler {
-        if (showMoreMenu) showMoreMenu = false else onDismiss()
+        if (showMoreMenu) {
+            showMoreMenu = false
+        } else {
+            onDismiss()
+        }
     }
 
-    LaunchedEffect(item.uri) {
+    // İlk açılışta odak Play/Pause üzerinde başlar
+    LaunchedEffect(Unit) {
         runCatching { playPauseFocus.requestFocus() }
     }
 
-    // 33ms pürüzsüz güncelleme (tak tak atlamayı önler)
+    // 3 nokta menüsü açılınca odak doğrudan hız çubuğuna, kapanınca 3 nokta butonuna döner
+    var hadMenuOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(showMoreMenu) {
+        if (showMoreMenu) {
+            hadMenuOpen = true
+            delay(40)
+            val activeIdx = speeds.indexOf(playbackSpeed).coerceAtLeast(1)
+            runCatching { speedFocuses[activeIdx].requestFocus() }
+        } else if (hadMenuOpen) {
+            hadMenuOpen = false
+            delay(40)
+            runCatching { moreFocus.requestFocus() }
+        }
+    }
+
+    // 33ms pürüzsüz güncelleme
     LaunchedEffect(item.uri, videoViewRef) {
         while (true) {
             val vv = videoViewRef
@@ -216,6 +248,7 @@ private fun TvVideoPlayerContent(
         AndroidView(
             factory = { context ->
                 VideoView(context).apply {
+                    tag = item.uri
                     setVideoURI(item.uri)
                     setOnPreparedListener { mp ->
                         mediaPlayerRef = mp
@@ -240,7 +273,7 @@ private fun TvVideoPlayerContent(
             modifier = Modifier.fillMaxSize(),
         )
 
-        // Alt Gradient Dim + Kontroller
+        // Alt Gradient Dim + Kontroller (Menü açıkken arka plan odaklanamaz)
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -253,7 +286,6 @@ private fun TvVideoPlayerContent(
                 .padding(horizontal = 28.dp, vertical = 20.dp),
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                // Üst Bilgi Satırı
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -304,13 +336,13 @@ private fun TvVideoPlayerContent(
                     }
                 }
 
-                // Pürüzsüz + Odaklanınca Kalın (Bold) M3 Seekbar
-                TvExpressiveSeekBar(
+                // M3 Expressive Pill İçinde Resmi M3 Wavy / Bold Seekbar
+                TvM3SeekBarPill(
                     positionMs = positionMs,
                     pendingSeekMs = pendingSeekMs,
                     durationMs = durationMs,
-                    playing = playing,
                     focused = seekFocused,
+                    enabled = !showMoreMenu,
                     onFocusChange = { f ->
                         seekFocused = f
                         if (!f) pendingSeekMs = null
@@ -331,9 +363,18 @@ private fun TvVideoPlayerContent(
                             pendingSeekMs = null
                         }
                     },
+                    modifier = Modifier
+                        .focusRequester(seekFocus)
+                        .focusProperties {
+                            canFocus = !showMoreMenu
+                            up = FocusRequester.Cancel
+                            down = playPauseFocus
+                            left = FocusRequester.Cancel
+                            right = FocusRequester.Cancel
+                        },
                 )
 
-                // Alt Kontrol Çubuğu: Önceki - Play/Pause (yazısız) - Sonraki | Sağda 3 Nokta
+                // Alt Kontrol Çubuğu: Sıkı sınırlarla Prev - Play/Pause - Next - More
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -343,8 +384,16 @@ private fun TvVideoPlayerContent(
                         containerColor = scheme.surfaceContainerHigh,
                         focusedContainerColor = scheme.primaryContainer,
                         contentColor = if (hasPrev) scheme.onSurface else scheme.onSurface.copy(alpha = 0.35f),
-                        enabled = hasPrev,
-                        onClick = onPrev,
+                        modifier = Modifier
+                            .focusRequester(prevFocus)
+                            .focusProperties {
+                                canFocus = !showMoreMenu
+                                left = FocusRequester.Cancel
+                                right = playPauseFocus
+                                up = seekFocus
+                                down = FocusRequester.Cancel
+                            },
+                        onClick = { if (hasPrev) onPrev() },
                     ) { c -> TvPrevGlyph(20.dp, c) }
 
                     TvIconCircleButton(
@@ -352,7 +401,15 @@ private fun TvVideoPlayerContent(
                         focusedContainerColor = scheme.primary,
                         contentColor = scheme.onPrimary,
                         size = 54.dp,
-                        modifier = Modifier.focusRequester(playPauseFocus),
+                        modifier = Modifier
+                            .focusRequester(playPauseFocus)
+                            .focusProperties {
+                                canFocus = !showMoreMenu
+                                left = prevFocus
+                                right = nextFocus
+                                up = seekFocus
+                                down = FocusRequester.Cancel
+                            },
                         onClick = {
                             val vv = videoViewRef ?: return@TvIconCircleButton
                             if (vv.isPlaying) {
@@ -371,8 +428,16 @@ private fun TvVideoPlayerContent(
                         containerColor = scheme.surfaceContainerHigh,
                         focusedContainerColor = scheme.primaryContainer,
                         contentColor = if (hasNext) scheme.onSurface else scheme.onSurface.copy(alpha = 0.35f),
-                        enabled = hasNext,
-                        onClick = onNext,
+                        modifier = Modifier
+                            .focusRequester(nextFocus)
+                            .focusProperties {
+                                canFocus = !showMoreMenu
+                                left = playPauseFocus
+                                right = moreFocus
+                                up = seekFocus
+                                down = FocusRequester.Cancel
+                            },
+                        onClick = { if (hasNext) onNext() },
                     ) { c -> TvNextGlyph(20.dp, c) }
 
                     Spacer(Modifier.weight(1f))
@@ -381,6 +446,15 @@ private fun TvVideoPlayerContent(
                         containerColor = if (showMoreMenu) scheme.primaryContainer else scheme.surfaceContainerHigh,
                         focusedContainerColor = scheme.primaryContainer,
                         contentColor = if (showMoreMenu) scheme.onPrimaryContainer else scheme.onSurface,
+                        modifier = Modifier
+                            .focusRequester(moreFocus)
+                            .focusProperties {
+                                canFocus = !showMoreMenu
+                                left = nextFocus
+                                right = FocusRequester.Cancel
+                                up = seekFocus
+                                down = FocusRequester.Cancel
+                            },
                         onClick = { showMoreMenu = !showMoreMenu },
                     ) { c ->
                         Icon(Icons.Filled.MoreVert, contentDescription = null, tint = c, modifier = Modifier.size(22.dp))
@@ -389,7 +463,7 @@ private fun TvVideoPlayerContent(
             }
         }
 
-        // 3 Nokta Menüsü (Paylaş + Oynatma Hızı)
+        // 3 Nokta Menüsü: Kendi içinde kapalı odak tuzağı + taşmayan hız butonları
         AnimatedVisibility(
             visible = showMoreMenu,
             enter = fadeIn(motion.defaultEffectsSpec()) + scaleIn(spring(dampingRatio = 0.76f, stiffness = 380f), initialScale = 0.9f),
@@ -402,11 +476,11 @@ private fun TvVideoPlayerContent(
                 shape = RoundedCornerShape(24.dp),
                 color = scheme.surfaceContainerHigh,
                 tonalElevation = 8.dp,
-                modifier = Modifier.width(300.dp),
+                modifier = Modifier.width(368.dp),
             ) {
                 Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     TvActionPill(
                         label = tvUiTr("K-Share ile Paylaş", "Share via K-Share"),
@@ -417,7 +491,15 @@ private fun TvVideoPlayerContent(
                             showMoreMenu = false
                             onShare()
                         },
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(menuShareFocus)
+                            .focusProperties {
+                                up = FocusRequester.Cancel
+                                left = FocusRequester.Cancel
+                                right = FocusRequester.Cancel
+                                down = speedFocuses[speeds.indexOf(playbackSpeed).coerceAtLeast(1)]
+                            },
                     )
                     Text(
                         text = tvUiTr("Oynatma Hızı", "Playback Speed"),
@@ -429,15 +511,46 @@ private fun TvVideoPlayerContent(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        listOf(0.5f, 1.0f, 1.25f, 1.5f, 2.0f).forEach { spd ->
+                        speeds.forEachIndexed { idx, spd ->
                             val sel = playbackSpeed == spd
-                            TvActionPill(
-                                label = if (spd == 1.0f) "1x" else "${spd}x",
-                                containerColor = if (sel) scheme.primary else scheme.surfaceContainerHighest,
-                                contentColor = if (sel) scheme.onPrimary else scheme.onSurface,
+                            val label = when (spd) {
+                                1.0f -> "1x"
+                                2.0f -> "2x"
+                                else -> "${spd}x"
+                            }
+                            TvFocusableCard(
                                 onClick = { applySpeed(spd) },
-                                modifier = Modifier.weight(1f),
-                            )
+                                shape = CircleShape,
+                                containerColor = if (sel) scheme.primary else scheme.surfaceContainerHighest,
+                                focusedContainerColor = if (sel) scheme.primary else scheme.primaryContainer,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .focusRequester(speedFocuses[idx])
+                                    .focusProperties {
+                                        up = menuShareFocus
+                                        down = FocusRequester.Cancel
+                                        left = if (idx == 0) FocusRequester.Cancel else speedFocuses[idx - 1]
+                                        right = if (idx == speeds.lastIndex) FocusRequester.Cancel else speedFocuses[idx + 1]
+                                    },
+                            ) { focused ->
+                                val fg = when {
+                                    sel -> scheme.onPrimary
+                                    focused -> scheme.onPrimaryContainer
+                                    else -> scheme.onSurface
+                                }
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = fg,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 4.dp, vertical = 10.dp),
+                                )
+                            }
                         }
                     }
                 }
@@ -447,23 +560,23 @@ private fun TvVideoPlayerContent(
 }
 
 @Composable
-private fun TvExpressiveSeekBar(
+private fun TvM3SeekBarPill(
     positionMs: Int,
     pendingSeekMs: Int?,
     durationMs: Int,
-    playing: Boolean,
     focused: Boolean,
+    enabled: Boolean,
     onFocusChange: (Boolean) -> Unit,
     onStepLeft: () -> Unit,
     onStepRight: () -> Unit,
     onCommitSeek: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
     val rawFraction = if (durationMs > 0) {
         ((pendingSeekMs ?: positionMs).toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
     } else 0f
 
-    // Video uzunluğuna göre yumuşatma süresi
     val animDuration = when {
         pendingSeekMs != null -> 90
         durationMs in 1..20_000 -> 45
@@ -472,24 +585,18 @@ private fun TvExpressiveSeekBar(
     val smoothFraction by animateFloatAsState(
         targetValue = rawFraction,
         animationSpec = tween(durationMillis = animDuration),
-        label = "smoothSeek",
+        label = "m3SmoothSeek",
     )
 
-    val trackHeight by animateDpAsState(
-        targetValue = if (focused) 14.dp else 5.dp,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
-        label = "seekHeight",
-    )
-
-    val wavePhase = remember(positionMs) { (positionMs / 220f) }
-
-    Box(
-        modifier = Modifier
+    Surface(
+        shape = CircleShape,
+        color = if (focused) scheme.surfaceContainerHighest.copy(alpha = 0.92f) else scheme.surfaceContainerHigh.copy(alpha = 0.62f),
+        border = if (focused) BorderStroke(2.5.dp, scheme.primary) else null,
+        modifier = modifier
             .fillMaxWidth()
-            .height(28.dp)
             .onFocusChanged { onFocusChange(it.isFocused) }
             .onPreviewKeyEvent { ev ->
-                if (!focused || ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                if (!focused || !enabled || ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 when (ev.key) {
                     Key.DirectionLeft -> {
                         onStepLeft()
@@ -508,80 +615,37 @@ private fun TvExpressiveSeekBar(
                     else -> false
                 }
             }
-            .focusable(),
-        contentAlignment = Alignment.Center,
+            .focusable(enabled = enabled),
     ) {
-        val activeColor = scheme.primary
-        val trackColor = Color.White.copy(alpha = if (focused) 0.30f else 0.22f)
-        val handleColor = Color.White
-
-        Canvas(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(trackHeight.coerceAtLeast(5.dp)),
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            contentAlignment = Alignment.Center,
         ) {
-            val h = size.height
-            val w = size.width
-            val cy = h / 2f
-            val r = CornerRadius(h / 2f, h / 2f)
-            val activeW = (w * smoothFraction).coerceIn(0f, w)
-
-            if (focused) {
-                // Bold Material 3 çubuk tasarımı
-                drawRoundRect(
-                    color = trackColor,
-                    topLeft = Offset(0f, 0f),
-                    size = Size(w, h),
-                    cornerRadius = r,
-                )
-                if (activeW > 0f) {
-                    drawRoundRect(
-                        color = activeColor,
-                        topLeft = Offset(0f, 0f),
-                        size = Size(activeW, h),
-                        cornerRadius = r,
+            AnimatedContent(
+                targetState = focused,
+                transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(120)) },
+                label = "seekBarStyleSwitch",
+            ) { isFocused ->
+                if (isFocused) {
+                    LinearProgressIndicator(
+                        progress = { smoothFraction },
+                        color = scheme.primary,
+                        trackColor = scheme.onSurface.copy(alpha = 0.22f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(12.dp)
+                            .clip(CircleShape),
+                    )
+                } else {
+                    LinearWavyProgressIndicator(
+                        progress = { smoothFraction },
+                        color = scheme.primary,
+                        trackColor = Color.White.copy(alpha = 0.25f),
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
-                // Parlak dikey pill tutamaç
-                val pillW = 6.dp.toPx()
-                val pillH = h + 8.dp.toPx()
-                val px = (activeW - pillW / 2f).coerceIn(0f, w - pillW)
-                drawRoundRect(
-                    color = handleColor,
-                    topLeft = Offset(px, cy - pillH / 2f),
-                    size = Size(pillW, pillH),
-                    cornerRadius = CornerRadius(pillW / 2f, pillW / 2f),
-                )
-            } else {
-                // Odaksızken zarif M3 dalgalı/akıcı çizgi
-                drawRoundRect(
-                    color = trackColor,
-                    topLeft = Offset(0f, cy - h / 2f),
-                    size = Size(w, h),
-                    cornerRadius = r,
-                )
-                if (activeW > 2f) {
-                    val path = Path()
-                    val step = 6f
-                    val amp = if (playing) 2.5.dp.toPx() else 0f
-                    var x = 0f
-                    path.moveTo(0f, cy)
-                    while (x <= activeW) {
-                        val y = cy + sin((x / 24f) + wavePhase) * amp
-                        path.lineTo(x, y)
-                        x += step
-                    }
-                    drawPath(
-                        path = path,
-                        color = activeColor,
-                        style = Stroke(width = h, cap = StrokeCap.Round),
-                    )
-                }
-                drawCircle(
-                    color = handleColor,
-                    radius = h * 0.9f,
-                    center = Offset(activeW.coerceIn(h, w - h), cy),
-                )
             }
         }
     }
@@ -605,8 +669,14 @@ private fun TvImageViewerContent(
     var failed by remember(item.uri) { mutableStateOf(false) }
     var rotationDeg by remember(item.uri) { mutableFloatStateOf(0f) }
     var zoomed by remember(item.uri) { mutableStateOf(false) }
-    var showInfo by remember(item.uri) { mutableStateOf(false) }
-    val firstFocus = remember { FocusRequester() }
+    var showInfo by remember { mutableStateOf(false) }
+
+    val prevFocus = remember { FocusRequester() }
+    val rotateFocus = remember { FocusRequester() }
+    val zoomFocus = remember { FocusRequester() }
+    val shareFocus = remember { FocusRequester() }
+    val infoFocus = remember { FocusRequester() }
+    val nextFocus = remember { FocusRequester() }
 
     val animRotation by animateFloatAsState(
         targetValue = rotationDeg,
@@ -623,8 +693,12 @@ private fun TvImageViewerContent(
         if (zoomed) zoomed = false else onDismiss()
     }
 
+    // Odak sadece ilk açılışta verilir; fotoğraf değiştikçe ASLA sıfırlanmaz!
+    LaunchedEffect(Unit) {
+        runCatching { shareFocus.requestFocus() }
+    }
+
     LaunchedEffect(item.uri) {
-        runCatching { firstFocus.requestFocus() }
         val loaded = withContext(Dispatchers.IO) {
             runCatching {
                 ctx.contentResolver.openInputStream(item.uri)?.use { ins ->
@@ -665,7 +739,6 @@ private fun TvImageViewerContent(
             else -> LoadingIndicator(Modifier.size(64.dp))
         }
 
-        // Üst Bilgi Kartı (İsteğe bağlı)
         AnimatedVisibility(
             visible = showInfo,
             enter = fadeIn(),
@@ -690,7 +763,7 @@ private fun TvImageViewerContent(
             }
         }
 
-        // Alt M3 Expressive Floating Dock (Kapatma butonu yok; Geri tuşuyla çıkılır)
+        // Alt M3 Expressive Dock: Sıkı odak sınırlarıyla dışarı taşmaz
         Surface(
             shape = CircleShape,
             color = scheme.surfaceContainerHigh.copy(alpha = 0.88f),
@@ -708,8 +781,15 @@ private fun TvImageViewerContent(
                     containerColor = scheme.surfaceContainerHighest,
                     focusedContainerColor = scheme.primaryContainer,
                     contentColor = if (hasPrev) scheme.onSurface else scheme.onSurface.copy(alpha = 0.35f),
-                    enabled = hasPrev,
-                    onClick = onPrev,
+                    modifier = Modifier
+                        .focusRequester(prevFocus)
+                        .focusProperties {
+                            left = FocusRequester.Cancel
+                            right = rotateFocus
+                            up = FocusRequester.Cancel
+                            down = FocusRequester.Cancel
+                        },
+                    onClick = { if (hasPrev) onPrev() },
                 ) { c -> TvPrevGlyph(18.dp, c) }
 
                 TvActionPill(
@@ -718,6 +798,14 @@ private fun TvImageViewerContent(
                     containerColor = scheme.surfaceContainerHighest,
                     contentColor = scheme.onSurface,
                     onClick = { rotationDeg += 90f },
+                    modifier = Modifier
+                        .focusRequester(rotateFocus)
+                        .focusProperties {
+                            left = prevFocus
+                            right = zoomFocus
+                            up = FocusRequester.Cancel
+                            down = FocusRequester.Cancel
+                        },
                 )
 
                 TvActionPill(
@@ -725,6 +813,14 @@ private fun TvImageViewerContent(
                     containerColor = if (zoomed) scheme.primary else scheme.surfaceContainerHighest,
                     contentColor = if (zoomed) scheme.onPrimary else scheme.onSurface,
                     onClick = { zoomed = !zoomed },
+                    modifier = Modifier
+                        .focusRequester(zoomFocus)
+                        .focusProperties {
+                            left = rotateFocus
+                            right = shareFocus
+                            up = FocusRequester.Cancel
+                            down = FocusRequester.Cancel
+                        },
                 )
 
                 TvActionPill(
@@ -733,13 +829,28 @@ private fun TvImageViewerContent(
                     containerColor = scheme.primaryContainer,
                     contentColor = scheme.onPrimaryContainer,
                     onClick = onShare,
-                    modifier = Modifier.focusRequester(firstFocus),
+                    modifier = Modifier
+                        .focusRequester(shareFocus)
+                        .focusProperties {
+                            left = zoomFocus
+                            right = infoFocus
+                            up = FocusRequester.Cancel
+                            down = FocusRequester.Cancel
+                        },
                 )
 
                 TvIconCircleButton(
                     containerColor = if (showInfo) scheme.primary else scheme.surfaceContainerHighest,
                     focusedContainerColor = scheme.primaryContainer,
                     contentColor = if (showInfo) scheme.onPrimary else scheme.onSurface,
+                    modifier = Modifier
+                        .focusRequester(infoFocus)
+                        .focusProperties {
+                            left = shareFocus
+                            right = nextFocus
+                            up = FocusRequester.Cancel
+                            down = FocusRequester.Cancel
+                        },
                     onClick = { showInfo = !showInfo },
                 ) { c -> Icon(Icons.Filled.Info, contentDescription = null, tint = c, modifier = Modifier.size(18.dp)) }
 
@@ -747,8 +858,15 @@ private fun TvImageViewerContent(
                     containerColor = scheme.surfaceContainerHighest,
                     focusedContainerColor = scheme.primaryContainer,
                     contentColor = if (hasNext) scheme.onSurface else scheme.onSurface.copy(alpha = 0.35f),
-                    enabled = hasNext,
-                    onClick = onNext,
+                    modifier = Modifier
+                        .focusRequester(nextFocus)
+                        .focusProperties {
+                            left = infoFocus
+                            right = FocusRequester.Cancel
+                            up = FocusRequester.Cancel
+                            down = FocusRequester.Cancel
+                        },
+                    onClick = { if (hasNext) onNext() },
                 ) { c -> TvNextGlyph(18.dp, c) }
             }
         }
@@ -761,13 +879,12 @@ private fun TvIconCircleButton(
     focusedContainerColor: Color,
     contentColor: Color,
     size: Dp = 44.dp,
-    enabled: Boolean = true,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
     glyph: @Composable (Color) -> Unit,
 ) {
     TvFocusableCard(
-        onClick = { if (enabled) onClick() },
+        onClick = onClick,
         shape = CircleShape,
         containerColor = containerColor,
         focusedContainerColor = focusedContainerColor,
