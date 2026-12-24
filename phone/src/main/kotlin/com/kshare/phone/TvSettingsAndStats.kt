@@ -5,9 +5,19 @@ package com.kshare.phone
 import android.os.Build
 import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
@@ -58,12 +68,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.kshare.core.FileStore
@@ -80,6 +93,7 @@ internal fun TvSettingsScreen(
     permissionsGranted: Boolean,
     isRealTv: Boolean,
     appVersion: String,
+    appVersionCode: Long,
     onParallelChange: (Boolean) -> Unit,
     onEditName: () -> Unit,
     onOpenPrivilegeSheet: () -> Unit,
@@ -103,14 +117,14 @@ internal fun TvSettingsScreen(
 
     Row(
         modifier = Modifier.fillMaxSize(),
-        horizontalArrangement = Arrangement.spacedBy(18.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         // Sol Kategori Başlıkları
         Surface(
             shape = RoundedCornerShape(28.dp),
             color = scheme.surfaceContainerLow,
             modifier = Modifier
-                .width(230.dp)
+                .width(220.dp)
                 .fillMaxHeight(),
         ) {
             Column(
@@ -140,7 +154,7 @@ internal fun TvSettingsScreen(
                     onClick = { activeTab = TvSettingsTab.Transfer },
                 )
                 TvSettingsTabItem(
-                    label = tvUiTr("Güvenlik & Yükleyici", "Security & Installer"),
+                    label = tvUiTr("Güvenlik", "Security"),
                     icon = Icons.Filled.Lock,
                     selected = activeTab == TvSettingsTab.Security,
                     onClick = { activeTab = TvSettingsTab.Security },
@@ -152,7 +166,7 @@ internal fun TvSettingsScreen(
                     onClick = { activeTab = TvSettingsTab.Identity },
                 )
                 TvSettingsTabItem(
-                    label = tvUiTr("Güncelleme", "Updates & About"),
+                    label = tvUiTr("Hakkında", "Updates & About"),
                     icon = Icons.Filled.Info,
                     selected = activeTab == TvSettingsTab.Updates,
                     onClick = { activeTab = TvSettingsTab.Updates },
@@ -160,7 +174,7 @@ internal fun TvSettingsScreen(
             }
         }
 
-        // Sağ Seçili Kategori İçeriği (M3 Expressive geçiş + her tab sıfırdan scroll + kenar karartması)
+        // Sağ Seçili Kategori İçeriği (Tekrarlayan başlık yok, M3 Expressive Stack)
         AnimatedContent(
             targetState = activeTab,
             transitionSpec = {
@@ -183,25 +197,19 @@ internal fun TvSettingsScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .verticalScroll(scrollState)
-                        .padding(vertical = 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                        .padding(vertical = 2.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
                     when (tab) {
                         TvSettingsTab.Appearance -> {
-                            Text(
-                                text = tvUiTr("Görünüm", "Appearance"),
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = scheme.onSurface,
-                            )
                             Surface(
-                                shape = RoundedCornerShape(20.dp),
+                                shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp, bottomStart = 6.dp, bottomEnd = 6.dp),
                                 color = scheme.surfaceContainerLow,
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Column(
                                     modifier = Modifier.padding(16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
                                 ) {
                                     Text(
                                         text = stringResource(R.string.settings_theme),
@@ -209,31 +217,21 @@ internal fun TvSettingsScreen(
                                         fontWeight = FontWeight.SemiBold,
                                         color = scheme.onSurface,
                                     )
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    ) {
-                                        listOf(
-                                            AppSettings.THEME_SYSTEM to stringResource(R.string.theme_system),
-                                            AppSettings.THEME_LIGHT to stringResource(R.string.theme_light),
-                                            AppSettings.THEME_DARK to stringResource(R.string.theme_dark),
-                                        ).forEach { (mode, label) ->
-                                            val selected = settings.themeMode == mode
-                                            TvActionPill(
-                                                label = label,
-                                                icon = if (selected) Icons.Filled.Check else null,
-                                                containerColor = if (selected) scheme.primary else scheme.surfaceContainerHigh,
-                                                contentColor = if (selected) scheme.onPrimary else scheme.onSurface,
-                                                onClick = { settings.updateThemeMode(mode) },
-                                                modifier = Modifier.weight(1f),
-                                            )
-                                        }
-                                    }
+                                    TvExpressiveThemePicker(
+                                        labels = listOf(
+                                            stringResource(R.string.theme_system),
+                                            stringResource(R.string.theme_light),
+                                            stringResource(R.string.theme_dark),
+                                        ),
+                                        selectedIndex = settings.themeMode,
+                                        onSelect = settings::updateThemeMode,
+                                    )
                                 }
                             }
 
                             if (Build.VERSION.SDK_INT >= 31) {
-                                TvToggleRow(
+                                TvStackToggleRow(
+                                    pos = SegmentPos.Middle,
                                     title = stringResource(R.string.settings_dynamic_color),
                                     subtitle = stringResource(R.string.settings_dynamic_color_summary),
                                     checked = settings.dynamicColor,
@@ -241,7 +239,8 @@ internal fun TvSettingsScreen(
                                 )
                             }
 
-                            TvToggleRow(
+                            TvStackToggleRow(
+                                pos = SegmentPos.Bottom,
                                 title = stringResource(R.string.settings_amoled_black),
                                 subtitle = stringResource(R.string.settings_amoled_black_summary),
                                 checked = settings.amoledBlack,
@@ -250,31 +249,29 @@ internal fun TvSettingsScreen(
                         }
 
                         TvSettingsTab.Transfer -> {
-                            Text(
-                                text = tvUiTr("Aktarım ve Performans", "Transfer & Performance"),
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = scheme.onSurface,
-                            )
-                            TvToggleRow(
+                            TvStackToggleRow(
+                                pos = SegmentPos.Top,
                                 title = tvUiTr("Paralel LAN aktarımı", "Parallel LAN transfers"),
                                 subtitle = tvUiTr("3 TCP akışı ile maksimum Wi-Fi hızı", "Maximum Wi-Fi speed with 3 TCP streams"),
                                 checked = parallelEnabled,
                                 onToggle = { onParallelChange(!parallelEnabled) },
                             )
-                            TvToggleRow(
+                            TvStackToggleRow(
+                                pos = SegmentPos.Middle,
                                 title = stringResource(R.string.settings_keep_screen_on),
                                 subtitle = stringResource(R.string.settings_keep_screen_on_summary),
                                 checked = settings.keepScreenOn,
                                 onToggle = { settings.updateKeepScreenOn(!settings.keepScreenOn) },
                             )
-                            TvToggleRow(
+                            TvStackToggleRow(
+                                pos = SegmentPos.Middle,
                                 title = tvUiTr("Aktarım İstatistikleri", "Transfer Statistics"),
                                 subtitle = tvUiTr("Veri miktarı, hız ve başarı oranını kaydet", "Track data volume, speed & success rate"),
                                 checked = settings.statsEnabled,
                                 onToggle = { settings.updateStatsEnabled(!settings.statsEnabled) },
                             )
-                            TvActionRow(
+                            TvStackActionRow(
+                                pos = SegmentPos.Bottom,
                                 title = tvUiTr("Önbelleği Temizle", "Clear Cache"),
                                 subtitle = when {
                                     cacheBytes < 0L -> tvUiTr("Hesaplanıyor…", "Calculating…")
@@ -298,13 +295,8 @@ internal fun TvSettingsScreen(
                         }
 
                         TvSettingsTab.Security -> {
-                            Text(
-                                text = tvUiTr("Güvenlik ve Yükleyici", "Security & Installer"),
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = scheme.onSurface,
-                            )
-                            TvToggleRow(
+                            TvStackToggleRow(
+                                pos = SegmentPos.Top,
                                 title = stringResource(R.string.settings_auto_accept),
                                 subtitle = stringResource(R.string.settings_auto_accept_summary),
                                 checked = settings.autoAccept,
@@ -312,7 +304,7 @@ internal fun TvSettingsScreen(
                             )
 
                             Surface(
-                                shape = RoundedCornerShape(20.dp),
+                                shape = RoundedCornerShape(6.dp),
                                 color = scheme.surfaceContainerLow,
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
@@ -355,7 +347,7 @@ internal fun TvSettingsScreen(
                             }
 
                             Surface(
-                                shape = RoundedCornerShape(20.dp),
+                                shape = RoundedCornerShape(6.dp),
                                 color = scheme.surfaceContainerLow,
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
@@ -378,7 +370,7 @@ internal fun TvSettingsScreen(
                                     )
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
                                         modes.forEach { (mode, label) ->
                                             val sel = settings.installerMode == mode
@@ -399,14 +391,16 @@ internal fun TvSettingsScreen(
                                 AppSettings.BYPASS_SHIZUKU -> tvUiTr("Shizuku aktif", "Shizuku active")
                                 else -> tvUiTr("Kapalı · Root veya Shizuku yetkisi ver", "Off · Grant Root or Shizuku access")
                             }
-                            TvActionRow(
+                            TvStackActionRow(
+                                pos = SegmentPos.Middle,
                                 title = tvUiTr("Sessiz Kurulum Yetkisi (Root / Shizuku)", "Silent Install Access (Root / Shizuku)"),
                                 subtitle = bypassSummary,
                                 icon = Icons.Filled.Build,
                                 onClick = onOpenPrivilegeSheet,
                             )
 
-                            TvActionRow(
+                            TvStackActionRow(
+                                pos = SegmentPos.Bottom,
                                 title = stringResource(R.string.settings_permissions),
                                 subtitle = stringResource(
                                     if (permissionsGranted) R.string.settings_permissions_granted
@@ -418,13 +412,8 @@ internal fun TvSettingsScreen(
                         }
 
                         TvSettingsTab.Identity -> {
-                            Text(
-                                text = tvUiTr("Cihaz Kimliği", "Device Identity"),
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = scheme.onSurface,
-                            )
-                            TvActionRow(
+                            TvStackActionRow(
+                                pos = SegmentPos.Single,
                                 title = stringResource(R.string.settings_device_name),
                                 subtitle = deviceName,
                                 icon = Icons.Filled.Edit,
@@ -433,19 +422,17 @@ internal fun TvSettingsScreen(
                         }
 
                         TvSettingsTab.Updates -> {
-                            Text(
-                                text = tvUiTr("Güncelleme ve Hakkında", "Updates & About"),
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = scheme.onSurface,
-                            )
-                            TvActionRow(
+                            TvAboutHeroCard(versionName = appVersion, versionCode = appVersionCode)
+                            Spacer(Modifier.height(6.dp))
+                            TvStackActionRow(
+                                pos = SegmentPos.Top,
                                 title = tvUiTr("Güncellemeleri Denetle", "Check for Updates"),
-                                subtitle = if (appVersion.isNotEmpty()) "v$appVersion" else "GitHub Releases",
+                                subtitle = if (appVersion.isNotEmpty()) "v$appVersion · GitHub Releases" else "GitHub Releases",
                                 icon = Icons.Filled.Refresh,
                                 onClick = onCheckUpdates,
                             )
-                            TvToggleRow(
+                            TvStackToggleRow(
+                                pos = if (!isRealTv) SegmentPos.Middle else SegmentPos.Bottom,
                                 title = tvUiTr("Otomatik Güncelleme Kontrolü", "Automatic Update Checks"),
                                 subtitle = tvUiTr("Günde bir kez yeni sürüm bildirimi göster", "Check once a day for new releases"),
                                 checked = autoUpdate,
@@ -458,7 +445,7 @@ internal fun TvSettingsScreen(
                             if (!isRealTv) {
                                 TvFocusableCard(
                                     onClick = onExitTvPreview,
-                                    shape = RoundedCornerShape(20.dp),
+                                    shape = RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomStart = 24.dp, bottomEnd = 24.dp),
                                     containerColor = scheme.primaryContainer,
                                     focusedContainerColor = scheme.primary,
                                     modifier = Modifier.fillMaxWidth(),
@@ -467,7 +454,7 @@ internal fun TvSettingsScreen(
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                                            .padding(horizontal = 16.dp, vertical = 13.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                                     ) {
@@ -490,6 +477,159 @@ internal fun TvSettingsScreen(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TvAboutHeroCard(versionName: String, versionCode: Long) {
+    val scheme = MaterialTheme.colorScheme
+    val spinTransition = rememberInfiniteTransition(label = "tvAboutSpin")
+    val spin by spinTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(durationMillis = 24_000, easing = LinearEasing)),
+        label = "spin",
+    )
+    val badgeShape = remember { SettingsPolygonShape(settingsBadgePolygon) }
+
+    Surface(
+        shape = RoundedCornerShape(26.dp),
+        color = scheme.surfaceContainerHigh,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 18.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(18.dp),
+        ) {
+            Box(Modifier.size(72.dp), contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { rotationZ = spin }
+                        .clip(badgeShape)
+                        .background(scheme.primaryContainer),
+                )
+                LogoGlyph(38.dp, scheme.onPrimaryContainer)
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = "K-Share",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = scheme.onSurface,
+                    )
+                    Surface(shape = CircleShape, color = scheme.secondaryContainer) {
+                        Text(
+                            text = "v$versionName ($versionCode)",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = scheme.onSecondaryContainer,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                        )
+                    }
+                }
+                Text(
+                    text = stringResource(R.string.about_tagline),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant,
+                )
+                Text(
+                    text = "© 2026 kazikate",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = scheme.primary,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TvExpressiveThemePicker(
+    labels: List<String>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val shapeSpring = spring<Dp>(dampingRatio = 0.65f, stiffness = 420f)
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        labels.forEachIndexed { index, label ->
+            val selected = selectedIndex == index
+            val startR by animateDpAsState(
+                targetValue = when {
+                    selected -> 24.dp
+                    index == 0 -> 20.dp
+                    else -> 8.dp
+                },
+                animationSpec = shapeSpring,
+                label = "tvThemeStartR",
+            )
+            val endR by animateDpAsState(
+                targetValue = when {
+                    selected -> 24.dp
+                    index == labels.lastIndex -> 20.dp
+                    else -> 8.dp
+                },
+                animationSpec = shapeSpring,
+                label = "tvThemeEndR",
+            )
+            val segShape = RoundedCornerShape(
+                topStart = startR.coerceAtLeast(0.dp),
+                bottomStart = startR.coerceAtLeast(0.dp),
+                topEnd = endR.coerceAtLeast(0.dp),
+                bottomEnd = endR.coerceAtLeast(0.dp),
+            )
+            TvFocusableCard(
+                onClick = { onSelect(index) },
+                shape = segShape,
+                containerColor = if (selected) scheme.primary else scheme.surfaceContainerHighest,
+                focusedContainerColor = if (selected) scheme.primary else scheme.primaryContainer,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(44.dp),
+            ) { focused ->
+                val fg = when {
+                    selected -> scheme.onPrimary
+                    focused -> scheme.onPrimaryContainer
+                    else -> scheme.onSurfaceVariant
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 8.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    AnimatedVisibility(
+                        visible = selected,
+                        enter = fadeIn(tween(180)) + expandHorizontally(),
+                        exit = fadeOut(tween(120)) + shrinkHorizontally(),
+                    ) {
+                        Row {
+                            Icon(Icons.Filled.Check, contentDescription = null, tint = fg, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                        }
+                    }
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        color = fg,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         }
@@ -538,18 +678,40 @@ private fun TvSettingsTabItem(
 }
 
 @Composable
-private fun TvActionRow(
+private fun TvStackActionRow(
+    pos: SegmentPos,
     title: String,
     subtitle: String,
     icon: ImageVector,
     onClick: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val morphSpring = spring<Dp>(dampingRatio = 0.72f, stiffness = 460f)
+    var focused by remember { mutableStateOf(false) }
+
+    val topR by animateDpAsState(
+        targetValue = if (focused || pos == SegmentPos.Single || pos == SegmentPos.Top) 24.dp else 6.dp,
+        animationSpec = morphSpring,
+        label = "tvActTopR",
+    )
+    val botR by animateDpAsState(
+        targetValue = if (focused || pos == SegmentPos.Single || pos == SegmentPos.Bottom) 24.dp else 6.dp,
+        animationSpec = morphSpring,
+        label = "tvActBotR",
+    )
+    val shape = RoundedCornerShape(
+        topStart = topR.coerceAtLeast(0.dp),
+        topEnd = topR.coerceAtLeast(0.dp),
+        bottomStart = botR.coerceAtLeast(0.dp),
+        bottomEnd = botR.coerceAtLeast(0.dp),
+    )
+
     TvFocusableCard(
         onClick = onClick,
-        shape = RoundedCornerShape(20.dp),
+        shape = shape,
         containerColor = scheme.surfaceContainerLow,
         focusedContainerColor = scheme.primaryContainer.copy(alpha = 0.5f),
+        onFocusState = { focused = it },
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
@@ -580,7 +742,7 @@ private fun TvActionRow(
 }
 
 /**
- * TV için tam ekran, tek ekrana sığan Aktarım İstatistikleri.
+ * TV için tam ekran, tek ekrana sığan Aktarım İstatistikleri (Uzadıkça rengi açılan sütunlar).
  */
 @Composable
 internal fun TvStatsScreen(
@@ -743,11 +905,22 @@ internal fun TvStatsScreen(
                 ) {
                     days.forEachIndexed { idx, point ->
                         val isSel = showDaily && idx == selectedDayIndex
-                        val frac = if (point.bucket.totalBytes > 0L) {
+                        val ratio = if (point.bucket.totalBytes > 0L) {
                             (point.bucket.totalBytes.toFloat() / maxBytes.toFloat()).coerceIn(0.14f, 1f)
                         } else {
                             0.08f
                         }
+                        // Az veri koyu, uzadıkça daha açık/canlı Material rengi
+                        val barColor = when {
+                            isSel -> scheme.primary
+                            point.bucket.totalBytes > 0L -> lerp(
+                                scheme.primaryContainer.copy(alpha = 0.55f),
+                                scheme.primary,
+                                ratio,
+                            )
+                            else -> scheme.surfaceContainerHighest
+                        }
+
                         TvFocusableCard(
                             onClick = {
                                 selectedDayIndex = idx
@@ -776,15 +949,9 @@ internal fun TvStatsScreen(
                                     Box(
                                         modifier = Modifier
                                             .fillMaxWidth(0.68f)
-                                            .fillMaxHeight(frac)
+                                            .fillMaxHeight(ratio)
                                             .clip(RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp, bottomStart = 6.dp, bottomEnd = 6.dp))
-                                            .background(
-                                                when {
-                                                    isSel -> scheme.primary
-                                                    point.bucket.totalBytes > 0L -> scheme.primary.copy(alpha = 0.42f)
-                                                    else -> scheme.surfaceContainerHighest
-                                                },
-                                            ),
+                                            .background(barColor),
                                     )
                                 }
                                 Spacer(Modifier.height(6.dp))
