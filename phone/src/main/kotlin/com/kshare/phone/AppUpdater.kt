@@ -38,6 +38,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -84,9 +85,41 @@ private const val WEAR_MSG_GET_VERSION = "/kshare/get_version"
 private const val WEAR_MSG_VERSION_REPLY = "/kshare/version_reply"
 private const val MAX_APK_DOWNLOAD_BYTES = 256L * 1024L * 1024L
 private const val MAX_CHECKSUM_BYTES = 64 * 1024
+private const val AUTO_CHECK_INTERVAL_MS = 24L * 60L * 60L * 1000L
 
 private fun updTr(trText: String, enText: String): String =
     if (Locale.getDefault().language == "tr") trText else enText
+
+object UpdatePrefs {
+    private const val PREFS_NAME = "kshare_update_prefs"
+    private const val KEY_AUTO_CHECK = "auto_check_enabled"
+    private const val KEY_LAST_CHECK_MS = "last_check_ms"
+    private const val KEY_SKIPPED_TAG = "skipped_tag"
+
+    private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    fun isAutoCheckEnabled(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_AUTO_CHECK, true)
+
+    fun setAutoCheckEnabled(ctx: Context, enabled: Boolean) {
+        prefs(ctx).edit().putBoolean(KEY_AUTO_CHECK, enabled).apply()
+    }
+
+    fun shouldAutoCheckNow(ctx: Context): Boolean {
+        if (!isAutoCheckEnabled(ctx)) return false
+        val last = prefs(ctx).getLong(KEY_LAST_CHECK_MS, 0L)
+        return (System.currentTimeMillis() - last) >= AUTO_CHECK_INTERVAL_MS
+    }
+
+    fun markCheckedNow(ctx: Context) {
+        prefs(ctx).edit().putLong(KEY_LAST_CHECK_MS, System.currentTimeMillis()).apply()
+    }
+
+    fun getSkippedTag(ctx: Context): String? = prefs(ctx).getString(KEY_SKIPPED_TAG, null)
+
+    fun setSkippedTag(ctx: Context, tag: String?) {
+        prefs(ctx).edit().putString(KEY_SKIPPED_TAG, tag).apply()
+    }
+}
 
 data class ReleaseInfo(
     val tag: String,
@@ -128,10 +161,84 @@ private sealed interface UpdateState {
     data class Error(val message: String) : UpdateState
 }
 
+/**
+ * Ana ekranda (ör. MainActivity içeriğinde) tek satır olarak çağrılır.
+ * 24 saatte bir sessizce kontrol eder; telefon veya bağlı saatte yeni sürüm varsa pop-up açar.
+ */
+@Composable
+fun AutoUpdateCheckHost(
+    currentVersion: String,
+    onSendWearApk: (Uri) -> Unit = {},
+) {
+    val ctx = LocalContext.current
+    var pending by remember { mutableStateOf<Pair<ReleaseInfo, WatchQueryResult>?>(null) }
+
+    LaunchedEffect(currentVersion) {
+        if (!UpdatePrefs.shouldAutoCheckNow(ctx)) return@LaunchedEffect
+
+        val result = coroutineScope {
+            val releaseDef = async { fetchLatestRelease() }
+            val watchDef = async { queryWatchVersion(ctx) }
+            val rel = releaseDef.await().getOrNull() ?: return@coroutineScope null
+            val watch = watchDef.await()
+            rel to watch
+        } ?: return@LaunchedEffect
+
+        UpdatePrefs.markCheckedNow(ctx)
+
+        val (rel, watch) = result
+        if (UpdatePrefs.getSkippedTag(ctx) == rel.tag) return@LaunchedEffect
+
+        val appHasUpdate = UpdateVerifier.isNewerVersion(rel.tag, currentVersion)
+        val watchHasUpdate = watch is WatchQueryResult.Installed &&
+            UpdateVerifier.isNewerVersion(rel.tag, watch.versionName)
+
+        if (appHasUpdate || watchHasUpdate) {
+            pending = rel to watch
+        }
+    }
+
+    pending?.let { (rel, watch) ->
+        UpdateSheetInternal(
+            currentVersion = currentVersion,
+            preloadedRelease = rel,
+            preloadedWatch = watch,
+            isAutoPrompt = true,
+            onSendWearApk = onSendWearApk,
+            onSkipVersion = { tag ->
+                UpdatePrefs.setSkippedTag(ctx, tag)
+                pending = null
+            },
+            onDismiss = { pending = null },
+        )
+    }
+}
+
 @Composable
 fun UpdateSheet(
     currentVersion: String,
     onSendWearApk: (Uri) -> Unit = {},
+    onDismiss: () -> Unit,
+) {
+    UpdateSheetInternal(
+        currentVersion = currentVersion,
+        preloadedRelease = null,
+        preloadedWatch = null,
+        isAutoPrompt = false,
+        onSendWearApk = onSendWearApk,
+        onSkipVersion = null,
+        onDismiss = onDismiss,
+    )
+}
+
+@Composable
+private fun UpdateSheetInternal(
+    currentVersion: String,
+    preloadedRelease: ReleaseInfo?,
+    preloadedWatch: WatchQueryResult?,
+    isAutoPrompt: Boolean,
+    onSendWearApk: (Uri) -> Unit,
+    onSkipVersion: ((String) -> Unit)?,
     onDismiss: () -> Unit,
 ) {
     val ctx = LocalContext.current
@@ -139,20 +246,36 @@ fun UpdateSheet(
     val scheme = MaterialTheme.colorScheme
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    var state by remember { mutableStateOf<UpdateState>(UpdateState.Checking) }
+    var state by remember {
+        mutableStateOf<UpdateState>(
+            if (preloadedRelease != null) {
+                UpdateState.Loaded(
+                    release = preloadedRelease,
+                    phoneVersion = currentVersion,
+                    watch = preloadedWatch ?: WatchQueryResult.Disconnected,
+                )
+            } else {
+                UpdateState.Checking
+            },
+        )
+    }
     var downloadingTarget by remember { mutableStateOf<String?>(null) }
     var dlProgress by remember { mutableFloatStateOf(0f) }
 
     val downloading = downloadingTarget != null
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(preloadedRelease) {
+        if (preloadedRelease != null) return@LaunchedEffect
         state = coroutineScope {
             val releaseDef = async { fetchLatestRelease() }
             val watchDef = async { queryWatchVersion(ctx) }
             val relRes = releaseDef.await()
             val watchRes = watchDef.await()
             relRes.fold(
-                onSuccess = { rel -> UpdateState.Loaded(rel, currentVersion, watchRes) },
+                onSuccess = { rel ->
+                    UpdatePrefs.markCheckedNow(ctx)
+                    UpdateState.Loaded(rel, currentVersion, watchRes)
+                },
                 onFailure = { err ->
                     UpdateState.Error(err.localizedMessage ?: updTr("Bağlantı hatası.", "Connection error."))
                 },
@@ -174,7 +297,11 @@ fun UpdateSheet(
                 .padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 24.dp),
         ) {
             Text(
-                text = updTr("Uygulama Güncellemeleri", "App Updates"),
+                text = if (isAutoPrompt) {
+                    updTr("Yeni Güncelleme Mevcut", "Update Available")
+                } else {
+                    updTr("Uygulama Güncellemeleri", "App Updates")
+                },
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.SemiBold,
                 color = scheme.onSurface,
@@ -190,7 +317,7 @@ fun UpdateSheet(
                         ) {
                             LoadingIndicator(Modifier.size(44.dp))
                             Text(
-                                text = updTr("Telefon ve saat sürümü kontrol ediliyor…", "Checking Phone & Watch versions…"),
+                                text = updTr("Uygulama ve saat sürümü kontrol ediliyor…", "Checking App & Watch versions…"),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = scheme.onSurfaceVariant,
                             )
@@ -229,9 +356,9 @@ fun UpdateSheet(
                     }
 
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        // 1) K-Share Phone Kartı
+                        // 1) K-Share (Telefon / TV) Kartı
                         UpdateTargetCard(
-                            title = "K-Share Phone",
+                            title = "K-Share",
                             subtitle = if (phoneHasUpdate) {
                                 "v${st.phoneVersion} → ${rel.tag}" +
                                     if (rel.phoneApkSize > 0L) " · ${FileStore.sizeText(rel.phoneApkSize)}" else ""
@@ -250,13 +377,13 @@ fun UpdateSheet(
                                     }
                                     onDismiss()
                                 } else {
-                                    downloadingTarget = "phone"
+                                    downloadingTarget = "app"
                                     dlProgress = 0f
                                     scope.launch {
                                         val outcome = downloadVerifiedApk(
                                             ctx = ctx,
                                             url = url,
-                                            tag = "Phone_${rel.tag}",
+                                            tag = rel.tag,
                                             assetName = rel.phoneApkName,
                                             directSha256 = rel.phoneApkSha256,
                                             checksumsUrl = rel.checksumsUrl,
@@ -449,7 +576,7 @@ fun UpdateSheet(
                         val label = if (downloadingTarget == "wear") {
                             updTr("K-Share Watch indiriliyor…", "Downloading K-Share Watch…")
                         } else {
-                            updTr("K-Share Phone indiriliyor…", "Downloading K-Share Phone…")
+                            updTr("K-Share indiriliyor…", "Downloading K-Share…")
                         }
                         Text(
                             text = "$label %${(dlProgress * 100).toInt()}",
@@ -460,13 +587,46 @@ fun UpdateSheet(
 
                     Spacer(Modifier.height(18.dp))
 
-                    FilledTonalButton(
-                        onClick = onDismiss,
-                        enabled = !downloading,
-                        shape = CircleShape,
-                        modifier = Modifier.fillMaxWidth().height(50.dp),
-                    ) {
-                        Text(stringResource(R.string.action_ok), fontWeight = FontWeight.SemiBold)
+                    if (isAutoPrompt && onSkipVersion != null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            TextButton(
+                                onClick = { onSkipVersion(rel.tag) },
+                                enabled = !downloading,
+                                shape = CircleShape,
+                                modifier = Modifier.weight(1f).height(50.dp),
+                            ) {
+                                Text(
+                                    text = updTr("Bu Sürümü Atla", "Skip Version"),
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            FilledTonalButton(
+                                onClick = onDismiss,
+                                enabled = !downloading,
+                                shape = CircleShape,
+                                modifier = Modifier.weight(1f).height(50.dp),
+                            ) {
+                                Text(
+                                    text = updTr("Daha Sonra", "Later"),
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
+                    } else {
+                        FilledTonalButton(
+                            onClick = onDismiss,
+                            enabled = !downloading,
+                            shape = CircleShape,
+                            modifier = Modifier.fillMaxWidth().height(50.dp),
+                        ) {
+                            Text(stringResource(R.string.action_ok), fontWeight = FontWeight.SemiBold)
+                        }
                     }
                 }
             }
@@ -794,7 +954,6 @@ private suspend fun downloadVerifiedApk(
         return@withContext DownloadOutcome.IntegrityFailed
     }
 
-    // SHA-256 doğrulaması zorunludur: ne asset digest ne de SHA256SUMS.txt yoksa kurulum engellenir
     val expectedSha256 = directSha256
         ?: checksumsUrl?.let { fetchExpectedSha256(it, assetName) }
         ?: return@withContext DownloadOutcome.MissingManifest
