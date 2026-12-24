@@ -2,6 +2,7 @@ package com.kshare.phone
 
 import android.app.UiModeManager
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.net.Uri
@@ -11,6 +12,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.runtime.LaunchedEffect
 import androidx.core.content.IntentCompat
 import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
@@ -31,6 +33,7 @@ enum class KShareLaunchAction {
     OpenReceive,
     OpenWebShare,
     JoinQrSession,
+    PairLanPeer,
 }
 
 data class KShareLaunchEvent(
@@ -59,8 +62,8 @@ class MainActivity : ComponentActivity() {
         installKShareSplash(splashGate)
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        val isTv = isTvDevice()
-        if (!isTv) {
+        val isRealTv = isTvDevice()
+        if (!isRealTv) {
             // Sistem servisine yapılan çağrılar ilk karenin önüne geçmesin
             kotlin.concurrent.thread(name = "kshare-shortcuts") { registerShortcuts() }
         }
@@ -68,9 +71,24 @@ class MainActivity : ComponentActivity() {
         val settings = AppSettings(this)
         val appVersion = resolveAppVersionName()
         setContent {
+            val isTv = isRealTv || settings.forceTvMode
+            LaunchedEffect(isTv, isRealTv) {
+                if (!isRealTv) {
+                    requestedOrientation = if (isTv) {
+                        ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    } else {
+                        ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                    }
+                }
+            }
             KShareTheme(settings) {
                 if (isTv) {
-                    TvApp(vm, settings, onReady = splashGate::release)
+                    TvApp(
+                        vm = vm,
+                        settings = settings,
+                        isRealTv = isRealTv,
+                        onReady = splashGate::release,
+                    )
                 } else {
                     PhoneApp(vm, settings, onReady = splashGate::release)
                 }
@@ -112,11 +130,19 @@ class MainActivity : ComponentActivity() {
 
     private fun handleIntent(intent: Intent) {
         val dataUri = intent.data
-        if (intent.action == Intent.ACTION_VIEW && dataUri?.scheme == "kshare" && dataUri.host == "join") {
-            val targetUrl = dataUri.getQueryParameter("url")?.trim()
-            if (!targetUrl.isNullOrEmpty()) {
-                KShareLaunchBus.emit(KShareLaunchAction.JoinQrSession, targetUrl)
-                return
+        if (intent.action == Intent.ACTION_VIEW && dataUri?.scheme == "kshare") {
+            when (dataUri.host) {
+                "join" -> {
+                    val targetUrl = dataUri.getQueryParameter("url")?.trim()
+                    if (!targetUrl.isNullOrEmpty()) {
+                        KShareLaunchBus.emit(KShareLaunchAction.JoinQrSession, targetUrl)
+                        return
+                    }
+                }
+                "pair" -> {
+                    KShareLaunchBus.emit(KShareLaunchAction.PairLanPeer, dataUri.toString())
+                    return
+                }
             }
         }
 
