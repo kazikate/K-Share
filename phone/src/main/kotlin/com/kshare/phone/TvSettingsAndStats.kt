@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -110,7 +109,7 @@ internal fun TvSettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
-                    text = tvTr("Ayarlar", "Settings"),
+                    text = tvUiTr("Ayarlar", "Settings"),
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     color = scheme.onSurface,
@@ -118,31 +117,31 @@ internal fun TvSettingsScreen(
                 )
 
                 TvSettingsTabItem(
-                    label = tvTr("Görünüm", "Appearance"),
+                    label = tvUiTr("Görünüm", "Appearance"),
                     icon = Icons.Filled.Star,
                     selected = activeTab == TvSettingsTab.Appearance,
                     onClick = { activeTab = TvSettingsTab.Appearance },
                 )
                 TvSettingsTabItem(
-                    label = tvTr("Aktarım ve Performans", "Transfer & Performance"),
+                    label = tvUiTr("Aktarım ve Performans", "Transfer & Performance"),
                     icon = Icons.Filled.Settings,
                     selected = activeTab == TvSettingsTab.Transfer,
                     onClick = { activeTab = TvSettingsTab.Transfer },
                 )
                 TvSettingsTabItem(
-                    label = tvTr("Güvenlik ve Yükleyici", "Security & Installer"),
+                    label = tvUiTr("Güvenlik ve Yükleyici", "Security & Installer"),
                     icon = Icons.Filled.Lock,
                     selected = activeTab == TvSettingsTab.Security,
                     onClick = { activeTab = TvSettingsTab.Security },
                 )
                 TvSettingsTabItem(
-                    label = tvTr("Cihaz Kimliği", "Device Identity"),
+                    label = tvUiTr("Cihaz Kimliği", "Device Identity"),
                     icon = Icons.Filled.Edit,
                     selected = activeTab == TvSettingsTab.Identity,
                     onClick = { activeTab = TvSettingsTab.Identity },
                 )
                 TvSettingsTabItem(
-                    label = tvTr("Güncelleme ve Hakkında", "Updates & About"),
+                    label = tvUiTr("Güncelleme ve Hakkında", "Updates & About"),
                     icon = Icons.Filled.Info,
                     selected = activeTab == TvSettingsTab.Updates,
                     onClick = { activeTab = TvSettingsTab.Updates },
@@ -161,7 +160,7 @@ internal fun TvSettingsScreen(
             when (activeTab) {
                 TvSettingsTab.Appearance -> {
                     Text(
-                        text = tvTr("Görünüm", "Appearance"),
+                        text = tvUiTr("Görünüm", "Appearance"),
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold,
                         color = scheme.onSurface,
@@ -223,14 +222,14 @@ internal fun TvSettingsScreen(
 
                 TvSettingsTab.Transfer -> {
                     Text(
-                        text = tvTr("Aktarım ve Performans", "Transfer & Performance"),
+                        text = tvUiTr("Aktarım ve Performans", "Transfer & Performance"),
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold,
                         color = scheme.onSurface,
                     )
                     TvToggleRow(
-                        title = tvTr("Paralel LAN aktarımı", "Parallel LAN transfers"),
-                        subtitle = tvTr("3 TCP akışı ile maksimum Wi-Fi hızı", "Maximum Wi-Fi speed with 3 TCP streams"),
+                        title = tvUiTr("Paralel LAN aktarımı", "Parallel LAN transfers"),
+                        subtitle = tvUiTr("3 TCP akışı ile maksimum Wi-Fi hızı", "Maximum Wi-Fi speed with 3 TCP streams"),
                         checked = parallelEnabled,
                         onToggle = { onParallelChange(!parallelEnabled) },
                     )
@@ -241,23 +240,23 @@ internal fun TvSettingsScreen(
                         onToggle = { settings.updateKeepScreenOn(!settings.keepScreenOn) },
                     )
                     TvToggleRow(
-                        title = tvTr("Aktarım İstatistikleri", "Transfer Statistics"),
-                        subtitle = tvTr("Veri miktarı, hız ve başarı oranını kaydet", "Track data volume, speed & success rate"),
+                        title = tvUiTr("Aktarım İstatistikleri", "Transfer Statistics"),
+                        subtitle = tvUiTr("Veri miktarı, hız ve başarı oranını kaydet", "Track data volume, speed & success rate"),
                         checked = settings.statsEnabled,
                         onToggle = { settings.updateStatsEnabled(!settings.statsEnabled) },
                     )
                     TvActionRow(
-                        title = tvTr("İstatistikleri Tam Ekran Aç", "Open Fullscreen Statistics"),
-                        subtitle = tvTr("Grafikleri ve son 7 gün özetini görüntüle", "View charts and 7-day summary"),
+                        title = tvUiTr("İstatistikleri Tam Ekran Aç", "Open Fullscreen Statistics"),
+                        subtitle = tvUiTr("Grafikleri ve son 7 gün özetini görüntüle", "View charts and 7-day summary"),
                         icon = Icons.Filled.Info,
                         onClick = onOpenStats,
                     )
                     TvActionRow(
-                        title = tvTr("Önbelleği Temizle", "Clear Cache"),
+                        title = tvUiTr("Önbelleği Temizle", "Clear Cache"),
                         subtitle = when {
-                            cacheBytes < 0L -> tvTr("Hesaplanıyor…", "Calculating…")
-                            cacheBytes == 0L -> tvTr("Önbellek temiz", "Cache is clean")
-                            else -> "${FileStore.sizeText(cacheBytes)} · ${tvTr("Temizlemek için tıkla", "Click to clear")}"
+                            cacheBytes < 0L -> tvUiTr("Hesaplanıyor…", "Calculating…")
+                            cacheBytes == 0L -> tvUiTr("Önbellek temiz", "Cache is clean")
+                            else -> "${FileStore.sizeText(cacheBytes)} · ${tvUiTr("Temizlemek için tıkla", "Click to clear")}"
                         },
                         icon = Icons.Filled.Delete,
                         onClick = {
@@ -266,8 +265,8 @@ internal fun TvSettingsScreen(
                                 cacheBytes = KShareCacheManager.totalSizeBytes(ctx)
                                 Toast.makeText(
                                     ctx,
-                                    if (freed > 0L) tvTr("${FileStore.sizeText(freed)} temizlendi", "Freed ${FileStore.sizeText(freed)}")
-                                    else tvTr("Önbellek zaten temiz", "Cache is already clean"),
+                                    if (freed > 0L) tvUiTr("${FileStore.sizeText(freed)} temizlendi", "Freed ${FileStore.sizeText(freed)}")
+                                    else tvUiTr("Önbellek zaten temiz", "Cache is already clean"),
                                     Toast.LENGTH_SHORT,
                                 ).show()
                             }
@@ -277,7 +276,7 @@ internal fun TvSettingsScreen(
 
                 TvSettingsTab.Security -> {
                     Text(
-                        text = tvTr("Güvenlik ve Yükleyici", "Security & Installer"),
+                        text = tvUiTr("Güvenlik ve Yükleyici", "Security & Installer"),
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold,
                         color = scheme.onSurface,
@@ -300,7 +299,7 @@ internal fun TvSettingsScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             Text(
-                                text = tvTr("Güvenilir Cihazlar", "Trusted Devices"),
+                                text = tvUiTr("Güvenilir Cihazlar", "Trusted Devices"),
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = scheme.onSurface,
@@ -308,7 +307,7 @@ internal fun TvSettingsScreen(
                             val trusted = settings.trustedDevices.sorted()
                             if (trusted.isEmpty()) {
                                 Text(
-                                    text = tvTr("Henüz güvenilir cihaz yok. Gelen istekte 'Güven ve Kabul Et' diyerek ekleyebilirsin.", "No trusted devices yet."),
+                                    text = tvUiTr("Henüz güvenilir cihaz yok. Gelen istekte 'Güven ve Kabul Et' diyerek ekleyebilirsin.", "No trusted devices yet."),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = scheme.onSurfaceVariant,
                                 )
@@ -321,7 +320,7 @@ internal fun TvSettingsScreen(
                                     ) {
                                         Text(label, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurface)
                                         TvActionPill(
-                                            label = tvTr("Kaldır", "Remove"),
+                                            label = tvUiTr("Kaldır", "Remove"),
                                             icon = Icons.Filled.Delete,
                                             containerColor = scheme.errorContainer,
                                             contentColor = scheme.onErrorContainer,
@@ -344,15 +343,15 @@ internal fun TvSettingsScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             Text(
-                                text = tvTr("Paket Yükleyici Modu", "Package Installer Mode"),
+                                text = tvUiTr("Paket Yükleyici Modu", "Package Installer Mode"),
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = scheme.onSurface,
                             )
                             val modes = listOf(
-                                AppSettings.INSTALLER_DEFAULT to tvTr("Varsayılan", "Default"),
+                                AppSettings.INSTALLER_DEFAULT to tvUiTr("Varsayılan", "Default"),
                                 AppSettings.INSTALLER_KSHARE to "K-Share",
-                                AppSettings.INSTALLER_SYSTEM to tvTr("Sistem", "System"),
+                                AppSettings.INSTALLER_SYSTEM to tvUiTr("Sistem", "System"),
                                 AppSettings.INSTALLER_ROOT to "Root",
                                 AppSettings.INSTALLER_SHIZUKU to "Shizuku",
                             )
@@ -375,12 +374,12 @@ internal fun TvSettingsScreen(
                     }
 
                     val bypassSummary = when (settings.bypassBackend) {
-                        AppSettings.BYPASS_ROOT -> tvTr("Root (su) aktif", "Root (su) active")
-                        AppSettings.BYPASS_SHIZUKU -> tvTr("Shizuku aktif", "Shizuku active")
-                        else -> tvTr("Kapalı · Root veya Shizuku yetkisi ver", "Off · Grant Root or Shizuku access")
+                        AppSettings.BYPASS_ROOT -> tvUiTr("Root (su) aktif", "Root (su) active")
+                        AppSettings.BYPASS_SHIZUKU -> tvUiTr("Shizuku aktif", "Shizuku active")
+                        else -> tvUiTr("Kapalı · Root veya Shizuku yetkisi ver", "Off · Grant Root or Shizuku access")
                     }
                     TvActionRow(
-                        title = tvTr("Sessiz Kurulum Yetkisi (Root / Shizuku)", "Silent Install Access (Root / Shizuku)"),
+                        title = tvUiTr("Sessiz Kurulum Yetkisi (Root / Shizuku)", "Silent Install Access (Root / Shizuku)"),
                         subtitle = bypassSummary,
                         icon = Icons.Filled.Build,
                         onClick = onOpenPrivilegeSheet,
@@ -399,7 +398,7 @@ internal fun TvSettingsScreen(
 
                 TvSettingsTab.Identity -> {
                     Text(
-                        text = tvTr("Cihaz Kimliği", "Device Identity"),
+                        text = tvUiTr("Cihaz Kimliği", "Device Identity"),
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold,
                         color = scheme.onSurface,
@@ -414,20 +413,20 @@ internal fun TvSettingsScreen(
 
                 TvSettingsTab.Updates -> {
                     Text(
-                        text = tvTr("Güncelleme ve Hakkında", "Updates & About"),
+                        text = tvUiTr("Güncelleme ve Hakkında", "Updates & About"),
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold,
                         color = scheme.onSurface,
                     )
                     TvActionRow(
-                        title = tvTr("Güncellemeleri Denetle", "Check for Updates"),
+                        title = tvUiTr("Güncellemeleri Denetle", "Check for Updates"),
                         subtitle = if (appVersion.isNotEmpty()) "v$appVersion" else "GitHub Releases",
                         icon = Icons.Filled.Refresh,
                         onClick = onCheckUpdates,
                     )
                     TvToggleRow(
-                        title = tvTr("Otomatik Güncelleme Kontrolü", "Automatic Update Checks"),
-                        subtitle = tvTr("Günde bir kez yeni sürüm bildirimi göster", "Check once a day for new releases"),
+                        title = tvUiTr("Otomatik Güncelleme Kontrolü", "Automatic Update Checks"),
+                        subtitle = tvUiTr("Günde bir kez yeni sürüm bildirimi göster", "Check once a day for new releases"),
                         checked = autoUpdate,
                         onToggle = {
                             val next = !autoUpdate
@@ -455,13 +454,13 @@ internal fun TvSettingsScreen(
                                 Icon(Icons.Filled.Phone, contentDescription = null, tint = tint)
                                 Column {
                                     Text(
-                                        text = tvTr("Telefon Moduna Dön", "Return to Phone Mode"),
+                                        text = tvUiTr("Telefon Moduna Dön", "Return to Phone Mode"),
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.Bold,
                                         color = tint,
                                     )
                                     Text(
-                                        text = tvTr("TV arayüzü önizlemesinden çık", "Exit TV UI preview mode"),
+                                        text = tvUiTr("TV arayüzü önizlemesinden çık", "Exit TV UI preview mode"),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = tint.copy(alpha = 0.85f),
                                     )
@@ -590,16 +589,16 @@ internal fun TvStatsScreen(
         ) {
             Column {
                 Text(
-                    text = tvTr("Aktarım İstatistikleri", "Transfer Statistics"),
+                    text = tvUiTr("Aktarım İstatistikleri", "Transfer Statistics"),
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold,
                     color = scheme.onSurface,
                 )
                 Text(
                     text = if (showDaily) {
-                        tvTr("Günlük detay · ${days.getOrNull(selectedDayIndex)?.shortLabel.orEmpty()}", "Daily detail · ${days.getOrNull(selectedDayIndex)?.shortLabel.orEmpty()}")
+                        tvUiTr("Günlük detay · ${days.getOrNull(selectedDayIndex)?.shortLabel.orEmpty()}", "Daily detail · ${days.getOrNull(selectedDayIndex)?.shortLabel.orEmpty()}")
                     } else {
-                        tvTr("Tüm zamanların özeti", "All-time summary")
+                        tvUiTr("Tüm zamanların özeti", "All-time summary")
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = scheme.onSurfaceVariant,
@@ -608,20 +607,20 @@ internal fun TvStatsScreen(
 
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 TvActionPill(
-                    label = tvTr("Genel", "All"),
+                    label = tvUiTr("Genel", "All"),
                     containerColor = if (!showDaily) scheme.primary else scheme.surfaceContainerHigh,
                     contentColor = if (!showDaily) scheme.onPrimary else scheme.onSurface,
                     onClick = { showDaily = false },
                 )
                 TvActionPill(
-                    label = tvTr("Günlük", "Daily"),
+                    label = tvUiTr("Günlük", "Daily"),
                     containerColor = if (showDaily) scheme.primary else scheme.surfaceContainerHigh,
                     contentColor = if (showDaily) scheme.onPrimary else scheme.onSurface,
                     onClick = { showDaily = true },
                 )
                 if (store.snapshot.overall.totalCount > 0) {
                     TvActionPill(
-                        label = if (confirmClear) tvTr("Emin misin?", "Confirm?") else tvTr("Sıfırla", "Reset"),
+                        label = if (confirmClear) tvUiTr("Emin misin?", "Confirm?") else tvUiTr("Sıfırla", "Reset"),
                         icon = Icons.Filled.Delete,
                         containerColor = if (confirmClear) scheme.error else scheme.errorContainer,
                         contentColor = if (confirmClear) scheme.onError else scheme.onErrorContainer,
@@ -649,12 +648,12 @@ internal fun TvStatsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
-                        text = tvTr("İstatistik kaydı şu an kapalı.", "Statistics tracking is currently off."),
+                        text = tvUiTr("İstatistik kaydı şu an kapalı.", "Statistics tracking is currently off."),
                         style = MaterialTheme.typography.titleSmall,
                         color = scheme.onSecondaryContainer,
                     )
                     TvActionPill(
-                        label = tvTr("Aç", "Enable"),
+                        label = tvUiTr("Aç", "Enable"),
                         containerColor = scheme.primary,
                         contentColor = scheme.onPrimary,
                         onClick = onEnableStats,
@@ -663,29 +662,29 @@ internal fun TvStatsScreen(
             }
         }
 
-        // 4 Ana Metrik Kartı (Geniş TV Satırı)
+        // 3 Ana Metrik Kartı (Geniş TV Satırı)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             TvMetricCard(
-                title = tvTr("Aktarılan Veri", "Data Transferred"),
+                title = tvUiTr("Aktarılan Veri", "Data Transferred"),
                 value = tvFormatBytes(bucket.totalBytes),
-                subtitle = tvTr("${bucket.totalCount} aktarım", "${bucket.totalCount} transfers"),
+                subtitle = tvUiTr("${bucket.totalCount} aktarım", "${bucket.totalCount} transfers"),
                 containerColor = scheme.primaryContainer,
                 contentColor = scheme.onPrimaryContainer,
                 modifier = Modifier.weight(1f),
             )
             TvMetricCard(
-                title = tvTr("Ortalama Hız", "Average Speed"),
+                title = tvUiTr("Ortalama Hız", "Average Speed"),
                 value = tvFormatSpeed(bucket.avgSpeedBps),
-                subtitle = tvTr("Maks: ${tvFormatSpeed(bucket.maxSpeedBps)}", "Peak: ${tvFormatSpeed(bucket.maxSpeedBps)}"),
+                subtitle = tvUiTr("Maks: ${tvFormatSpeed(bucket.maxSpeedBps)}", "Peak: ${tvFormatSpeed(bucket.maxSpeedBps)}"),
                 containerColor = scheme.secondaryContainer,
                 contentColor = scheme.onSecondaryContainer,
                 modifier = Modifier.weight(1f),
             )
             TvMetricCard(
-                title = tvTr("Başarı Oranı", "Success Rate"),
+                title = tvUiTr("Başarı Oranı", "Success Rate"),
                 value = if (bucket.totalCount > 0) "%${(bucket.successRate * 100f).toInt()}" else "—",
                 subtitle = "${bucket.successCount} ✓ · ${bucket.failedCount} ✕",
                 containerColor = scheme.tertiaryContainer,
@@ -706,7 +705,7 @@ internal fun TvStatsScreen(
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 Text(
-                    text = tvTr("Son 7 Gün (Detay için gün seç)", "Last 7 Days (Select a day for details)"),
+                    text = tvUiTr("Son 7 Gün (Detay için gün seç)", "Last 7 Days (Select a day for details)"),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = scheme.onSurface,
