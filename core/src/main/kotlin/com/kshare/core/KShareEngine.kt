@@ -47,6 +47,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
+/** Yerel ağ kontrol sunucusunun aktif bağlantı bilgisi (TV / doğrudan QR eşleşmesi için). */
+data class LanListenEndpoint(
+    val ip: String,
+    val port: Int,
+    val deviceId: String,
+)
+
 /**
  * Quick Share tarzı aktarım motoru.
  * Cihaz keşfi hem Google Nearby Connections hem de yerel ağ (mDNS + UDP Broadcast) üzerinden yapılır;
@@ -54,6 +61,13 @@ import kotlinx.coroutines.withTimeoutOrNull
  * doğrulamalı ECDH + AES-256-GCM) denenir, başarısız olursa otomatik olarak Nearby Connections yoluna geçilir.
  */
 class KShareEngine(context: Context, var deviceName: String) {
+
+    private data class DirectLanTarget(
+        val deviceId: String,
+        val name: String,
+        val host: String,
+        val port: Int,
+    )
 
     private val app = context.applicationContext
     private val prefs = app.getSharedPreferences("kshare", 0)
@@ -95,6 +109,9 @@ class KShareEngine(context: Context, var deviceName: String) {
     private val _state = MutableStateFlow(ShareState())
     val state: StateFlow<ShareState> = _state.asStateFlow()
 
+    private val _lanListenEndpoint = MutableStateFlow<LanListenEndpoint?>(null)
+    val lanListenEndpoint: StateFlow<LanListenEndpoint?> = _lanListenEndpoint.asStateFlow()
+
     @Volatile private var sending = false
     @Volatile private var receiving = false
     @Volatile private var transferPaused = false
@@ -106,12 +123,13 @@ class KShareEngine(context: Context, var deviceName: String) {
     private val outgoing = HashSet<Long>()
     private val cancelledItems = ConcurrentHashMap.newKeySet<Long>()
 
-    // Nearby + LAN birleşik cihaz tablosu (anahtar: deviceId)
+    // Nearby + LAN + Doğrudan QR birleşik cihaz tablosu (anahtar: deviceId)
     private val peerOrder = LinkedHashSet<String>()
     private val nearbyPeers = HashMap<String, NearbyPeerInfo>()
     private val endpointToDeviceId = HashMap<String, String>()
     private val peerLastSeen = HashMap<String, Long>()
     private val lanPeers = HashMap<String, LanPeer>()
+    private val directLanPeers = HashMap<String, DirectLanTarget>()
 
     private var startJob: Job? = null
     private val savingCount = AtomicInteger(0)
@@ -230,9 +248,11 @@ class KShareEngine(context: Context, var deviceName: String) {
     private fun publishPeers() {
         val merged = peerOrder.mapNotNull { devId ->
             val lan = lanPeers[devId]
+            val direct = directLanPeers[devId]
             val nb = nearbyPeers[devId]
             when {
                 lan != null -> Peer(devId, lan.name, lan.isWatch)
+                direct != null -> Peer(devId, direct.name, false)
                 nb != null -> Peer(devId, nb.name, nb.isWatch)
                 else -> null
             }
@@ -254,7 +274,7 @@ class KShareEngine(context: Context, var deviceName: String) {
 
     private fun onLanPeerLost(deviceId: String) {
         lanPeers.remove(deviceId)
-        if (deviceId !in nearbyPeers) {
+        if (deviceId !in nearbyPeers && deviceId !in directLanPeers) {
             peerOrder.remove(deviceId)
         }
         if (_state.value.stage == Stage.Discovering) {
@@ -473,7 +493,7 @@ class KShareEngine(context: Context, var deviceName: String) {
                     if (isRetryableRadioError(e) && attempt < TransferProtocol.MAX_RADIO_RETRIES) {
                         client.stopDiscovery()
                         startDiscoveryWithRetry(attempt + 1, gen)
-                    } else if (lanPeers.isEmpty()) {
+                    } else if (lanPeers.isEmpty() && directLanPeers.isEmpty()) {
                         fail(describeNearbyError(e))
                     } else {
                         _state.update { s -> if (s.stage == Stage.Idle) s.copy(stage = Stage.Discovering) else s }
@@ -498,12 +518,35 @@ class KShareEngine(context: Context, var deviceName: String) {
                         val removed = nearbyPeers.remove(key)
                         if (removed != null) endpointToDeviceId.remove(removed.endpointId)
                         peerLastSeen.remove(key)
-                        if (key !in lanPeers) peerOrder.remove(key)
+                        if (key !in lanPeers && key !in directLanPeers) peerOrder.remove(key)
                     }
                     publishPeers()
                 }
             }
         }
+    }
+
+    /** QR ile okutulan cihazı keşif beklemeden doğrudan hedef listesine ekler. */
+    fun registerDirectLanPeer(host: String, port: Int, deviceId: String, name: String): Peer {
+        val safeId = deviceId.trim().ifEmpty { "P:qr_${host}_$port" }
+        val safeName = name.trim().ifEmpty { host }
+        directLanPeers[safeId] = DirectLanTarget(safeId, safeName, host, port)
+        peerOrder.add(safeId)
+        if (_state.value.stage == Stage.Idle) {
+            _state.update { it.copy(stage = Stage.Discovering) }
+        }
+        publishPeers()
+        return Peer(safeId, safeName, false)
+    }
+
+    /** QR ile okutulan cihaza keşif beklemeden doğrudan KSL2 şifreli LAN bağlantısı kurar. */
+    fun sendDirectLan(host: String, port: Int, deviceId: String, name: String, uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        sending = true
+        receiving = false
+        wifi.start()
+        val peer = registerDirectLanPeer(host, port, deviceId, name)
+        sendTo(peer.id, uris)
     }
 
     fun sendTo(peerId: String, uris: List<Uri>) {
@@ -527,10 +570,22 @@ class KShareEngine(context: Context, var deviceName: String) {
         }
 
         val lanPeer = lanPeers[peerId]
+        val directPeer = directLanPeers[peerId]
         val nearbyInfo = nearbyPeers[peerId]
 
         when {
-            lanPeer != null -> connectViaLan(lanPeer, fallbackNearbyId = nearbyInfo?.endpointId)
+            lanPeer != null -> connectViaLan(
+                host = lanPeer.host,
+                port = lanPeer.port,
+                peerDeviceId = lanPeer.deviceId,
+                fallbackNearbyId = nearbyInfo?.endpointId,
+            )
+            directPeer != null -> connectViaLan(
+                host = directPeer.host,
+                port = directPeer.port,
+                peerDeviceId = directPeer.deviceId,
+                fallbackNearbyId = nearbyInfo?.endpointId,
+            )
             nearbyInfo != null -> requestPeerConnection(nearbyInfo.endpointId, peerId, allowRetry = true)
             else -> recoverDiscovery(app.getString(R.string.core_err_connection_failed))
         }
@@ -792,6 +847,7 @@ class KShareEngine(context: Context, var deviceName: String) {
         endpointToDeviceId.clear()
         peerLastSeen.clear()
         lanPeers.clear()
+        directLanPeers.clear()
         pendingAuthDigits.clear()
         pendingPeerKeys.clear()
         pendingPeerNames.clear()
@@ -826,6 +882,7 @@ class KShareEngine(context: Context, var deviceName: String) {
             }
 
             lanControlServer = server
+            _lanListenEndpoint.value = LanListenEndpoint(bindIp, server.localPort, myDeviceId)
             lanTouched = true
             lanDiscovery.startAdvertising(deviceName, server.localPort)
             _state.update { s -> if (s.stage == Stage.Idle) s.copy(stage = Stage.Advertising) else s }
@@ -968,13 +1025,18 @@ class KShareEngine(context: Context, var deviceName: String) {
         }
     }
 
-    private fun connectViaLan(peer: LanPeer, fallbackNearbyId: String?) {
+    private fun connectViaLan(
+        host: String,
+        port: Int,
+        peerDeviceId: String,
+        fallbackNearbyId: String?,
+    ) {
         closeLanSession()
         lanSessionJob = scope.launch {
             val connectResult = withContext(Dispatchers.IO) {
                 val sock = Socket()
                 try {
-                    sock.connect(InetSocketAddress(peer.host, peer.port), TransferProtocol.LAN_CONNECT_TIMEOUT_MS)
+                    sock.connect(InetSocketAddress(host, port), TransferProtocol.LAN_CONNECT_TIMEOUT_MS)
                     sock
                 } catch (_: Exception) {
                     runCatching { sock.close() }
@@ -983,9 +1045,10 @@ class KShareEngine(context: Context, var deviceName: String) {
             }
 
             if (connectResult == null) {
-                lanPeers.remove(peer.deviceId)
+                lanPeers.remove(peerDeviceId)
+                directLanPeers.remove(peerDeviceId)
                 if (fallbackNearbyId != null && sending && _state.value.stage == Stage.Connecting) {
-                    requestPeerConnection(fallbackNearbyId, peer.deviceId, allowRetry = true)
+                    requestPeerConnection(fallbackNearbyId, peerDeviceId, allowRetry = true)
                 } else if (sending) {
                     recoverDiscovery(app.getString(R.string.core_err_connection_failed))
                 }
@@ -1014,7 +1077,7 @@ class KShareEngine(context: Context, var deviceName: String) {
                         writeLock = lanControlWriteLock,
                         myDeviceId = myDeviceId,
                         myDeviceName = deviceName,
-                        expectedPeerDeviceId = peer.deviceId,
+                        expectedPeerDeviceId = peerDeviceId,
                         random = secureRandom,
                         pinnedKeyLookup = { devId -> TrustedKeyStore.getPublicKey(app, devId) },
                         onAuthDigits = { digits ->
@@ -1036,7 +1099,7 @@ class KShareEngine(context: Context, var deviceName: String) {
                     val dataToken = inp.readUTF()
                     val maxStreams = inp.readInt().coerceIn(1, TransferProtocol.MAX_PARALLEL_STREAMS)
                     fastAddress = FastAddr(
-                        ip = peer.host,
+                        ip = host,
                         port = dataPort,
                         token = dataToken,
                         isV2 = true,
@@ -1053,7 +1116,7 @@ class KShareEngine(context: Context, var deviceName: String) {
             if (!handshakeOk || fastAddress == null) {
                 closeLanSession(expectedSocket = connectResult)
                 if (!declined && fallbackNearbyId != null && sending && _state.value.stage == Stage.Connecting) {
-                    requestPeerConnection(fallbackNearbyId, peer.deviceId, allowRetry = true)
+                    requestPeerConnection(fallbackNearbyId, peerDeviceId, allowRetry = true)
                 } else if (sending) {
                     recoverDiscovery(app.getString(R.string.core_err_connection_failed))
                 }
@@ -1089,7 +1152,7 @@ class KShareEngine(context: Context, var deviceName: String) {
             if (!ok && sending) {
                 closeLanSession(expectedSocket = connectResult)
                 if (fallbackNearbyId != null) {
-                    requestPeerConnection(fallbackNearbyId, peer.deviceId, allowRetry = true)
+                    requestPeerConnection(fallbackNearbyId, peerDeviceId, allowRetry = true)
                 } else {
                     recoverDiscovery(app.getString(R.string.core_err_connection_failed))
                 }
@@ -1149,6 +1212,7 @@ class KShareEngine(context: Context, var deviceName: String) {
         lanServerJob = null
         val srv = lanControlServer
         lanControlServer = null
+        _lanListenEndpoint.value = null
         runCatching { srv?.close() }
     }
 
@@ -1200,7 +1264,7 @@ class KShareEngine(context: Context, var deviceName: String) {
             if (nearbyPeers[key]?.endpointId == id) {
                 nearbyPeers.remove(key)
                 peerLastSeen.remove(key)
-                if (key !in lanPeers) peerOrder.remove(key)
+                if (key !in lanPeers && key !in directLanPeers) peerOrder.remove(key)
                 if (_state.value.stage == Stage.Discovering) {
                     publishPeers()
                 }
