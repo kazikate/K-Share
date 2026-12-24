@@ -2,14 +2,26 @@
 
 package com.kshare.phone
 
+import android.graphics.BitmapFactory
 import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -43,11 +55,9 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.LoadingIndicator
-import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -58,11 +68,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kshare.core.FileStore
 import com.kshare.core.LanListenEndpoint
@@ -73,6 +89,8 @@ import com.kshare.core.ShareState
 import com.kshare.core.Stage
 import com.kshare.core.TransferItem
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 internal fun TvReceiveScreen(
@@ -91,9 +109,8 @@ internal fun TvReceiveScreen(
 
     Row(
         modifier = Modifier.fillMaxSize(),
-        horizontalArrangement = Arrangement.spacedBy(18.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        // Orta Sütun: Durum + Aktarım Kuyruğu veya Son Alınanlar
         Column(
             modifier = Modifier
                 .weight(1.25f)
@@ -399,7 +416,8 @@ internal fun TvReceiveScreen(
 }
 
 /**
- * TV Gönder Ekranı: Sol menünün yanında dikey seçenekler barı + sağda telefondaki gibi M3 Expressive keşif sahnesi.
+ * TV Gönder Ekranı:
+ * Sol/Orta: Seçili dosya önizlemeleri ve aksiyonlar | Sağ: Kompakt, dönen Material çerçeveli cihaz keşif sahnesi
  */
 @Composable
 internal fun TvSendScreen(
@@ -407,6 +425,7 @@ internal fun TvSendScreen(
     selectedUris: List<Uri>,
     onRefreshPeers: () -> Unit,
     onPickFromExplorer: () -> Unit,
+    onRemoveSelected: (Uri) -> Unit,
     onClearSelected: () -> Unit,
     onSendToPeer: (Peer) -> Unit,
     onOpenWebShare: () -> Unit,
@@ -415,122 +434,141 @@ internal fun TvSendScreen(
 ) {
     val scheme = MaterialTheme.colorScheme
     val motion = MaterialTheme.motionScheme
-    val cookieShape = MaterialShapes.Cookie9Sided.toShape()
+    val badgeShape = remember { SettingsPolygonShape(settingsBadgePolygon) }
+    val spinTransition = rememberInfiniteTransition(label = "tvPeerBadgeSpin")
+    val spin by spinTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(durationMillis = 20_000, easing = LinearEasing)),
+        label = "spin",
+    )
 
     Row(
         modifier = Modifier.fillMaxSize(),
-        horizontalArrangement = Arrangement.spacedBy(18.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        // Sol Dikey Dosya & Aksiyon Paneli (NavRail ile uyumlu)
+        // Sol/Orta Sütun: Aksiyonlar + Seçili Dosya Önizlemeleri
         Surface(
             shape = RoundedCornerShape(28.dp),
             color = scheme.surfaceContainerLow,
             modifier = Modifier
-                .width(230.dp)
+                .weight(1.1f)
                 .fillMaxHeight(),
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(14.dp),
+                    .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Column(modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)) {
-                    Text(
-                        text = tvUiTr("Gönder", "Send Files"),
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = scheme.onSurface,
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    TvActionPill(
+                        label = tvUiTr("Dosya Seç", "Pick Files"),
+                        icon = Icons.Filled.Add,
+                        containerColor = scheme.primary,
+                        contentColor = scheme.onPrimary,
+                        onClick = onPickFromExplorer,
+                        modifier = Modifier.weight(1f),
                     )
-                    Spacer(Modifier.height(4.dp))
+                    TvActionPill(
+                        label = tvUiTr("Web QR", "Web QR"),
+                        customGlyph = { c -> QrCodeGlyph(18.dp, c) },
+                        containerColor = scheme.tertiaryContainer,
+                        contentColor = scheme.onTertiaryContainer,
+                        onClick = onOpenWebShare,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TvActionPill(
+                        label = tvUiTr("Tara", "Scan"),
+                        icon = Icons.Filled.Refresh,
+                        containerColor = scheme.secondaryContainer,
+                        contentColor = scheme.onSecondaryContainer,
+                        onClick = onRefreshPeers,
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
                     Text(
                         text = if (selectedUris.isEmpty()) {
-                            tvUiTr("Dosya seçilmedi", "No files selected")
+                            tvUiTr("Seçili Dosya Yok", "No Files Selected")
                         } else {
-                            tvUiTr("${selectedUris.size} dosya hazır", "${selectedUris.size} file(s) ready")
+                            tvUiTr("Seçili Dosyalar (${selectedUris.size})", "Selected Files (${selectedUris.size})")
                         },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (selectedUris.isEmpty()) scheme.onSurfaceVariant else scheme.primary,
-                        fontWeight = FontWeight.Medium,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = scheme.primary,
                     )
-                }
-
-                TvActionPill(
-                    label = tvUiTr("Dosya Seç", "Pick Files"),
-                    icon = Icons.Filled.Add,
-                    containerColor = scheme.primary,
-                    contentColor = scheme.onPrimary,
-                    onClick = onPickFromExplorer,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-
-                TvActionPill(
-                    label = tvUiTr("Yeniden Tara", "Scan Devices"),
-                    icon = Icons.Filled.Refresh,
-                    containerColor = scheme.secondaryContainer,
-                    contentColor = scheme.onSecondaryContainer,
-                    onClick = onRefreshPeers,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-
-                TvActionPill(
-                    label = tvUiTr("Web / QR Paylaş", "Web / QR Share"),
-                    customGlyph = { c -> QrCodeGlyph(18.dp, c) },
-                    containerColor = scheme.tertiaryContainer,
-                    contentColor = scheme.onTertiaryContainer,
-                    onClick = onOpenWebShare,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-
-                if (selectedUris.isNotEmpty()) {
-                    TvActionPill(
-                        label = tvUiTr("Seçimi Temizle", "Clear Selection"),
-                        icon = Icons.Filled.Close,
-                        containerColor = scheme.errorContainer,
-                        contentColor = scheme.onErrorContainer,
-                        onClick = onClearSelected,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-
-                Spacer(Modifier.weight(1f))
-
-                if (state.stage == Stage.Transferring || state.stage == Stage.Connecting) {
-                    if (state.stage == Stage.Transferring) {
+                    if (selectedUris.isNotEmpty()) {
                         TvActionPill(
-                            label = if (state.paused) tvUiTr("Devam Et", "Resume") else tvUiTr("Duraklat", "Pause"),
-                            icon = Icons.Filled.PlayArrow,
-                            containerColor = scheme.primaryContainer,
-                            contentColor = scheme.onPrimaryContainer,
-                            onClick = onTogglePause,
-                            modifier = Modifier.fillMaxWidth(),
+                            label = tvUiTr("Temizle", "Clear"),
+                            icon = Icons.Filled.Close,
+                            containerColor = scheme.errorContainer,
+                            contentColor = scheme.onErrorContainer,
+                            onClick = onClearSelected,
                         )
                     }
-                    TvActionPill(
-                        label = tvUiTr("İptal Et", "Cancel"),
-                        icon = Icons.Filled.Close,
-                        containerColor = scheme.errorContainer,
-                        contentColor = scheme.onErrorContainer,
-                        onClick = onCancelTransfer,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                }
+
+                if (selectedUris.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = tvUiTr(
+                                "Göndermek için 'Dosya Seç' butonuna basıp Dosya Gezgini'nden dosya seç.",
+                                "Press 'Pick Files' to select files from File Explorer.",
+                            ),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = scheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                } else {
+                    val previewListState = rememberLazyListState()
+                    SheetScrollFadeBox(
+                        listState = previewListState,
+                        fadeColor = scheme.surfaceContainerLow,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        LazyColumn(
+                            state = previewListState,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            items(selectedUris, key = { it.toString() }) { uri ->
+                                TvSelectedFilePreviewRow(
+                                    uri = uri,
+                                    onRemove = { onRemoveSelected(uri) },
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
 
-        // Sağ Ana Keşif & Aktarım Sahnesi (Telefondaki PeerStage ile aynı M3 Expressive dil)
+        // Sağ Sütun: Kompakt Cihaz Keşif & Aktarım Sahnesi (Telefondaki gibi dönen çerçeveli büyük simge)
         Surface(
             shape = RoundedCornerShape(28.dp),
             color = scheme.surfaceContainerLow,
             modifier = Modifier
-                .weight(1f)
+                .weight(0.95f)
                 .fillMaxHeight(),
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 if (state.error != null) {
                     Surface(
@@ -542,7 +580,7 @@ internal fun TvSendScreen(
                             text = state.error.orEmpty(),
                             style = MaterialTheme.typography.bodySmall,
                             color = scheme.onErrorContainer,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
                         )
                     }
                 }
@@ -554,8 +592,8 @@ internal fun TvSendScreen(
                         else -> "searching"
                     },
                     transitionSpec = {
-                        (fadeIn(motion.defaultEffectsSpec()) + scaleIn(spring(dampingRatio = 0.78f, stiffness = 360f), initialScale = 0.94f)) togetherWith
-                            (fadeOut(motion.fastEffectsSpec()) + scaleOut(motion.fastSpatialSpec(), targetScale = 0.96f))
+                        (fadeIn(motion.defaultEffectsSpec()) + scaleIn(spring(dampingRatio = 0.72f, stiffness = 360f), initialScale = 0.72f)) togetherWith
+                            (fadeOut(motion.fastEffectsSpec()) + scaleOut(motion.fastSpatialSpec(), targetScale = 0.72f))
                     },
                     modifier = Modifier.weight(1f),
                     label = "tvSendStage",
@@ -568,25 +606,15 @@ internal fun TvSendScreen(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
                                 LoadingIndicator(
-                                    modifier = Modifier.size(96.dp),
+                                    modifier = Modifier.size(104.dp),
                                     color = scheme.primary,
                                 )
-                                Spacer(Modifier.height(18.dp))
+                                Spacer(Modifier.height(16.dp))
                                 Text(
-                                    text = tvUiTr("Yakındaki cihazlar aranıyor…", "Searching for nearby devices…"),
-                                    style = MaterialTheme.typography.titleLarge,
+                                    text = tvUiTr("Cihazlar aranıyor…", "Searching devices…"),
+                                    style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     color = scheme.onSurface,
-                                )
-                                Spacer(Modifier.height(6.dp))
-                                Text(
-                                    text = tvUiTr(
-                                        "Karşı cihazda K-Share Al sekmesinin açık olduğundan emin ol",
-                                        "Make sure the Receive tab is open on the target device",
-                                    ),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = scheme.onSurfaceVariant,
-                                    textAlign = TextAlign.Center,
                                 )
                             }
                         }
@@ -595,19 +623,15 @@ internal fun TvSendScreen(
                             val listState = rememberLazyListState()
                             Column(
                                 modifier = Modifier.fillMaxSize(),
-                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
                                     Text(
-                                        text = if (state.stage == Stage.Connecting) {
-                                            tvUiTr("Bağlanılıyor…", "Connecting…")
-                                        } else {
-                                            tvUiTr("Gönderiliyor…", "Sending…")
-                                        },
-                                        style = MaterialTheme.typography.titleLarge,
+                                        text = if (state.stage == Stage.Connecting) tvUiTr("Bağlanılıyor…", "Connecting…") else tvUiTr("Gönderiliyor…", "Sending…"),
+                                        style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.Bold,
                                         color = scheme.onSurface,
                                     )
@@ -615,13 +639,31 @@ internal fun TvSendScreen(
                                         Surface(shape = CircleShape, color = scheme.primaryContainer) {
                                             Text(
                                                 text = state.outgoingCode.orEmpty(),
-                                                style = MaterialTheme.typography.titleSmall.copy(fontFamily = FontFamily.Monospace),
+                                                style = MaterialTheme.typography.labelLarge.copy(fontFamily = FontFamily.Monospace),
                                                 fontWeight = FontWeight.Bold,
                                                 color = scheme.onPrimaryContainer,
-                                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
                                             )
                                         }
                                     }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    if (state.stage == Stage.Transferring) {
+                                        TvActionPill(
+                                            label = if (state.paused) tvUiTr("Devam Et", "Resume") else tvUiTr("Duraklat", "Pause"),
+                                            icon = Icons.Filled.PlayArrow,
+                                            containerColor = scheme.primaryContainer,
+                                            contentColor = scheme.onPrimaryContainer,
+                                            onClick = onTogglePause,
+                                        )
+                                    }
+                                    TvActionPill(
+                                        label = tvUiTr("İptal", "Cancel"),
+                                        icon = Icons.Filled.Close,
+                                        containerColor = scheme.errorContainer,
+                                        contentColor = scheme.onErrorContainer,
+                                        onClick = onCancelTransfer,
+                                    )
                                 }
                                 SheetScrollFadeBox(
                                     listState = listState,
@@ -642,74 +684,66 @@ internal fun TvSendScreen(
 
                         else -> {
                             val listState = rememberLazyListState()
-                            Column(
+                            SheetScrollFadeBox(
+                                listState = listState,
+                                fadeColor = scheme.surfaceContainerLow,
                                 modifier = Modifier.fillMaxSize(),
-                                verticalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                Text(
-                                    text = tvUiTr("Yakındaki Cihazlar", "Nearby Devices"),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = scheme.primary,
-                                )
-                                SheetScrollFadeBox(
-                                    listState = listState,
-                                    fadeColor = scheme.surfaceContainerLow,
-                                    modifier = Modifier.weight(1f),
+                                LazyColumn(
+                                    state = listState,
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                                    modifier = Modifier.fillMaxSize(),
                                 ) {
-                                    LazyColumn(
-                                        state = listState,
-                                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                                    ) {
-                                        items(state.peers, key = { it.id }) { peer ->
-                                            TvFocusableCard(
-                                                onClick = {
-                                                    if (selectedUris.isEmpty()) onPickFromExplorer() else onSendToPeer(peer)
-                                                },
-                                                shape = RoundedCornerShape(24.dp),
-                                                containerColor = scheme.surfaceContainerHigh,
-                                                focusedContainerColor = scheme.primaryContainer,
-                                                modifier = Modifier.fillMaxWidth(),
-                                            ) { focused ->
-                                                val tint = if (focused) scheme.onPrimaryContainer else scheme.onSurface
-                                                Row(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .padding(horizontal = 18.dp, vertical = 14.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                                                ) {
+                                    items(state.peers, key = { it.id }) { peer ->
+                                        TvFocusableCard(
+                                            onClick = {
+                                                if (selectedUris.isEmpty()) onPickFromExplorer() else onSendToPeer(peer)
+                                            },
+                                            shape = RoundedCornerShape(26.dp),
+                                            containerColor = scheme.surfaceContainerHigh,
+                                            focusedContainerColor = scheme.primaryContainer,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) { focused ->
+                                            val tint = if (focused) scheme.onPrimaryContainer else scheme.onSurface
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(vertical = 18.dp, horizontal = 16.dp),
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                            ) {
+                                                // Yavaşça dönen Material 3 çerçeve + büyük cihaz ikonu
+                                                Box(Modifier.size(88.dp), contentAlignment = Alignment.Center) {
                                                     Box(
-                                                        modifier = Modifier
-                                                            .size(48.dp)
-                                                            .clip(cookieShape)
+                                                        Modifier
+                                                            .fillMaxSize()
+                                                            .graphicsLayer { rotationZ = spin }
+                                                            .clip(badgeShape)
                                                             .background(
                                                                 if (focused) scheme.primary else scheme.primaryContainer,
                                                             ),
-                                                        contentAlignment = Alignment.Center,
-                                                    ) {
-                                                        val glyphColor = if (focused) scheme.onPrimary else scheme.onPrimaryContainer
-                                                        if (peer.isWatch) {
-                                                            TvWatchGlyph(24.dp, glyphColor)
-                                                        } else {
-                                                            TvPhoneGlyph(24.dp, glyphColor)
-                                                        }
+                                                    )
+                                                    val glyphTint = if (focused) scheme.onPrimary else scheme.onPrimaryContainer
+                                                    if (peer.isWatch) {
+                                                        TvWatchGlyph(40.dp, glyphTint)
+                                                    } else {
+                                                        TvPhoneGlyph(40.dp, glyphTint)
                                                     }
-                                                    Column(Modifier.weight(1f)) {
-                                                        Text(
-                                                            text = peer.name,
-                                                            style = MaterialTheme.typography.titleMedium,
-                                                            fontWeight = FontWeight.SemiBold,
-                                                            color = tint,
-                                                        )
-                                                        Text(
-                                                            text = if (peer.isWatch) "Wear OS" else tvUiTr("K-Share Cihazı", "K-Share Device"),
-                                                            style = MaterialTheme.typography.bodySmall,
-                                                            color = tint.copy(alpha = 0.78f),
-                                                        )
-                                                    }
-                                                    TvSendGlyph(20.dp, tint)
                                                 }
+                                                Text(
+                                                    text = peer.name,
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = tint,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                                Text(
+                                                    text = if (peer.isWatch) "Wear OS" else tvUiTr("Göndermek için tıkla", "Click to send"),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = tint.copy(alpha = 0.78f),
+                                                )
                                             }
                                         }
                                     }
@@ -723,9 +757,101 @@ internal fun TvSendScreen(
     }
 }
 
+@Composable
+private fun TvSelectedFilePreviewRow(
+    uri: Uri,
+    onRemove: () -> Unit,
+) {
+    val ctx = LocalContext.current
+    val scheme = MaterialTheme.colorScheme
+
+    val meta = remember(uri) {
+        var name = uri.lastPathSegment ?: "file"
+        var size = -1L
+        runCatching {
+            ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    c.getString(0)?.takeIf { it.isNotBlank() }?.let { name = it }
+                    size = c.getLong(1)
+                }
+            }
+        }
+        name to size
+    }
+    val (name, size) = meta
+    var thumb by remember(uri) { mutableStateOf<ImageBitmap?>(null) }
+
+    LaunchedEffect(uri, name) {
+        if (isImageFile(name)) {
+            thumb = withContext(Dispatchers.IO) {
+                runCatching {
+                    ctx.contentResolver.openInputStream(uri)?.use { ins ->
+                        val opts = BitmapFactory.Options().apply { inSampleSize = 6 }
+                        BitmapFactory.decodeStream(ins, null, opts)?.asImageBitmap()
+                    }
+                }.getOrNull()
+            }
+        }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = scheme.surfaceContainerHigh,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(scheme.primaryContainer),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (thumb != null) {
+                    Image(
+                        bitmap = thumb!!,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    TvFolderGlyph(20.dp, scheme.onPrimaryContainer)
+                }
+            }
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = name,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Medium,
+                    color = scheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (size > 0L) {
+                    Text(
+                        text = FileStore.sizeText(size),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
+            }
+            TvActionPill(
+                label = tvUiTr("Kaldır", "Remove"),
+                icon = Icons.Filled.Close,
+                containerColor = scheme.errorContainer,
+                contentColor = scheme.onErrorContainer,
+                onClick = onRemove,
+            )
+        }
+    }
+}
+
 /**
- * Tam Ekran 3 Sütunlu TV Web / QR Ekranı (BottomSheet yerine):
- * Sol: QR Kodu + Adres + Durdur | Orta: Web QR Ayarları | Sağ: Gelen Erişim İstekleri (tekse dikey kart, çoksa liste -> detay)
+ * Tam Ekran 3 Sütunlu TV Web / QR Ekranı (Geri butonu yok, kumanda Geri tuşu ile çıkılır; SHA-256 kartı destekli).
  */
 @Composable
 internal fun TvWebQrScreen(
@@ -752,13 +878,23 @@ internal fun TvWebQrScreen(
         }
     }
 
+    val showShaCard = state.httpsEnabled &&
+        state.url?.startsWith("https://", ignoreCase = true) == true &&
+        !state.certFingerprint.isNullOrBlank()
+
+    val qrSize by animateDpAsState(
+        targetValue = if (showShaCard) 156.dp else 206.dp,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 380f),
+        label = "tvWebQrSize",
+    )
+
     Row(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 20.dp, vertical = 16.dp),
+            .padding(horizontal = 18.dp, vertical = 14.dp),
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        // 1. Sütun: Web QR + Adres + Durdur / Geri
+        // 1. Sütun: Web QR + SHA-256 Kartı + Adres + Durdur
         Surface(
             shape = RoundedCornerShape(28.dp),
             color = scheme.surfaceContainerLow,
@@ -769,7 +905,7 @@ internal fun TvWebQrScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(18.dp),
+                    .padding(16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.SpaceBetween,
             ) {
@@ -778,12 +914,11 @@ internal fun TvWebQrScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    TvActionPill(
-                        label = tvUiTr("Geri", "Back"),
-                        icon = Icons.AutoMirrored.Filled.ArrowBack,
-                        containerColor = scheme.secondaryContainer,
-                        contentColor = scheme.onSecondaryContainer,
-                        onClick = onBack,
+                    Text(
+                        text = "Web QR",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = scheme.onSurface,
                     )
                     if (state.running && state.remainingSeconds > 0) {
                         val timeText = String.format(Locale.US, "%02d:%02d", state.remainingSeconds / 60, state.remainingSeconds % 60)
@@ -793,20 +928,23 @@ internal fun TvWebQrScreen(
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = scheme.onPrimaryContainer,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
                             )
                         }
                     }
                 }
 
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     val qrContent = state.qrUrl ?: state.url
                     if (qrContent != null) {
                         Surface(
                             shape = RoundedCornerShape(24.dp),
                             color = Color.White,
                             shadowElevation = 6.dp,
-                            modifier = Modifier.size(196.dp),
+                            modifier = Modifier.size(qrSize),
                         ) {
                             Box(
                                 modifier = Modifier
@@ -816,22 +954,63 @@ internal fun TvWebQrScreen(
                             ) {
                                 TvQrCode(
                                     content = qrContent,
-                                    size = 176.dp,
+                                    size = qrSize - 20.dp,
                                     dotColor = Color(0xFF141218),
                                     finderColor = Color(0xFF1E1B26),
                                 )
                             }
                         }
-                        Spacer(Modifier.height(10.dp))
+
                         Surface(shape = CircleShape, color = scheme.secondaryContainer) {
                             Text(
                                 text = state.url.orEmpty(),
-                                style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace),
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
                                 color = scheme.onSecondaryContainer,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
                             )
+                        }
+
+                        AnimatedVisibility(
+                            visible = showShaCard,
+                            enter = expandVertically(spring(dampingRatio = 0.78f, stiffness = 380f)) + fadeIn(),
+                            exit = shrinkVertically() + fadeOut(),
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = scheme.surfaceContainerHigh,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    ) {
+                                        Icon(Icons.Filled.Lock, contentDescription = null, tint = scheme.primary, modifier = Modifier.size(13.dp))
+                                        Text(
+                                            text = "SHA-256",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = scheme.primary,
+                                        )
+                                    }
+                                    Text(
+                                        text = state.certFingerprint.orEmpty(),
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 10.sp,
+                                            lineHeight = 13.sp,
+                                        ),
+                                        color = scheme.onSurface,
+                                        maxLines = 3,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
                         }
                     } else {
                         LoadingIndicator(Modifier.size(56.dp))
@@ -852,7 +1031,7 @@ internal fun TvWebQrScreen(
             }
         }
 
-        // 2. Sütun (Orta): Web QR Ayarları
+        // 2. Sütun (Orta): Web QR Ayarları (M3 Expressive Stack)
         Surface(
             shape = RoundedCornerShape(28.dp),
             color = scheme.surfaceContainerLow,
@@ -864,12 +1043,12 @@ internal fun TvWebQrScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
                     text = tvUiTr("Web QR Ayarları", "Web QR Settings"),
-                    style = MaterialTheme.typography.titleLarge,
+                    style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = scheme.onSurface,
                 )
@@ -880,21 +1059,24 @@ internal fun TvWebQrScreen(
                 ) {
                     Column(
                         modifier = Modifier.verticalScroll(scrollState),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
                     ) {
-                        TvToggleRow(
+                        TvStackToggleRow(
+                            pos = SegmentPos.Top,
                             title = tvUiTr("Erişim onayı iste", "Require approval"),
                             subtitle = tvUiTr("Kabul etmedikçe dosyalar görünmez", "Files stay hidden until accepted"),
                             checked = state.requireApproval,
                             onToggle = { server.setRequireApproval(!state.requireApproval) },
                         )
-                        TvToggleRow(
+                        TvStackToggleRow(
+                            pos = SegmentPos.Middle,
                             title = tvUiTr("Tarayıcıdan yüklemeye izin ver", "Allow browser uploads"),
                             subtitle = "Download/K-Share",
                             checked = state.allowUpload,
                             onToggle = { server.setAllowUpload(!state.allowUpload) },
                         )
-                        TvToggleRow(
+                        TvStackToggleRow(
+                            pos = SegmentPos.Middle,
                             title = tvUiTr("PIN koruması", "PIN protection"),
                             subtitle = if (state.pinEnabled && state.pinCode != null) {
                                 "PIN: ${state.pinCode}"
@@ -902,15 +1084,18 @@ internal fun TvWebQrScreen(
                                 tvUiTr("6 haneli şifre", "6-digit code")
                             },
                             checked = state.pinEnabled,
+                            highlightSubtitle = state.pinEnabled && state.pinCode != null,
                             onToggle = { server.setPinEnabled(!state.pinEnabled) },
                         )
-                        TvToggleRow(
+                        TvStackToggleRow(
+                            pos = SegmentPos.Middle,
                             title = tvUiTr("Tek seferlik paylaşım", "One-time share"),
                             subtitle = tvUiTr("İlk indirmeden sonra kapanır", "Auto-stop after first download"),
                             checked = state.oneTime,
                             onToggle = { server.setOneTime(!state.oneTime) },
                         )
-                        TvToggleRow(
+                        TvStackToggleRow(
+                            pos = SegmentPos.Bottom,
                             title = tvUiTr("HTTPS şifreleme", "HTTPS encryption"),
                             subtitle = tvUiTr("Yerel Wi-Fi trafiğini TLS ile şifreler", "Encrypts local Wi-Fi with TLS"),
                             checked = state.httpsEnabled,
@@ -921,7 +1106,7 @@ internal fun TvWebQrScreen(
             }
         }
 
-        // 3. Sütun (Sağ): Gelen İstekler (Tekse dikey sayfa, birden fazlaysa liste -> tıklayınca dikey sayfa)
+        // 3. Sütun (Sağ): Gelen Erişim İstekleri
         Surface(
             shape = RoundedCornerShape(28.dp),
             color = scheme.surfaceContainerLow,
@@ -938,7 +1123,7 @@ internal fun TvWebQrScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(18.dp),
+                    .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text(
@@ -967,7 +1152,7 @@ internal fun TvWebQrScreen(
                                 Column(
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .padding(18.dp),
+                                        .padding(16.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.SpaceBetween,
                                 ) {
@@ -986,12 +1171,7 @@ internal fun TvWebQrScreen(
                                     }
 
                                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Lock,
-                                            contentDescription = null,
-                                            tint = scheme.primary,
-                                            modifier = Modifier.size(34.dp),
-                                        )
+                                        Icon(Icons.Filled.Lock, contentDescription = null, tint = scheme.primary, modifier = Modifier.size(32.dp))
                                         Spacer(Modifier.height(10.dp))
                                         Text(
                                             text = activeReq.clientLabel,
