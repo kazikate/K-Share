@@ -17,7 +17,6 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -28,28 +27,19 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Phone
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearWavyProgressIndicator
-import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -78,7 +68,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -90,22 +79,19 @@ import com.google.zxing.common.BitMatrix
 import com.google.zxing.qrcode.QRCodeWriter
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 import com.kshare.core.FileActions
-import com.kshare.core.FileStore
 import com.kshare.core.IncomingRequest
+import com.kshare.core.KSharePermissions
 import com.kshare.core.KShareViewModel
-import com.kshare.core.LanListenEndpoint
-import com.kshare.core.SavedFile
-import com.kshare.core.ShareState
+import com.kshare.core.LocalWebServer
 import com.kshare.core.Stage
-import com.kshare.core.TransferItem
 import java.util.Locale
 
-private enum class TvSection { Receive, Files, Settings }
+internal enum class TvSection { Receive, Send, Files, Stats, Settings }
 
-private fun tvTr(trText: String, enText: String): String =
+internal fun tvTr(trText: String, enText: String): String =
     if (Locale.getDefault().language == "tr") trText else enText
 
-private fun isInstallablePackage(name: String): Boolean {
+internal fun isInstallablePackage(name: String): Boolean {
     val lower = name.lowercase(Locale.ROOT)
     return lower.endsWith(".apk") ||
         lower.endsWith(".apks") ||
@@ -125,18 +111,50 @@ fun TvApp(
     val scheme = MaterialTheme.colorScheme
 
     val state by vm.state.collectAsStateWithLifecycle()
+    val selectedUris by vm.selected.collectAsStateWithLifecycle()
     val lanEndpoint by vm.lanListenEndpoint.collectAsStateWithLifecycle()
     val deviceName by vm.deviceNameFlow.collectAsStateWithLifecycle()
     val files by vm.files.collectAsStateWithLifecycle()
     val parallelEnabled by vm.parallelEnabled.collectAsStateWithLifecycle()
 
+    val statsStore = remember { TransferStatsStore(ctx.applicationContext) }
+    val webServer = remember { LocalWebServer(ctx.applicationContext) }
+    DisposableEffect(Unit) {
+        onDispose { webServer.stop() }
+    }
+
+    TrackTransferStats(state = state, settings = settings, store = statsStore)
+
     var section by remember { mutableStateOf(TvSection.Receive) }
+    var showWebShare by remember { mutableStateOf(false) }
     var showUpdateSheet by remember { mutableStateOf(false) }
+    var showNameSheet by remember { mutableStateOf(false) }
+    var showPrivilegeSheet by remember { mutableStateOf(false) }
+
+    val permissionsGranted = remember(section) { KSharePermissions.granted(ctx) }
+    val pendingInstall by PackageInstallBus.pending.collectAsStateWithLifecycle()
 
     LaunchedEffect(Unit) {
         onReady()
-        vm.startReceiving()
         vm.refreshFiles()
+    }
+
+    // Sekmeye göre motoru otomatik Alıcı veya Gönderici moduna geçir
+    LaunchedEffect(section) {
+        when (section) {
+            TvSection.Receive -> {
+                if (vm.state.value.stage != Stage.Transferring && vm.state.value.stage != Stage.Advertising) {
+                    vm.startReceiving()
+                }
+            }
+            TvSection.Send -> {
+                if (vm.state.value.stage != Stage.Transferring && vm.state.value.stage != Stage.Connecting) {
+                    vm.startSending()
+                }
+            }
+            TvSection.Files -> vm.refreshFiles()
+            else -> Unit
+        }
     }
 
     DisposableEffect(view, settings.keepScreenOn) {
@@ -153,13 +171,8 @@ fun TvApp(
         }
     }
 
-    // Yeni dosya geldiğinde Dosyalar listesini güncelle
     LaunchedEffect(state.received.size) {
         if (state.received.isNotEmpty()) vm.refreshFiles()
-    }
-
-    LaunchedEffect(section) {
-        if (section == TvSection.Files) vm.refreshFiles()
     }
 
     val appVersion = remember(ctx) {
@@ -184,18 +197,18 @@ fun TvApp(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(horizontal = 24.dp, vertical = 20.dp),
-            horizontalArrangement = Arrangement.spacedBy(24.dp),
+            horizontalArrangement = Arrangement.spacedBy(22.dp),
         ) {
-            // Sol D-Pad Navigasyon Sütunu
             TvNavRail(
                 selected = section,
                 deviceName = deviceName,
-                fileCount = files.size,
-                isReceiving = state.stage == Stage.Advertising || state.stage == Stage.Transferring,
+                selectedCount = selectedUris.size,
+                isActive = state.stage == Stage.Advertising ||
+                    state.stage == Stage.Discovering ||
+                    state.stage == Stage.Transferring,
                 onSelect = { section = it },
             )
 
-            // Sağ Ana İçerik Alanı
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -204,35 +217,60 @@ fun TvApp(
                 when (section) {
                     TvSection.Receive -> TvReceiveScreen(
                         state = state,
+                        recentFiles = files.take(6),
                         deviceName = deviceName,
                         lanEndpoint = lanEndpoint,
                         pairUri = remember(lanEndpoint, deviceName) { vm.buildPairUri() },
                         onRestartReceive = { vm.startReceiving() },
+                        onOpenWebShare = { showWebShare = true },
                         onTogglePause = { vm.togglePause() },
                         onCancelTransfer = { vm.cancel() },
-                        onOpenFile = { uriStr, name ->
-                            val uri = runCatching { Uri.parse(uriStr) }.getOrNull() ?: return@TvReceiveScreen
+                        onOpenFile = { uri, name ->
                             FileActions.openUri(ctx, uri, name)?.let {
                                 Toast.makeText(ctx, it, Toast.LENGTH_LONG).show()
                             }
                         },
                     )
-                    TvSection.Files -> TvFilesScreen(
-                        files = files,
-                        onRefresh = { vm.refreshFiles() },
-                        onOpen = { file ->
-                            FileActions.openUri(ctx, file.uri, file.name)?.let {
+                    TvSection.Send -> TvSendScreen(
+                        state = state,
+                        selectedUris = selectedUris,
+                        onRefreshPeers = { vm.startSending() },
+                        onPickFromExplorer = { section = TvSection.Files },
+                        onClearSelected = { vm.clearSelected() },
+                        onSendToPeer = { peer -> vm.sendTo(peer) },
+                        onOpenWebShare = { showWebShare = true },
+                        onTogglePause = { vm.togglePause() },
+                        onCancelTransfer = { vm.cancel() },
+                    )
+                    TvSection.Files -> TvFileExplorerScreen(
+                        selectedUris = selectedUris,
+                        onToggleSelect = { vm.toggle(it) },
+                        onSendSelected = { uris ->
+                            vm.setSelected(uris)
+                            section = TvSection.Send
+                        },
+                        onOpenFile = { uri, name ->
+                            FileActions.openUri(ctx, uri, name)?.let {
                                 Toast.makeText(ctx, it, Toast.LENGTH_LONG).show()
                             }
                         },
-                        onDelete = { file -> vm.deleteFile(file) },
+                    )
+                    TvSection.Stats -> TvStatsScreen(
+                        store = statsStore,
+                        statsEnabled = settings.statsEnabled,
+                        onEnableStats = { settings.updateStatsEnabled(true) },
                     )
                     TvSection.Settings -> TvSettingsScreen(
                         settings = settings,
+                        deviceName = deviceName,
                         parallelEnabled = parallelEnabled,
+                        permissionsGranted = permissionsGranted,
                         isRealTv = isRealTv,
                         appVersion = appVersion,
                         onParallelChange = { vm.setParallelEnabled(it) },
+                        onEditName = { showNameSheet = true },
+                        onOpenPrivilegeSheet = { showPrivilegeSheet = true },
+                        onOpenStats = { section = TvSection.Stats },
                         onCheckUpdates = { showUpdateSheet = true },
                         onExitTvPreview = { settings.updateForceTvMode(false) },
                     )
@@ -240,7 +278,7 @@ fun TvApp(
             }
         }
 
-        // Gelen Bağlantı Onay Katmanı (Kumanda Odaklı)
+        // Gelen Bağlantı Onay Katmanı
         val incoming = state.incoming
         if (incoming != null && !settings.autoAccept && !settings.isTrusted(incoming.deviceId)) {
             TvIncomingOverlay(
@@ -255,10 +293,48 @@ fun TvApp(
         }
     }
 
+    if (showWebShare) {
+        WebShareSheet(
+            server = webServer,
+            uris = selectedUris,
+            onDismiss = { showWebShare = false },
+        )
+    }
+
     if (showUpdateSheet && appVersion.isNotEmpty()) {
         UpdateSheet(
             currentVersion = appVersion,
             onDismiss = { showUpdateSheet = false },
+        )
+    }
+
+    if (showNameSheet) {
+        NameSheet(
+            current = deviceName,
+            onSave = {
+                vm.setDeviceName(it)
+                showNameSheet = false
+            },
+            onReset = {
+                vm.resetDeviceName()
+                showNameSheet = false
+            },
+            onDismiss = { showNameSheet = false },
+        )
+    }
+
+    if (showPrivilegeSheet) {
+        PrivilegeAccessSheet(
+            settings = settings,
+            onDismiss = { showPrivilegeSheet = false },
+        )
+    }
+
+    pendingInstall?.let { req ->
+        PackageInstallSheet(
+            req = req,
+            settings = settings,
+            onDismiss = { PackageInstallBus.pending.value = null },
         )
     }
 }
@@ -267,8 +343,8 @@ fun TvApp(
 private fun TvNavRail(
     selected: TvSection,
     deviceName: String,
-    fileCount: Int,
-    isReceiving: Boolean,
+    selectedCount: Int,
+    isActive: Boolean,
     onSelect: (TvSection) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -288,8 +364,8 @@ private fun TvNavRail(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
                 Text(
@@ -307,7 +383,7 @@ private fun TvNavRail(
                         modifier = Modifier
                             .size(8.dp)
                             .background(
-                                if (isReceiving) scheme.primary else scheme.outline,
+                                if (isActive) scheme.primary else scheme.outline,
                                 CircleShape,
                             ),
                     )
@@ -321,10 +397,10 @@ private fun TvNavRail(
                 }
             }
 
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(4.dp))
 
             TvNavItem(
-                label = tvTr("Dosya Al", "Receive"),
+                label = tvTr("Al", "Receive"),
                 icon = Icons.Filled.Home,
                 selected = selected == TvSection.Receive,
                 modifier = Modifier.focusRequester(firstFocus),
@@ -332,10 +408,24 @@ private fun TvNavRail(
             )
 
             TvNavItem(
-                label = if (fileCount > 0) tvTr("Dosyalar ($fileCount)", "Files ($fileCount)") else tvTr("Dosyalar", "Files"),
+                label = if (selectedCount > 0) tvTr("Gönder ($selectedCount)", "Send ($selectedCount)") else tvTr("Gönder", "Send"),
+                icon = Icons.AutoMirrored.Filled.Send,
+                selected = selected == TvSection.Send,
+                onClick = { onSelect(TvSection.Send) },
+            )
+
+            TvNavItem(
+                label = tvTr("Dosya Gezgini", "File Explorer"),
                 icon = Icons.Filled.List,
                 selected = selected == TvSection.Files,
                 onClick = { onSelect(TvSection.Files) },
+            )
+
+            TvNavItem(
+                label = tvTr("İstatistikler", "Statistics"),
+                icon = Icons.Filled.Info,
+                selected = selected == TvSection.Stats,
+                onClick = { onSelect(TvSection.Stats) },
             )
 
             TvNavItem(
@@ -361,22 +451,23 @@ private fun TvNavItem(
         onClick = onClick,
         shape = RoundedCornerShape(18.dp),
         containerColor = if (selected) scheme.primaryContainer else Color.Transparent,
-        focusedContainerColor = if (selected) scheme.primaryContainer else scheme.surfaceContainerHigh,
+        focusedContainerColor = if (selected) scheme.primary else scheme.primaryContainer.copy(alpha = 0.65f),
         modifier = modifier.fillMaxWidth(),
     ) { focused ->
         val tint = when {
+            focused && selected -> scheme.onPrimary
+            focused -> scheme.onPrimaryContainer
             selected -> scheme.onPrimaryContainer
-            focused -> scheme.onSurface
             else -> scheme.onSurfaceVariant
         }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 14.dp),
+                .padding(horizontal = 14.dp, vertical = 13.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Icon(imageVector = icon, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
+            Icon(imageVector = icon, contentDescription = null, tint = tint, modifier = Modifier.size(21.dp))
             Text(
                 text = label,
                 style = MaterialTheme.typography.titleSmall,
@@ -390,623 +481,7 @@ private fun TvNavItem(
 }
 
 @Composable
-private fun TvReceiveScreen(
-    state: ShareState,
-    deviceName: String,
-    lanEndpoint: LanListenEndpoint?,
-    pairUri: String?,
-    onRestartReceive: () -> Unit,
-    onTogglePause: () -> Unit,
-    onCancelTransfer: () -> Unit,
-    onOpenFile: (String, String) -> Unit,
-) {
-    val scheme = MaterialTheme.colorScheme
-
-    Row(
-        modifier = Modifier.fillMaxSize(),
-        horizontalArrangement = Arrangement.spacedBy(24.dp),
-    ) {
-        // Sol Sütun: Durum + Aktarım Kuyruğu + Son Gelenler
-        Column(
-            modifier = Modifier
-                .weight(1.2f)
-                .fillMaxHeight(),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            Surface(
-                shape = RoundedCornerShape(26.dp),
-                color = scheme.surfaceContainerLow,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Row(
-                    modifier = Modifier.padding(20.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            text = when (state.stage) {
-                                Stage.Transferring -> if (state.paused) {
-                                    tvTr("Aktarım Duraklatıldı", "Transfer Paused")
-                                } else {
-                                    tvTr("Dosya Alınıyor…", "Receiving Files…")
-                                }
-                                Stage.Advertising -> tvTr("Almaya Hazır", "Ready to Receive")
-                                Stage.Connecting -> tvTr("Bağlanılıyor…", "Connecting…")
-                                Stage.Done -> tvTr("Aktarım Tamamlandı", "Transfer Complete")
-                                else -> tvTr("Alıcı Başlatılıyor…", "Starting Receiver…")
-                            },
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = scheme.onSurface,
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = if (lanEndpoint != null) {
-                                "$deviceName · ${lanEndpoint.ip}:${lanEndpoint.port}"
-                            } else {
-                                tvTr("$deviceName · Wi-Fi bağlantısı bekleniyor", "$deviceName · Waiting for Wi-Fi")
-                            },
-                            style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
-                            color = scheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-
-                    TvActionPill(
-                        label = tvTr("Yenile", "Refresh"),
-                        icon = Icons.Filled.Refresh,
-                        containerColor = scheme.secondaryContainer,
-                        contentColor = scheme.onSecondaryContainer,
-                        onClick = onRestartReceive,
-                    )
-                }
-            }
-
-            if (state.error != null) {
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = scheme.errorContainer,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(
-                        text = state.error.orEmpty(),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = scheme.onErrorContainer,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                    )
-                }
-            }
-
-            if (state.stage == Stage.Transferring) {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    TvActionPill(
-                        label = if (state.paused) tvTr("Devam Et", "Resume") else tvTr("Duraklat", "Pause"),
-                        icon = Icons.Filled.PlayArrow,
-                        containerColor = scheme.primaryContainer,
-                        contentColor = scheme.onPrimaryContainer,
-                        onClick = onTogglePause,
-                    )
-                    TvActionPill(
-                        label = tvTr("İptal Et", "Cancel"),
-                        icon = Icons.Filled.Close,
-                        containerColor = scheme.errorContainer,
-                        contentColor = scheme.onErrorContainer,
-                        onClick = onCancelTransfer,
-                    )
-                }
-            }
-
-            // Aktif veya Tamamlanan Transfer Listesi
-            if (state.transfers.isNotEmpty()) {
-                LazyColumn(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    items(state.transfers, key = { it.id }) { item ->
-                        TvTransferCard(
-                            item = item,
-                            onOpen = {
-                                val uri = item.uri
-                                if (uri != null) onOpenFile(uri, item.name)
-                            },
-                        )
-                    }
-                }
-            } else {
-                Surface(
-                    shape = RoundedCornerShape(26.dp),
-                    color = scheme.surfaceContainerLow,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(24.dp),
-                        verticalArrangement = Arrangement.Center,
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Lock,
-                            contentDescription = null,
-                            tint = scheme.primary,
-                            modifier = Modifier.size(34.dp),
-                        )
-                        Spacer(Modifier.height(12.dp))
-                        Text(
-                            text = tvTr(
-                                "Telefonundan K-Share ile gönder veya sağdaki QR kodu okut",
-                                "Send from K-Share on your phone or scan the QR code on the right",
-                            ),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Medium,
-                            color = scheme.onSurface,
-                            textAlign = TextAlign.Center,
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            text = tvTr(
-                                "AES-256-GCM şifreli doğrudan LAN aktarımı · APK dosyaları gelince tek tıkla kurulur",
-                                "AES-256-GCM encrypted direct LAN transfer · Incoming APKs can be installed in one click",
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = scheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center,
-                        )
-                    }
-                }
-            }
-        }
-
-        // Sağ Sütun: Doğrudan Native Eşleşme QR Kartı (HTTP'siz kshare://pair)
-        Surface(
-            shape = RoundedCornerShape(28.dp),
-            color = scheme.surfaceContainerLow,
-            modifier = Modifier
-                .weight(0.85f)
-                .fillMaxHeight(),
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
-            ) {
-                Text(
-                    text = tvTr("Hızlı Eşleşme (QR)", "Quick Pair (QR)"),
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = scheme.onSurface,
-                )
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = tvTr(
-                        "Telefon kamerasıyla okut · K-Share doğrudan TV'ye bağlanır",
-                        "Scan with phone camera · K-Share connects directly to this TV",
-                    ),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = scheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                )
-                Spacer(Modifier.height(20.dp))
-
-                if (pairUri != null) {
-                    Surface(
-                        shape = RoundedCornerShape(28.dp),
-                        color = Color.White,
-                        shadowElevation = 6.dp,
-                        modifier = Modifier.size(236.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(14.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            TvQrCode(
-                                content = pairUri,
-                                size = 208.dp,
-                                dotColor = Color(0xFF141218),
-                                finderColor = Color(0xFF1E1B26),
-                            )
-                        }
-                    }
-                } else {
-                    Box(
-                        modifier = Modifier.size(220.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            LoadingIndicator(Modifier.size(44.dp))
-                            Text(
-                                text = tvTr("Yerel ağ bekleniyor…", "Waiting for local Wi-Fi…"),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = scheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-
-                Spacer(Modifier.height(16.dp))
-                if (lanEndpoint != null) {
-                    Surface(shape = CircleShape, color = scheme.secondaryContainer) {
-                        Text(
-                            text = "${lanEndpoint.ip}:${lanEndpoint.port}",
-                            style = MaterialTheme.typography.labelLarge.copy(fontFamily = FontFamily.Monospace),
-                            color = scheme.onSecondaryContainer,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 7.dp),
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun TvTransferCard(
-    item: TransferItem,
-    onOpen: () -> Unit,
-) {
-    val scheme = MaterialTheme.colorScheme
-    val progress = if (item.total > 0L) (item.done.toFloat() / item.total.toFloat()).coerceIn(0f, 1f) else 0f
-    val isApk = isInstallablePackage(item.name)
-
-    Surface(
-        shape = RoundedCornerShape(22.dp),
-        color = scheme.surfaceContainerHigh,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                if (item.finished) {
-                    Icon(
-                        imageVector = Icons.Filled.CheckCircle,
-                        contentDescription = null,
-                        tint = scheme.primary,
-                        modifier = Modifier.size(24.dp),
-                    )
-                }
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        text = item.name,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = scheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = if (item.finished) {
-                            "${FileStore.sizeText(item.total.coerceAtLeast(item.done))} · ${tvTr("Tamamlandı", "Completed")}"
-                        } else if (item.total > 0L) {
-                            "${FileStore.sizeText(item.done)} / ${FileStore.sizeText(item.total)} (%${(progress * 100).toInt()})"
-                        } else {
-                            tvTr("Aktarılıyor…", "Transferring…")
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = scheme.onSurfaceVariant,
-                    )
-                }
-
-                if (item.finished && item.uri != null) {
-                    TvActionPill(
-                        label = if (isApk) tvTr("Kur", "Install") else tvTr("Aç", "Open"),
-                        icon = Icons.Filled.PlayArrow,
-                        containerColor = scheme.primary,
-                        contentColor = scheme.onPrimary,
-                        onClick = onOpen,
-                    )
-                }
-            }
-
-            if (!item.finished) {
-                LinearWavyProgressIndicator(
-                    progress = { progress },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun TvFilesScreen(
-    files: List<SavedFile>,
-    onRefresh: () -> Unit,
-    onOpen: (SavedFile) -> Unit,
-    onDelete: (SavedFile) -> Unit,
-) {
-    val scheme = MaterialTheme.colorScheme
-
-    Column(
-        modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Column {
-                Text(
-                    text = tvTr("Alınan Dosyalar", "Received Files"),
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = scheme.onSurface,
-                )
-                Text(
-                    text = "Download/K-Share",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = scheme.onSurfaceVariant,
-                )
-            }
-            TvActionPill(
-                label = tvTr("Yenile", "Refresh"),
-                icon = Icons.Filled.Refresh,
-                containerColor = scheme.secondaryContainer,
-                contentColor = scheme.onSecondaryContainer,
-                onClick = onRefresh,
-            )
-        }
-
-        if (files.isEmpty()) {
-            Surface(
-                shape = RoundedCornerShape(26.dp),
-                color = scheme.surfaceContainerLow,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Text(
-                        text = tvTr("Henüz alınan dosya yok.", "No received files yet."),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = scheme.onSurfaceVariant,
-                    )
-                }
-            }
-        } else {
-            LazyColumn(
-                modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(bottom = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                items(files, key = { it.uri.toString() }) { file ->
-                    val isApk = isInstallablePackage(file.name)
-                    Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = scheme.surfaceContainerLow,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    text = file.name,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = scheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = FileStore.sizeText(file.size),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = scheme.onSurfaceVariant,
-                                )
-                            }
-
-                            TvActionPill(
-                                label = if (isApk) tvTr("Kur", "Install") else tvTr("Aç", "Open"),
-                                icon = Icons.Filled.PlayArrow,
-                                containerColor = scheme.primaryContainer,
-                                contentColor = scheme.onPrimaryContainer,
-                                onClick = { onOpen(file) },
-                            )
-
-                            TvActionPill(
-                                label = tvTr("Sil", "Delete"),
-                                icon = Icons.Filled.Delete,
-                                containerColor = scheme.errorContainer,
-                                contentColor = scheme.onErrorContainer,
-                                onClick = { onDelete(file) },
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun TvSettingsScreen(
-    settings: AppSettings,
-    parallelEnabled: Boolean,
-    isRealTv: Boolean,
-    appVersion: String,
-    onParallelChange: (Boolean) -> Unit,
-    onCheckUpdates: () -> Unit,
-    onExitTvPreview: () -> Unit,
-) {
-    val ctx = LocalContext.current
-    val scheme = MaterialTheme.colorScheme
-    var autoUpdate by remember { mutableStateOf(UpdatePrefs.isAutoCheckEnabled(ctx)) }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Text(
-            text = tvTr("TV Ayarları", "TV Settings"),
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Bold,
-            color = scheme.onSurface,
-        )
-
-        TvToggleRow(
-            title = tvTr("Gelen dosyaları otomatik kabul et", "Auto-accept incoming files"),
-            subtitle = tvTr("Kumandayla onay sormadan doğrudan indirir", "Accept transfers without remote confirmation"),
-            checked = settings.autoAccept,
-            onToggle = { settings.updateAutoAccept(!settings.autoAccept) },
-        )
-
-        TvToggleRow(
-            title = tvTr("Paralel LAN aktarımı", "Parallel LAN transfers"),
-            subtitle = tvTr("3 TCP akışı ile maksimum Wi-Fi hızı", "Maximum Wi-Fi speed with 3 TCP streams"),
-            checked = parallelEnabled,
-            onToggle = { onParallelChange(!parallelEnabled) },
-        )
-
-        TvToggleRow(
-            title = tvTr("Ekranı açık tut", "Keep screen on"),
-            subtitle = tvTr("Aktarım beklerken TV ekran koruyucusunu engeller", "Prevents screensaver while waiting for transfers"),
-            checked = settings.keepScreenOn,
-            onToggle = { settings.updateKeepScreenOn(!settings.keepScreenOn) },
-        )
-
-        TvToggleRow(
-            title = tvTr("Otomatik güncelleme kontrolü", "Automatic update checks"),
-            subtitle = tvTr("Günde bir kez yeni sürüm olup olmadığını kontrol eder", "Checks once a day for new GitHub releases"),
-            checked = autoUpdate,
-            onToggle = {
-                val next = !autoUpdate
-                autoUpdate = next
-                UpdatePrefs.setAutoCheckEnabled(ctx, next)
-            },
-        )
-
-        TvFocusableCard(
-            onClick = onCheckUpdates,
-            shape = RoundedCornerShape(20.dp),
-            containerColor = scheme.surfaceContainerLow,
-            focusedContainerColor = scheme.surfaceContainerHigh,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 18.dp, vertical = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column {
-                    Text(
-                        text = tvTr("Güncellemeleri Kontrol Et", "Check for Updates"),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = scheme.onSurface,
-                    )
-                    if (appVersion.isNotEmpty()) {
-                        Text(
-                            text = "v$appVersion",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = scheme.onSurfaceVariant,
-                        )
-                    }
-                }
-                Icon(Icons.Filled.Refresh, contentDescription = null, tint = scheme.primary)
-            }
-        }
-
-        if (!isRealTv) {
-            Spacer(Modifier.height(6.dp))
-            TvFocusableCard(
-                onClick = onExitTvPreview,
-                shape = RoundedCornerShape(20.dp),
-                containerColor = scheme.primaryContainer,
-                focusedContainerColor = scheme.primary,
-                modifier = Modifier.fillMaxWidth(),
-            ) { focused ->
-                val tint = if (focused) scheme.onPrimary else scheme.onPrimaryContainer
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Icon(Icons.Filled.Phone, contentDescription = null, tint = tint)
-                    Column {
-                        Text(
-                            text = tvTr("Telefon Moduna Dön", "Return to Phone Mode"),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = tint,
-                        )
-                        Text(
-                            text = tvTr("TV arayüzü önizlemesinden çık", "Exit TV UI preview mode"),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = tint.copy(alpha = 0.85f),
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun TvToggleRow(
-    title: String,
-    subtitle: String,
-    checked: Boolean,
-    onToggle: () -> Unit,
-) {
-    val scheme = MaterialTheme.colorScheme
-    TvFocusableCard(
-        onClick = onToggle,
-        shape = RoundedCornerShape(20.dp),
-        containerColor = scheme.surfaceContainerLow,
-        focusedContainerColor = scheme.surfaceContainerHigh,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = scheme.onSurface,
-                )
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = scheme.onSurfaceVariant,
-                )
-            }
-            Switch(checked = checked, onCheckedChange = null)
-        }
-    }
-}
-
-@Composable
-private fun TvIncomingOverlay(
+internal fun TvIncomingOverlay(
     request: IncomingRequest,
     onAccept: () -> Unit,
     onTrustAndAccept: () -> Unit,
@@ -1022,7 +497,7 @@ private fun TvIncomingOverlay(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.72f)),
+            .background(Color.Black.copy(alpha = 0.74f)),
         contentAlignment = Alignment.Center,
     ) {
         Surface(
@@ -1104,9 +579,9 @@ private fun TvIncomingOverlay(
 }
 
 @Composable
-private fun TvActionPill(
+internal fun TvActionPill(
     label: String,
-    icon: ImageVector,
+    icon: ImageVector? = null,
     containerColor: Color,
     contentColor: Color,
     onClick: () -> Unit,
@@ -1124,8 +599,10 @@ private fun TvActionPill(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center,
         ) {
-            Icon(imageVector = icon, contentDescription = null, tint = contentColor, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(8.dp))
+            if (icon != null) {
+                Icon(imageVector = icon, contentDescription = null, tint = contentColor, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+            }
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelLarge,
@@ -1139,7 +616,50 @@ private fun TvActionPill(
 }
 
 @Composable
-private fun TvFocusableCard(
+internal fun TvToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onToggle: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    TvFocusableCard(
+        onClick = onToggle,
+        shape = RoundedCornerShape(20.dp),
+        containerColor = scheme.surfaceContainerLow,
+        focusedContainerColor = scheme.primaryContainer.copy(alpha = 0.45f),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = scheme.onSurface,
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant,
+                )
+            }
+            Switch(checked = checked, onCheckedChange = null)
+        }
+    }
+}
+
+/**
+ * Dinamik temaya göre renk değiştiren D-Pad odak (focus) kartı.
+ */
+@Composable
+internal fun TvFocusableCard(
     onClick: () -> Unit,
     shape: Shape,
     containerColor: Color,
@@ -1150,7 +670,7 @@ private fun TvFocusableCard(
     val scheme = MaterialTheme.colorScheme
     var focused by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(
-        targetValue = if (focused) 1.03f else 1f,
+        targetValue = if (focused) 1.025f else 1f,
         animationSpec = spring(dampingRatio = 0.75f, stiffness = 420f),
         label = "tvFocusScale",
     )
@@ -1158,12 +678,17 @@ private fun TvFocusableCard(
         targetValue = if (focused) focusedContainerColor else containerColor,
         label = "tvFocusBg",
     )
+    val borderColor by animateColorAsState(
+        targetValue = if (focused) scheme.primary else Color.Transparent,
+        label = "tvFocusBorder",
+    )
 
     Surface(
         shape = shape,
         color = bg,
-        border = if (focused) BorderStroke(2.5.dp, scheme.primary) else null,
-        tonalElevation = if (focused) 6.dp else 0.dp,
+        border = if (focused) BorderStroke(3.dp, borderColor) else null,
+        tonalElevation = if (focused) 8.dp else 0.dp,
+        shadowElevation = if (focused) 6.dp else 0.dp,
         modifier = modifier
             .scale(scale)
             .onFocusChanged { focused = it.isFocused }
@@ -1175,7 +700,7 @@ private fun TvFocusableCard(
 }
 
 @Composable
-private fun TvQrCode(
+internal fun TvQrCode(
     content: String,
     size: Dp,
     dotColor: Color,
