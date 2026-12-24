@@ -43,6 +43,10 @@ class AppSettings(context: Context) {
     var statsEnabled by mutableStateOf(prefs.getBoolean(KEY_STATS_ENABLED, false))
         private set
 
+    /** Telefonda TV arayüzünü test etmek için önizleme modu. */
+    var forceTvMode by mutableStateOf(prefs.getBoolean(KEY_FORCE_TV, false))
+        private set
+
     /** Ayarlar listesinde gösterilen kriptografik olarak sabitlenmiş güvenilir cihazlar. */
     var trustedDevices by mutableStateOf(formatTrustedLabels(TrustedKeyStore.listAll(appCtx)))
         private set
@@ -91,6 +95,11 @@ class AppSettings(context: Context) {
     fun updateStatsEnabled(value: Boolean) {
         statsEnabled = value
         prefs.edit().putBoolean(KEY_STATS_ENABLED, value).apply()
+    }
+
+    fun updateForceTvMode(value: Boolean) {
+        forceTvMode = value
+        prefs.edit().putBoolean(KEY_FORCE_TV, value).apply()
     }
 
     fun updateInstallerMode(value: Int) {
@@ -158,6 +167,7 @@ class AppSettings(context: Context) {
         private const val KEY_AUTO_ACCEPT = "auto_accept"
         private const val KEY_KEEP_ON = "keep_screen_on"
         private const val KEY_STATS_ENABLED = "stats_enabled"
+        private const val KEY_FORCE_TV = "force_tv_mode"
         private const val KEY_INSTALLER_MODE = "installer_mode"
         private const val KEY_BYPASS_BACKEND = "bypass_backend"
     }
