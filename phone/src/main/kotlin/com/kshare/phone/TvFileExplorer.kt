@@ -6,17 +6,22 @@ import android.net.Uri
 import android.os.Environment
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,6 +41,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.KeyboardArrowUp
@@ -63,6 +69,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.kshare.core.FileStore
 import java.io.File
@@ -73,6 +80,19 @@ import kotlinx.coroutines.withContext
 private enum class TvFileSort { Name, Date, Size }
 private enum class TvFileFilter { All, Media, Apk }
 private enum class TvExplorerPanel { None, Sort, Filter }
+private enum class TvDirNavAnim { Deeper, Up, Switch }
+
+private data class TvFileEntry(
+    val file: File,
+    val path: String,
+    val name: String,
+    val isDirectory: Boolean,
+    val size: Long,
+    val sizeText: String,
+    val lastModified: Long,
+    val uri: Uri,
+    val isApk: Boolean,
+)
 
 @Composable
 internal fun TvFileExplorerScreen(
@@ -86,21 +106,23 @@ internal fun TvFileExplorerScreen(
 
     val rootDir = remember { Environment.getExternalStorageDirectory() }
     val downloadDir = remember { Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS) }
-    val kshareDir = remember { File(downloadDir, "K-Share").apply { mkdirs() } }
+    val kshareDir = remember { File(downloadDir, "K-Share") }
 
     var currentDir by remember { mutableStateOf(kshareDir) }
+    var navAnim by remember { mutableStateOf(TvDirNavAnim.Switch) }
     var sortMode by remember { mutableStateOf(TvFileSort.Name) }
     var filterMode by remember { mutableStateOf(TvFileFilter.All) }
     var openPanel by remember { mutableStateOf(TvExplorerPanel.None) }
-    var entries by remember { mutableStateOf<List<File>>(emptyList()) }
+    var lastOpenPanel by remember { mutableStateOf(TvExplorerPanel.Sort) }
+    var entries by remember { mutableStateOf<List<TvFileEntry>>(emptyList()) }
+    var loadedDirPath by remember { mutableStateOf("") }
     var reloadTick by remember { mutableIntStateOf(0) }
-    val listState = rememberLazyListState()
 
+    val selectedUriSet = remember(selectedUris) { selectedUris.toHashSet() }
     val folderHistory = remember { mutableMapOf<String, Pair<Int, String?>>() }
     var pendingFocusPath by remember { mutableStateOf<String?>(null) }
     var pendingScrollIndex by remember { mutableIntStateOf(0) }
     var focusFirstAfterLoad by remember { mutableStateOf(false) }
-    // Klasör geçişinde sol Konumlar paneline anlık odak kaçışını engeller
     var lockLeftPanel by remember { mutableStateOf(false) }
 
     val locKShareFocus = remember { FocusRequester() }
@@ -108,13 +130,26 @@ internal fun TvFileExplorerScreen(
     val locStorageFocus = remember { FocusRequester() }
     val sendBoxFocus = remember { FocusRequester() }
     val upButtonFocus = remember { FocusRequester() }
-    val targetItemFocus = remember { FocusRequester() }
+    val sortButtonFocus = remember { FocusRequester() }
+    val panelFirstFocus = remember { FocusRequester() }
+    val dirFocusMap = remember { mutableMapOf<String, FocusRequester>() }
+    val dirRestoreFocusMap = remember { mutableMapOf<String, FocusRequester>() }
 
-    val canGoUp = currentDir.parentFile != null && currentDir.absolutePath != rootDir.absolutePath
+    val activeDirPath = currentDir.absolutePath
+    val activeListFocus = remember(activeDirPath) { dirFocusMap.getOrPut(activeDirPath) { FocusRequester() } }
+    val activeRestoreFocus = remember(activeDirPath) { dirRestoreFocusMap.getOrPut(activeDirPath) { FocusRequester() } }
 
-    fun navigateInto(dir: File) {
+    LaunchedEffect(openPanel) {
+        if (openPanel != TvExplorerPanel.None) lastOpenPanel = openPanel
+    }
+
+    val canGoUp = currentDir.parentFile != null && activeDirPath != rootDir.absolutePath
+    val hasActiveEntries = entries.isNotEmpty() && loadedDirPath == activeDirPath
+
+    fun navigateInto(dir: File, currentScrollIdx: Int) {
         lockLeftPanel = true
-        folderHistory[currentDir.absolutePath] = listState.firstVisibleItemIndex to dir.absolutePath
+        navAnim = TvDirNavAnim.Deeper
+        folderHistory[activeDirPath] = currentScrollIdx to dir.absolutePath
         pendingFocusPath = null
         pendingScrollIndex = 0
         focusFirstAfterLoad = true
@@ -124,6 +159,7 @@ internal fun TvFileExplorerScreen(
     fun navigateUp() {
         val parent = currentDir.parentFile ?: return
         lockLeftPanel = true
+        navAnim = TvDirNavAnim.Up
         val saved = folderHistory[parent.absolutePath]
         pendingScrollIndex = saved?.first ?: 0
         pendingFocusPath = saved?.second
@@ -132,6 +168,8 @@ internal fun TvFileExplorerScreen(
     }
 
     fun jumpToShortcut(dir: File) {
+        if (dir.absolutePath == activeDirPath) return
+        navAnim = TvDirNavAnim.Switch
         pendingFocusPath = null
         pendingScrollIndex = 0
         focusFirstAfterLoad = false
@@ -146,9 +184,12 @@ internal fun TvFileExplorerScreen(
         }
     }
 
-    LaunchedEffect(currentDir, sortMode, filterMode, reloadTick) {
+    // Tüm disk I/O işlemleri arka planda yapılır (kasma sıfır)
+    LaunchedEffect(activeDirPath, sortMode, filterMode, reloadTick) {
+        val dir = currentDir
         val loaded = withContext(Dispatchers.IO) {
-            val raw = currentDir.listFiles()
+            if (dir == kshareDir && !dir.exists()) dir.mkdirs()
+            val raw = dir.listFiles()
                 ?.filter { !it.name.startsWith(".") }
                 ?.filter { f ->
                     if (f.isDirectory) return@filter true
@@ -160,63 +201,61 @@ internal fun TvFileExplorerScreen(
                 }
                 .orEmpty()
 
-            val comparator = when (sortMode) {
-                TvFileSort.Name -> compareBy<File> { !it.isDirectory }.thenBy { it.name.lowercase() }
-                TvFileSort.Size -> compareBy<File> { !it.isDirectory }.thenByDescending { it.length() }
-                TvFileSort.Date -> compareBy<File> { !it.isDirectory }.thenByDescending { it.lastModified() }
+            val mapped = raw.map { f ->
+                val isDir = f.isDirectory
+                val len = if (isDir) 0L else f.length()
+                TvFileEntry(
+                    file = f,
+                    path = f.absolutePath,
+                    name = f.name,
+                    isDirectory = isDir,
+                    size = len,
+                    sizeText = if (isDir) "" else FileStore.sizeText(len),
+                    lastModified = f.lastModified(),
+                    uri = Uri.fromFile(f),
+                    isApk = !isDir && isInstallablePackage(f.name),
+                )
             }
-            raw.sortedWith(comparator)
+
+            val comparator = when (sortMode) {
+                TvFileSort.Name -> compareBy<TvFileEntry> { !it.isDirectory }.thenBy { it.name.lowercase() }
+                TvFileSort.Size -> compareBy<TvFileEntry> { !it.isDirectory }.thenByDescending { it.size }
+                TvFileSort.Date -> compareBy<TvFileEntry> { !it.isDirectory }.thenByDescending { it.lastModified }
+            }
+            mapped.sortedWith(comparator)
         }
         entries = loaded
-
-        if (loaded.isEmpty()) {
-            if (canGoUp && (focusFirstAfterLoad || lockLeftPanel)) {
-                delay(40)
-                runCatching { upButtonFocus.requestFocus() }
-            }
-            pendingFocusPath = null
-            focusFirstAfterLoad = false
-            lockLeftPanel = false
-        } else if (pendingFocusPath != null) {
-            val idx = loaded.indexOfFirst { it.absolutePath == pendingFocusPath }
-            if (idx >= 0) {
-                listState.scrollToItem(pendingScrollIndex.coerceIn(0, loaded.lastIndex))
-                delay(50)
-                runCatching { targetItemFocus.requestFocus() }
-            } else {
-                listState.scrollToItem(0)
-            }
-            pendingFocusPath = null
-            focusFirstAfterLoad = false
-            lockLeftPanel = false
-        } else if (focusFirstAfterLoad) {
-            listState.scrollToItem(0)
-            delay(50)
-            runCatching { targetItemFocus.requestFocus() }
-            focusFirstAfterLoad = false
-            lockLeftPanel = false
-        } else {
-            lockLeftPanel = false
-        }
+        loadedDirPath = activeDirPath
     }
 
     val siblingFiles = remember(entries) {
-        entries.filter { !it.isDirectory }.map { Uri.fromFile(it) to it.name }
+        entries.filter { !it.isDirectory }.map { it.uri to it.name }
+    }
+
+    val rightFromLocations = when {
+        hasActiveEntries -> activeListFocus
+        canGoUp -> upButtonFocus
+        else -> sortButtonFocus
+    }
+    val downFromTopBar = when {
+        openPanel != TvExplorerPanel.None -> panelFirstFocus
+        hasActiveEntries -> activeListFocus
+        else -> FocusRequester.Cancel
     }
 
     Row(
         modifier = Modifier.fillMaxSize(),
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        // Sol Sütun: Konumlar + Boşluğu Kendi İçinde Olan Bağımsız Gönder Kutusu (Tak diye oturmaz)
+        // Sol Sütun: Konumlar + Bağımsız Gönder Kutusu (sadece lockLeftPanel == true iken kilitlenir)
         Column(
             modifier = Modifier
                 .width(205.dp)
                 .fillMaxHeight()
-                .focusProperties {
-                    canFocus = !lockLeftPanel
-                    enter = { if (lockLeftPanel) FocusRequester.Cancel else FocusRequester.Default }
-                },
+                .then(
+                    if (lockLeftPanel) Modifier.focusProperties { canFocus = false }
+                    else Modifier,
+                ),
         ) {
             Surface(
                 shape = RoundedCornerShape(28.dp),
@@ -241,45 +280,47 @@ internal fun TvFileExplorerScreen(
 
                     TvFolderShortcutItem(
                         label = "K-Share",
-                        selected = currentDir == kshareDir,
+                        selected = activeDirPath == kshareDir.absolutePath,
                         modifier = Modifier
                             .focusRequester(locKShareFocus)
                             .focusProperties {
                                 up = FocusRequester.Cancel
                                 down = locDownloadFocus
+                                right = rightFromLocations
                             },
                         onClick = { jumpToShortcut(kshareDir) },
                     )
                     TvFolderShortcutItem(
                         label = tvUiTr("İndirilenler", "Downloads"),
-                        selected = currentDir == downloadDir,
+                        selected = activeDirPath == downloadDir.absolutePath,
                         modifier = Modifier
                             .focusRequester(locDownloadFocus)
                             .focusProperties {
                                 up = locKShareFocus
                                 down = locStorageFocus
+                                right = rightFromLocations
                             },
                         onClick = { jumpToShortcut(downloadDir) },
                     )
                     TvFolderShortcutItem(
                         label = tvUiTr("Depolama", "Storage"),
-                        selected = currentDir == rootDir,
+                        selected = activeDirPath == rootDir.absolutePath,
                         modifier = Modifier
                             .focusRequester(locStorageFocus)
                             .focusProperties {
                                 up = locDownloadFocus
                                 down = if (selectedUris.isNotEmpty()) sendBoxFocus else FocusRequester.Cancel
+                                right = rightFromLocations
                             },
                         onClick = { jumpToShortcut(rootDir) },
                     )
                 }
             }
 
-            // Üst boşluk AnimatedVisibility içinde -> tamamen pürüzsüz açılıp kapanır
             AnimatedVisibility(
                 visible = selectedUris.isNotEmpty(),
-                enter = expandVertically(spring(dampingRatio = 0.80f, stiffness = 340f)) + fadeIn(tween(180)),
-                exit = shrinkVertically(spring(dampingRatio = 0.84f, stiffness = 360f)) + fadeOut(tween(140)),
+                enter = expandVertically(spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 360f)) + fadeIn(tween(180)),
+                exit = shrinkVertically(spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 360f)) + fadeOut(tween(140)),
             ) {
                 Box(modifier = Modifier.padding(top = 12.dp)) {
                     Surface(
@@ -300,6 +341,7 @@ internal fun TvFileExplorerScreen(
                                     .focusProperties {
                                         up = locStorageFocus
                                         down = FocusRequester.Cancel
+                                        right = rightFromLocations
                                     },
                             )
                         }
@@ -308,7 +350,7 @@ internal fun TvFileExplorerScreen(
             }
         }
 
-        // Sağ Sütun: Genişleyen Üst Pill (Sort/Filter) + Dosya Listesi
+        // Sağ Sütun: Genişleyen Üst Pill (Sırala/Filtrele) + Animasyonlu Dosya Listesi
         Column(
             modifier = Modifier
                 .weight(1f)
@@ -339,11 +381,14 @@ internal fun TvFileExplorerScreen(
                                 onClick = { navigateUp() },
                                 modifier = Modifier
                                     .focusRequester(upButtonFocus)
-                                    .focusProperties { left = locKShareFocus },
+                                    .focusProperties {
+                                        left = locKShareFocus
+                                        down = downFromTopBar
+                                    },
                             )
                         }
                         Text(
-                            text = currentDir.absolutePath,
+                            text = activeDirPath,
                             style = MaterialTheme.typography.bodySmall,
                             color = scheme.onSurfaceVariant,
                             maxLines = 1,
@@ -357,7 +402,12 @@ internal fun TvFileExplorerScreen(
                             onClick = {
                                 openPanel = if (openPanel == TvExplorerPanel.Sort) TvExplorerPanel.None else TvExplorerPanel.Sort
                             },
-                            modifier = if (!canGoUp) Modifier.focusProperties { left = locKShareFocus } else Modifier,
+                            modifier = Modifier
+                                .focusRequester(sortButtonFocus)
+                                .focusProperties {
+                                    if (!canGoUp) left = locKShareFocus
+                                    down = downFromTopBar
+                                },
                         )
                         TvActionPill(
                             label = tvUiTr("Filtrele", "Filter"),
@@ -366,6 +416,7 @@ internal fun TvFileExplorerScreen(
                             onClick = {
                                 openPanel = if (openPanel == TvExplorerPanel.Filter) TvExplorerPanel.None else TvExplorerPanel.Filter
                             },
+                            modifier = Modifier.focusProperties { down = downFromTopBar },
                         )
                         TvActionPill(
                             label = tvUiTr("Yenile", "Refresh"),
@@ -373,189 +424,342 @@ internal fun TvFileExplorerScreen(
                             containerColor = scheme.secondaryContainer,
                             contentColor = scheme.onSecondaryContainer,
                             onClick = { reloadTick++ },
+                            modifier = Modifier.focusProperties { down = downFromTopBar },
                         )
                     }
 
-                    // Aşağı doğru M3 Expressive animasyonla açılan Sırala / Filtrele seçenekleri
+                    // Kapanırken içeriği lastOpenPanel ile korur -> asla tak diye kapanmaz
                     AnimatedVisibility(
                         visible = openPanel != TvExplorerPanel.None,
-                        enter = expandVertically(spring(dampingRatio = 0.78f, stiffness = 360f)) + fadeIn(tween(180)),
-                        exit = shrinkVertically(spring(dampingRatio = 0.84f, stiffness = 400f)) + fadeOut(tween(120)),
+                        enter = expandVertically(
+                            animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 360f),
+                            expandFrom = Alignment.Top,
+                        ) + fadeIn(tween(180)),
+                        exit = shrinkVertically(
+                            animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 380f),
+                            shrinkTowards = Alignment.Top,
+                        ) + fadeOut(tween(150)),
                     ) {
-                        Column(Modifier.padding(top = 10.dp)) {
-                            if (openPanel == TvExplorerPanel.Sort) {
-                                TvExpressiveSegmentBar(
-                                    labels = listOf(
-                                        tvUiTr("Ada göre", "Name"),
-                                        tvUiTr("Tarihe göre", "Date"),
-                                        tvUiTr("Boyuta göre", "Size"),
-                                    ),
-                                    selectedIndex = sortMode.ordinal,
-                                    leftFocus = locKShareFocus,
-                                    onSelect = { idx -> sortMode = TvFileSort.entries[idx] },
-                                )
-                            } else if (openPanel == TvExplorerPanel.Filter) {
-                                TvExpressiveSegmentBar(
-                                    labels = listOf(
-                                        tvUiTr("Tümü", "All"),
-                                        tvUiTr("Medya", "Media"),
-                                        "APK",
-                                    ),
-                                    selectedIndex = filterMode.ordinal,
-                                    leftFocus = locKShareFocus,
-                                    onSelect = { idx -> filterMode = TvFileFilter.entries[idx] },
-                                )
+                        Box(Modifier.padding(top = 10.dp)) {
+                            AnimatedContent(
+                                targetState = lastOpenPanel,
+                                transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(120)) },
+                                label = "explorerPanelContent",
+                            ) { panel ->
+                                if (panel == TvExplorerPanel.Sort) {
+                                    TvExpressiveSegmentBar(
+                                        labels = listOf(
+                                            tvUiTr("Ada göre", "Name"),
+                                            tvUiTr("Tarihe göre", "Date"),
+                                            tvUiTr("Boyuta göre", "Size"),
+                                        ),
+                                        selectedIndex = sortMode.ordinal,
+                                        firstFocus = panelFirstFocus,
+                                        leftFocus = locKShareFocus,
+                                        downFocus = if (hasActiveEntries) activeListFocus else FocusRequester.Cancel,
+                                        onSelect = { idx -> sortMode = TvFileSort.entries[idx] },
+                                    )
+                                } else {
+                                    TvExpressiveSegmentBar(
+                                        labels = listOf(
+                                            tvUiTr("Tümü", "All"),
+                                            tvUiTr("Medya", "Media"),
+                                            "APK",
+                                        ),
+                                        selectedIndex = filterMode.ordinal,
+                                        firstFocus = panelFirstFocus,
+                                        leftFocus = locKShareFocus,
+                                        downFocus = if (hasActiveEntries) activeListFocus else FocusRequester.Cancel,
+                                        onSelect = { idx -> filterMode = TvFileFilter.entries[idx] },
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
 
-            if (entries.isEmpty()) {
-                Surface(
-                    shape = RoundedCornerShape(24.dp),
-                    color = scheme.surfaceContainerLow,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Text(
-                            text = tvUiTr("Bu klasör boş veya filtreye uyan dosya yok.", "Folder is empty or no matching files."),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = scheme.onSurfaceVariant,
-                        )
+            // Klasör ve Konum geçişleri M3 Expressive animasyonlu
+            AnimatedContent(
+                targetState = activeDirPath,
+                transitionSpec = {
+                    val slideSpec = spring<IntOffset>(dampingRatio = 0.84f, stiffness = 380f)
+                    when (navAnim) {
+                        TvDirNavAnim.Deeper ->
+                            (slideInHorizontally(slideSpec) { it / 8 } + fadeIn(tween(200))) togetherWith
+                                (slideOutHorizontally(slideSpec) { -it / 8 } + fadeOut(tween(140)))
+                        TvDirNavAnim.Up ->
+                            (slideInHorizontally(slideSpec) { -it / 8 } + fadeIn(tween(200))) togetherWith
+                                (slideOutHorizontally(slideSpec) { it / 8 } + fadeOut(tween(140)))
+                        TvDirNavAnim.Switch ->
+                            (slideInVertically(slideSpec) { it / 12 } + fadeIn(tween(200))) togetherWith
+                                (slideOutVertically(slideSpec) { -it / 12 } + fadeOut(tween(140)))
+                    }
+                },
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                label = "tvDirTransition",
+            ) { dirPath ->
+                val listState = rememberLazyListState()
+                val dirEntries = if (dirPath == loadedDirPath) entries else emptyList()
+                val dirListFocus = remember(dirPath) { dirFocusMap.getOrPut(dirPath) { FocusRequester() } }
+                val dirRestoreFocus = remember(dirPath) { dirRestoreFocusMap.getOrPut(dirPath) { FocusRequester() } }
+
+                // Sırala veya Filtrele değişince her zaman listenin en başına sar
+                LaunchedEffect(sortMode, filterMode) {
+                    if (dirPath == activeDirPath) {
+                        listState.scrollToItem(0)
                     }
                 }
-            } else {
-                val morphSpring = spring<Dp>(dampingRatio = 0.72f, stiffness = 460f)
-                SheetScrollFadeBox(
-                    listState = listState,
-                    fadeColor = scheme.background,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    LazyColumn(
-                        state = listState,
-                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+
+                // Klasör yüklendiğinde odak yönetimi (boşsa Up'a, geri dönüldüyse eski öğeye, girildiyse başa)
+                LaunchedEffect(dirPath, loadedDirPath, entries) {
+                    if (dirPath != activeDirPath || loadedDirPath != dirPath) return@LaunchedEffect
+                    if (entries.isEmpty()) {
+                        if (canGoUp && (focusFirstAfterLoad || lockLeftPanel)) {
+                            delay(50)
+                            runCatching { upButtonFocus.requestFocus() }
+                        }
+                        pendingFocusPath = null
+                        focusFirstAfterLoad = false
+                        lockLeftPanel = false
+                    } else if (pendingFocusPath != null) {
+                        val idx = entries.indexOfFirst { it.path == pendingFocusPath }
+                        if (idx >= 0) {
+                            listState.scrollToItem(pendingScrollIndex.coerceIn(0, entries.lastIndex))
+                            delay(60)
+                            runCatching { dirRestoreFocus.requestFocus() }
+                        } else {
+                            listState.scrollToItem(0)
+                        }
+                        pendingFocusPath = null
+                        focusFirstAfterLoad = false
+                        lockLeftPanel = false
+                    } else if (focusFirstAfterLoad) {
+                        listState.scrollToItem(0)
+                        delay(60)
+                        runCatching { dirListFocus.requestFocus() }
+                        focusFirstAfterLoad = false
+                        lockLeftPanel = false
+                    } else {
+                        lockLeftPanel = false
+                    }
+                }
+
+                if (dirEntries.isEmpty() && loadedDirPath == dirPath) {
+                    Surface(
+                        shape = RoundedCornerShape(24.dp),
+                        color = scheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxSize(),
                     ) {
-                        itemsIndexed(entries, key = { _, f -> f.absolutePath }) { idx, file ->
-                            val uri = remember(file.absolutePath) { Uri.fromFile(file) }
-                            val isSelected = uri in selectedUris
-                            val prevSelected = idx > 0 && Uri.fromFile(entries[idx - 1]) in selectedUris
-                            val nextSelected = idx < entries.lastIndex && Uri.fromFile(entries[idx + 1]) in selectedUris
-
-                            val topR by animateDpAsState(
-                                targetValue = if (isSelected && prevSelected) 6.dp else 20.dp,
-                                animationSpec = morphSpring,
-                                label = "fmTopR",
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = tvUiTr("Bu klasör boş veya filtreye uyan dosya yok.", "Folder is empty or no matching files."),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = scheme.onSurfaceVariant,
                             )
-                            val botR by animateDpAsState(
-                                targetValue = if (isSelected && nextSelected) 6.dp else 20.dp,
-                                animationSpec = morphSpring,
-                                label = "fmBotR",
-                            )
-                            val bottomGap by animateDpAsState(
-                                targetValue = if (isSelected && nextSelected) 2.dp else 8.dp,
-                                animationSpec = morphSpring,
-                                label = "fmGap",
-                            )
-                            val cardShape = RoundedCornerShape(
-                                topStart = topR.coerceAtLeast(0.dp),
-                                topEnd = topR.coerceAtLeast(0.dp),
-                                bottomStart = botR.coerceAtLeast(0.dp),
-                                bottomEnd = botR.coerceAtLeast(0.dp),
-                            )
-                            val isApk = !file.isDirectory && isInstallablePackage(file.name)
+                        }
+                    }
+                } else {
+                    val morphSpring = spring<Dp>(dampingRatio = 0.72f, stiffness = 460f)
+                    val firstVisIdx = listState.firstVisibleItemIndex.coerceIn(0, (dirEntries.size - 1).coerceAtLeast(0))
 
-                            val visibleRow = (idx - listState.firstVisibleItemIndex).coerceAtLeast(0)
-                            val nearestLeftFocus = when {
-                                visibleRow == 0 -> locKShareFocus
-                                visibleRow == 1 -> locDownloadFocus
-                                visibleRow == 2 -> locStorageFocus
-                                selectedUris.isNotEmpty() -> sendBoxFocus
-                                else -> locStorageFocus
-                            }
+                    SheetScrollFadeBox(
+                        listState = listState,
+                        fadeColor = scheme.background,
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
+                        LazyColumn(
+                            state = listState,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                        ) {
+                            itemsIndexed(dirEntries, key = { _, item -> item.path }) { idx, item ->
+                                val isSelected = item.uri in selectedUriSet
+                                val prevSelected = idx > 0 && dirEntries[idx - 1].uri in selectedUriSet
+                                val nextSelected = idx < dirEntries.lastIndex && dirEntries[idx + 1].uri in selectedUriSet
 
-                            val isTargetItem = (pendingFocusPath != null && file.absolutePath == pendingFocusPath) ||
-                                (pendingFocusPath == null && idx == 0)
+                                val topR by animateDpAsState(
+                                    targetValue = if (isSelected && prevSelected) 6.dp else 20.dp,
+                                    animationSpec = morphSpring,
+                                    label = "fmTopR",
+                                )
+                                val botR by animateDpAsState(
+                                    targetValue = if (isSelected && nextSelected) 6.dp else 20.dp,
+                                    animationSpec = morphSpring,
+                                    label = "fmBotR",
+                                )
+                                val bottomGap by animateDpAsState(
+                                    targetValue = if (isSelected && nextSelected) 2.dp else 8.dp,
+                                    animationSpec = morphSpring,
+                                    label = "fmGap",
+                                )
+                                val cardShape = RoundedCornerShape(
+                                    topStart = topR.coerceAtLeast(0.dp),
+                                    topEnd = topR.coerceAtLeast(0.dp),
+                                    bottomStart = botR.coerceAtLeast(0.dp),
+                                    bottomEnd = botR.coerceAtLeast(0.dp),
+                                )
 
-                            // Tek katmanlı simetrik satır (iç içe çift kart hatası yok)
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(bottom = bottomGap.coerceAtLeast(0.dp)),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                TvFocusableCard(
-                                    onClick = {
-                                        if (file.isDirectory) navigateInto(file) else onToggleSelect(uri)
-                                    },
-                                    shape = cardShape,
-                                    containerColor = if (isSelected) scheme.primaryContainer.copy(alpha = 0.65f) else scheme.surfaceContainerLow,
-                                    focusedContainerColor = scheme.primaryContainer,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .then(if (isTargetItem) Modifier.focusRequester(targetItemFocus) else Modifier)
-                                        .focusProperties { left = nearestLeftFocus },
-                                ) { focused ->
-                                    val tint = if (focused || isSelected) scheme.onPrimaryContainer else scheme.onSurface
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                    ) {
-                                        if (isSelected) {
-                                            Icon(Icons.Filled.Check, contentDescription = null, tint = scheme.primary, modifier = Modifier.size(20.dp))
-                                        } else {
-                                            TvFolderGlyph(20.dp, tint)
-                                        }
-                                        Column(Modifier.weight(1f)) {
-                                            Text(
-                                                text = file.name,
-                                                style = MaterialTheme.typography.titleSmall,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = tint,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                            Text(
-                                                text = if (file.isDirectory) {
-                                                    tvUiTr("Klasör", "Folder")
-                                                } else {
-                                                    FileStore.sizeText(file.length()) +
-                                                        if (isSelected) tvUiTr(" · Seçildi", " · Selected") else ""
-                                                },
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = tint.copy(alpha = 0.78f),
-                                            )
-                                        }
-                                    }
+                                val visibleRow = (idx - listState.firstVisibleItemIndex).coerceAtLeast(0)
+                                val nearestLeftFocus = when {
+                                    visibleRow == 0 -> locKShareFocus
+                                    visibleRow == 1 -> locDownloadFocus
+                                    visibleRow == 2 -> locStorageFocus
+                                    selectedUris.isNotEmpty() -> sendBoxFocus
+                                    else -> locStorageFocus
                                 }
 
-                                if (!file.isDirectory) {
-                                    TvActionPill(
-                                        label = if (isApk) tvUiTr("Kur", "Install") else tvUiTr("Aç", "Open"),
-                                        icon = Icons.Filled.PlayArrow,
-                                        containerColor = scheme.primaryContainer,
-                                        contentColor = scheme.onPrimaryContainer,
-                                        onClick = { onOpenFile(uri, file.name, siblingFiles) },
+                                val isRestoreTarget = pendingFocusPath != null && item.path == pendingFocusPath
+                                val itemFocusMod = Modifier
+                                    .then(if (idx == firstVisIdx) Modifier.focusRequester(dirListFocus) else Modifier)
+                                    .then(if (isRestoreTarget) Modifier.focusRequester(dirRestoreFocus) else Modifier)
+                                    .focusProperties { left = nearestLeftFocus }
+
+                                val itemAnimMod = Modifier
+                                    .animateItem(
+                                        fadeInSpec = tween(220),
+                                        fadeOutSpec = tween(160),
+                                        placementSpec = spring(dampingRatio = 0.76f, stiffness = 340f),
                                     )
-                                    TvActionPill(
-                                        label = tvUiTr("Sil", "Delete"),
-                                        icon = Icons.Filled.Delete,
-                                        containerColor = scheme.errorContainer,
-                                        contentColor = scheme.onErrorContainer,
-                                        onClick = {
-                                            if (runCatching { file.delete() }.getOrDefault(false)) {
-                                                reloadTick++
-                                            } else {
-                                                Toast.makeText(ctx, tvUiTr("Silinemedi", "Could not delete"), Toast.LENGTH_SHORT).show()
+                                    .fillMaxWidth()
+                                    .padding(bottom = bottomGap.coerceAtLeast(0.dp))
+
+                                if (item.isDirectory) {
+                                    // Klasör: Tek parça simetrik kart
+                                    TvFocusableCard(
+                                        onClick = { navigateInto(item.file, listState.firstVisibleItemIndex) },
+                                        shape = cardShape,
+                                        containerColor = scheme.surfaceContainerLow,
+                                        focusedContainerColor = scheme.primaryContainer,
+                                        modifier = itemAnimMod.then(itemFocusMod),
+                                    ) { focused ->
+                                        val tint = if (focused) scheme.onPrimaryContainer else scheme.onSurface
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        ) {
+                                            TvFolderGlyph(20.dp, tint)
+                                            Column(Modifier.weight(1f)) {
+                                                Text(
+                                                    text = item.name,
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = tint,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                                Text(
+                                                    text = tvUiTr("Klasör", "Folder"),
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = tint.copy(alpha = 0.76f),
+                                                )
                                             }
-                                        },
-                                    )
+                                        }
+                                    }
+                                } else {
+                                    // Dosya: Tek pill içinde dosya alanı + yuvarlak yazısız Aç/Kur ve Sil butonları
+                                    Surface(
+                                        shape = cardShape,
+                                        color = if (isSelected) scheme.primaryContainer.copy(alpha = 0.62f) else scheme.surfaceContainerLow,
+                                        modifier = itemAnimMod,
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            TvFocusableCard(
+                                                onClick = { onToggleSelect(item.uri) },
+                                                shape = RoundedCornerShape(14.dp),
+                                                containerColor = Color.Transparent,
+                                                focusedContainerColor = scheme.primaryContainer,
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .then(itemFocusMod),
+                                            ) { focused ->
+                                                val tint = if (focused || isSelected) scheme.onPrimaryContainer else scheme.onSurface
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                                ) {
+                                                    if (isSelected) {
+                                                        Icon(Icons.Filled.Check, contentDescription = null, tint = scheme.primary, modifier = Modifier.size(20.dp))
+                                                    } else {
+                                                        TvFolderGlyph(20.dp, tint)
+                                                    }
+                                                    Column(Modifier.weight(1f)) {
+                                                        Text(
+                                                            text = item.name,
+                                                            style = MaterialTheme.typography.titleSmall,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            color = tint,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                        )
+                                                        Text(
+                                                            text = item.sizeText +
+                                                                if (isSelected) tvUiTr(" · Seçildi", " · Selected") else "",
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            color = tint.copy(alpha = 0.76f),
+                                                        )
+                                                    }
+                                                }
+                                            }
+
+                                            // Yuvarlak yazısız Aç / Kur butonu
+                                            TvFocusableCard(
+                                                onClick = { onOpenFile(item.uri, item.name, siblingFiles) },
+                                                shape = CircleShape,
+                                                containerColor = scheme.primaryContainer,
+                                                focusedContainerColor = scheme.primary,
+                                                modifier = Modifier.size(40.dp),
+                                            ) { focused ->
+                                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                                    Icon(
+                                                        imageVector = if (item.isApk) Icons.Filled.Build else Icons.Filled.PlayArrow,
+                                                        contentDescription = null,
+                                                        tint = if (focused) scheme.onPrimary else scheme.onPrimaryContainer,
+                                                        modifier = Modifier.size(20.dp),
+                                                    )
+                                                }
+                                            }
+
+                                            // Yuvarlak yazısız Sil butonu
+                                            TvFocusableCard(
+                                                onClick = {
+                                                    if (runCatching { item.file.delete() }.getOrDefault(false)) {
+                                                        reloadTick++
+                                                    } else {
+                                                        Toast.makeText(ctx, tvUiTr("Silinemedi", "Could not delete"), Toast.LENGTH_SHORT).show()
+                                                    }
+                                                },
+                                                shape = CircleShape,
+                                                containerColor = scheme.errorContainer,
+                                                focusedContainerColor = scheme.error,
+                                                modifier = Modifier
+                                                    .size(40.dp)
+                                                    .focusProperties { right = FocusRequester.Cancel },
+                                            ) { focused ->
+                                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.Delete,
+                                                        contentDescription = null,
+                                                        tint = if (focused) scheme.onError else scheme.onErrorContainer,
+                                                        modifier = Modifier.size(19.dp),
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -570,15 +774,17 @@ internal fun TvFileExplorerScreen(
 private fun TvExpressiveSegmentBar(
     labels: List<String>,
     selectedIndex: Int,
+    firstFocus: FocusRequester,
     leftFocus: FocusRequester,
+    downFocus: FocusRequester,
     onSelect: (Int) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val shapeSpring = spring<Dp>(dampingRatio = 0.65f, stiffness = 420f)
+    val shapeSpring = spring<Dp>(dampingRatio = 0.72f, stiffness = 420f)
 
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         labels.forEachIndexed { index, label ->
             val selected = selectedIndex == index
@@ -614,7 +820,11 @@ private fun TvExpressiveSegmentBar(
                 modifier = Modifier
                     .weight(1f)
                     .height(40.dp)
-                    .then(if (index == 0) Modifier.focusProperties { left = leftFocus } else Modifier),
+                    .then(if (index == 0) Modifier.focusRequester(firstFocus) else Modifier)
+                    .focusProperties {
+                        if (index == 0) left = leftFocus
+                        down = downFocus
+                    },
             ) { focused ->
                 val fg by animateColorAsState(
                     targetValue = when {
@@ -632,15 +842,9 @@ private fun TvExpressiveSegmentBar(
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    AnimatedVisibility(
-                        visible = selected,
-                        enter = fadeIn(tween(180)) + expandHorizontally(),
-                        exit = fadeOut(tween(120)) + shrinkHorizontally(),
-                    ) {
-                        Row {
-                            Icon(Icons.Filled.Check, contentDescription = null, tint = fg, modifier = Modifier.size(15.dp))
-                            Spacer(Modifier.width(4.dp))
-                        }
+                    if (selected) {
+                        Icon(Icons.Filled.Check, contentDescription = null, tint = fg, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(5.dp))
                     }
                     Text(
                         text = label,
@@ -664,16 +868,11 @@ private fun TvFolderShortcutItem(
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val containerBg by animateColorAsState(
-        targetValue = if (selected) scheme.primaryContainer else Color.Transparent,
-        animationSpec = tween(220),
-        label = "locBg",
-    )
     TvFocusableCard(
         onClick = onClick,
         shape = CircleShape,
-        containerColor = containerBg,
-        focusedContainerColor = if (selected) scheme.primary else scheme.primaryContainer.copy(alpha = 0.65f),
+        containerColor = if (selected) scheme.primaryContainer else Color.Transparent,
+        focusedContainerColor = if (selected) scheme.primary else scheme.primaryContainer.copy(alpha = 0.72f),
         modifier = modifier.fillMaxWidth(),
     ) { focused ->
         val tint by animateColorAsState(
