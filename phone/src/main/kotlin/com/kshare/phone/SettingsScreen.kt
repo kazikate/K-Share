@@ -88,6 +88,7 @@ fun SettingsScreen(
     var showPrivilegeSheet by remember { mutableStateOf(false) }
     var showUpdateSheet by remember { mutableStateOf(false) }
     var showStatsSheet by remember { mutableStateOf(false) }
+    var autoUpdateCheck by remember { mutableStateOf(UpdatePrefs.isAutoCheckEnabled(ctx)) }
 
     var cacheBytes by remember { mutableLongStateOf(-1L) }
     LaunchedEffect(Unit) {
@@ -184,7 +185,7 @@ fun SettingsScreen(
                 }
                 item {
                     SwitchRow(
-                        pos = SegmentPos.Bottom,
+                        pos = SegmentPos.Middle,
                         iconContainer = scheme.tertiaryContainer,
                         iconContent = scheme.onTertiaryContainer,
                         customGlyph = { color -> ContrastGlyph(20.dp, color) },
@@ -192,6 +193,21 @@ fun SettingsScreen(
                         summary = stringResource(R.string.settings_amoled_black_summary),
                         checked = settings.amoledBlack,
                         onChange = settings::updateAmoledBlack,
+                    )
+                }
+                item {
+                    SwitchRow(
+                        pos = SegmentPos.Bottom,
+                        icon = Icons.Filled.Build,
+                        iconContainer = scheme.primaryContainer,
+                        iconContent = scheme.onPrimaryContainer,
+                        title = setTr("TV Arayüzü Önizleme", "TV UI Preview"),
+                        summary = setTr(
+                            "Android TV arayüzünü telefonda test et",
+                            "Preview Android TV interface on phone",
+                        ),
+                        checked = settings.forceTvMode,
+                        onChange = settings::updateForceTvMode,
                     )
                 }
 
@@ -414,8 +430,23 @@ fun SettingsScreen(
                         iconContainer = scheme.primaryContainer,
                         iconContent = scheme.onPrimaryContainer,
                         title = setTr("Güncellemeleri Denetle", "Check for Updates"),
-                        summary = setTr("Telefon ve Wear OS sürümünü kontrol et", "Check Phone & Wear OS updates"),
+                        summary = setTr("Uygulama ve Wear OS sürümünü kontrol et", "Check App & Wear OS updates"),
                         onClick = { showUpdateSheet = true },
+                    )
+                }
+                item {
+                    SwitchRow(
+                        pos = SegmentPos.Middle,
+                        icon = Icons.Filled.Notifications,
+                        iconContainer = scheme.secondaryContainer,
+                        iconContent = scheme.onSecondaryContainer,
+                        title = setTr("Otomatik Güncelleme Kontrolü", "Automatic Update Checks"),
+                        summary = setTr("Günde bir kez yeni sürüm bildirimi göster", "Check once a day for new releases"),
+                        checked = autoUpdateCheck,
+                        onChange = { enabled ->
+                            autoUpdateCheck = enabled
+                            UpdatePrefs.setAutoCheckEnabled(ctx, enabled)
+                        },
                     )
                 }
                 item {
