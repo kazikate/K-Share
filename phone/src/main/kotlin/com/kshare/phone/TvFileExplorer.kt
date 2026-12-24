@@ -3,6 +3,7 @@ package com.kshare.phone
 import android.net.Uri
 import android.os.Environment
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.layout.Arrangement
@@ -41,6 +42,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -60,7 +64,7 @@ internal fun TvFileExplorerScreen(
     selectedUris: List<Uri>,
     onToggleSelect: (Uri) -> Unit,
     onSendSelected: (List<Uri>) -> Unit,
-    onOpenFile: (Uri, String) -> Unit,
+    onOpenFile: (Uri, String, List<Pair<Uri, String>>) -> Unit,
 ) {
     val ctx = LocalContext.current
     val scheme = MaterialTheme.colorScheme
@@ -75,6 +79,13 @@ internal fun TvFileExplorerScreen(
     var entries by remember { mutableStateOf<List<File>>(emptyList()) }
     var reloadTick by remember { mutableIntStateOf(0) }
     val listState = rememberLazyListState()
+    val locationsFocus = remember { FocusRequester() }
+
+    val canGoUp = currentDir.parentFile != null && currentDir.absolutePath != rootDir.absolutePath
+    // Kumanda Geri tuşuyla da üst klasöre çık
+    BackHandler(enabled = canGoUp) {
+        currentDir.parentFile?.let { currentDir = it }
+    }
 
     LaunchedEffect(currentDir, sortMode, filterMode, reloadTick) {
         entries = withContext(Dispatchers.IO) {
@@ -98,6 +109,10 @@ internal fun TvFileExplorerScreen(
             raw.sortedWith(comparator)
         }
         listState.scrollToItem(0)
+    }
+
+    val siblingFiles = remember(entries) {
+        entries.filter { !it.isDirectory }.map { Uri.fromFile(it) to it.name }
     }
 
     Row(
@@ -129,6 +144,7 @@ internal fun TvFileExplorerScreen(
                 TvFolderShortcutItem(
                     label = "K-Share",
                     selected = currentDir == kshareDir,
+                    modifier = Modifier.focusRequester(locationsFocus),
                     onClick = { currentDir = kshareDir },
                 )
                 TvFolderShortcutItem(
@@ -157,7 +173,7 @@ internal fun TvFileExplorerScreen(
             }
         }
 
-        // Sağ Dosya Listesi + Üst Yol / Up / Yenile / Sırala / Filtrele
+        // Sağ Dosya Listesi
         Column(
             modifier = Modifier
                 .weight(1f)
@@ -176,13 +192,14 @@ internal fun TvFileExplorerScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    if (currentDir.parentFile != null && currentDir.absolutePath != rootDir.absolutePath) {
+                    if (canGoUp) {
                         TvActionPill(
                             label = tvUiTr("Yukarı", "Up"),
                             icon = Icons.Filled.KeyboardArrowUp,
                             containerColor = scheme.secondaryContainer,
                             contentColor = scheme.onSecondaryContainer,
                             onClick = { currentDir.parentFile?.let { currentDir = it } },
+                            modifier = Modifier.focusProperties { left = locationsFocus },
                         )
                     }
                     Text(
@@ -268,7 +285,6 @@ internal fun TvFileExplorerScreen(
                             val prevSelected = idx > 0 && Uri.fromFile(entries[idx - 1]) in selectedUris
                             val nextSelected = idx < entries.lastIndex && Uri.fromFile(entries[idx + 1]) in selectedUris
 
-                            // FileManager ters stack animasyonu: başta ayrı (20.dp), seçildikçe seçili komşularla birleşir (6.dp)
                             val topR by animateDpAsState(
                                 targetValue = if (isSelected && prevSelected) 6.dp else 20.dp,
                                 animationSpec = morphSpring,
@@ -313,7 +329,9 @@ internal fun TvFileExplorerScreen(
                                         shape = RoundedCornerShape(14.dp),
                                         containerColor = scheme.surfaceContainerHigh.copy(alpha = 0.5f),
                                         focusedContainerColor = scheme.primaryContainer,
-                                        modifier = Modifier.weight(1f),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .focusProperties { left = locationsFocus },
                                     ) { focused ->
                                         val tint = if (focused) scheme.onPrimaryContainer else scheme.onSurface
                                         Row(
@@ -355,7 +373,7 @@ internal fun TvFileExplorerScreen(
                                             icon = Icons.Filled.PlayArrow,
                                             containerColor = scheme.primaryContainer,
                                             contentColor = scheme.onPrimaryContainer,
-                                            onClick = { onOpenFile(uri, file.name) },
+                                            onClick = { onOpenFile(uri, file.name, siblingFiles) },
                                         )
                                         TvActionPill(
                                             label = tvUiTr("Sil", "Delete"),
@@ -386,6 +404,7 @@ private fun TvFolderShortcutItem(
     label: String,
     selected: Boolean,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
     TvFocusableCard(
@@ -393,7 +412,7 @@ private fun TvFolderShortcutItem(
         shape = CircleShape,
         containerColor = if (selected) scheme.primaryContainer else Color.Transparent,
         focusedContainerColor = if (selected) scheme.primary else scheme.primaryContainer.copy(alpha = 0.65f),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
     ) { focused ->
         val tint = when {
             focused && selected -> scheme.onPrimary
