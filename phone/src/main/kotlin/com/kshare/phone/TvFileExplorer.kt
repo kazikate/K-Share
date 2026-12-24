@@ -14,13 +14,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Icon
@@ -62,6 +61,7 @@ internal fun TvFileExplorerScreen(
     var currentDir by remember { mutableStateOf(kshareDir) }
     var entries by remember { mutableStateOf<List<File>>(emptyList()) }
     var reloadTick by remember { mutableIntStateOf(0) }
+    val listState = rememberLazyListState()
 
     LaunchedEffect(currentDir, reloadTick) {
         entries = withContext(Dispatchers.IO) {
@@ -70,21 +70,21 @@ internal fun TvFileExplorerScreen(
                 ?.sortedWith(compareBy<File> { !it.isDirectory }.thenBy { it.name.lowercase() })
                 .orEmpty()
         }
+        listState.scrollToItem(0)
     }
 
     Column(
         modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        // Üst Yol & Hızlı Kısayollar
         Surface(
             shape = RoundedCornerShape(24.dp),
             color = scheme.surfaceContainerLow,
             modifier = Modifier.fillMaxWidth(),
         ) {
             Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -103,7 +103,7 @@ internal fun TvFileExplorerScreen(
                     Column(Modifier.weight(1f)) {
                         Text(
                             text = tvUiTr("Dosya Gezgini", "File Explorer"),
-                            style = MaterialTheme.typography.titleLarge,
+                            style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             color = scheme.onSurface,
                         )
@@ -118,7 +118,7 @@ internal fun TvFileExplorerScreen(
                     if (selectedUris.isNotEmpty()) {
                         TvActionPill(
                             label = tvUiTr("Gönder (${selectedUris.size})", "Send (${selectedUris.size})"),
-                            icon = Icons.AutoMirrored.Filled.Send,
+                            customGlyph = { c -> TvSendGlyph(18.dp, c) },
                             containerColor = scheme.primary,
                             contentColor = scheme.onPrimary,
                             onClick = { onSendSelected(selectedUris) },
@@ -133,7 +133,6 @@ internal fun TvFileExplorerScreen(
                     )
                 }
 
-                // Hızlı Klasör Kısayolları
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TvActionPill(
                         label = "K-Share",
@@ -174,97 +173,98 @@ internal fun TvFileExplorerScreen(
                 }
             }
         } else {
-            LazyColumn(
+            SheetScrollFadeBox(
+                listState = listState,
+                fadeColor = scheme.background,
                 modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(bottom = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                items(entries, key = { it.absolutePath }) { file ->
-                    val uri = remember(file.absolutePath) { Uri.fromFile(file) }
-                    val isSelected = uri in selectedUris
-                    val isApk = !file.isDirectory && isInstallablePackage(file.name)
+                LazyColumn(
+                    state = listState,
+                    contentPadding = PaddingValues(vertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(entries, key = { it.absolutePath }) { file ->
+                        val uri = remember(file.absolutePath) { Uri.fromFile(file) }
+                        val isSelected = uri in selectedUris
+                        val isApk = !file.isDirectory && isInstallablePackage(file.name)
 
-                    Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = if (isSelected) scheme.primaryContainer.copy(alpha = 0.55f) else scheme.surfaceContainerLow,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = if (isSelected) scheme.primaryContainer.copy(alpha = 0.55f) else scheme.surfaceContainerLow,
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
-                            TvFocusableCard(
-                                onClick = {
-                                    if (file.isDirectory) {
-                                        currentDir = file
-                                    } else {
-                                        onToggleSelect(uri)
-                                    }
-                                },
-                                shape = RoundedCornerShape(14.dp),
-                                containerColor = scheme.surfaceContainerHigh.copy(alpha = 0.5f),
-                                focusedContainerColor = scheme.primaryContainer,
-                                modifier = Modifier.weight(1f),
-                            ) { focused ->
-                                val tint = if (focused) scheme.onPrimaryContainer else scheme.onSurface
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = if (isSelected) Icons.Filled.Check else Icons.Filled.List,
-                                        contentDescription = null,
-                                        tint = if (isSelected) scheme.primary else tint,
-                                        modifier = Modifier.size(20.dp),
-                                    )
-                                    Column(Modifier.weight(1f)) {
-                                        Text(
-                                            text = file.name,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = tint,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        Text(
-                                            text = if (file.isDirectory) {
-                                                tvUiTr("Klasör", "Folder")
-                                            } else {
-                                                FileStore.sizeText(file.length()) +
-                                                    if (isSelected) tvUiTr(" · Seçildi", " · Selected") else ""
-                                            },
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = tint.copy(alpha = 0.75f),
-                                        )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                TvFocusableCard(
+                                    onClick = {
+                                        if (file.isDirectory) currentDir = file else onToggleSelect(uri)
+                                    },
+                                    shape = RoundedCornerShape(14.dp),
+                                    containerColor = scheme.surfaceContainerHigh.copy(alpha = 0.5f),
+                                    focusedContainerColor = scheme.primaryContainer,
+                                    modifier = Modifier.weight(1f),
+                                ) { focused ->
+                                    val tint = if (focused) scheme.onPrimaryContainer else scheme.onSurface
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        if (isSelected) {
+                                            Icon(Icons.Filled.Check, contentDescription = null, tint = scheme.primary, modifier = Modifier.size(20.dp))
+                                        } else {
+                                            TvFolderGlyph(20.dp, tint)
+                                        }
+                                        Column(Modifier.weight(1f)) {
+                                            Text(
+                                                text = file.name,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = tint,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            Text(
+                                                text = if (file.isDirectory) {
+                                                    tvUiTr("Klasör", "Folder")
+                                                } else {
+                                                    FileStore.sizeText(file.length()) +
+                                                        if (isSelected) tvUiTr(" · Seçildi", " · Selected") else ""
+                                                },
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = tint.copy(alpha = 0.75f),
+                                            )
+                                        }
                                     }
                                 }
-                            }
 
-                            if (!file.isDirectory) {
-                                TvActionPill(
-                                    label = if (isApk) tvUiTr("Kur", "Install") else tvUiTr("Aç", "Open"),
-                                    icon = Icons.Filled.PlayArrow,
-                                    containerColor = scheme.primaryContainer,
-                                    contentColor = scheme.onPrimaryContainer,
-                                    onClick = { onOpenFile(uri, file.name) },
-                                )
-                                TvActionPill(
-                                    label = tvUiTr("Sil", "Delete"),
-                                    icon = Icons.Filled.Delete,
-                                    containerColor = scheme.errorContainer,
-                                    contentColor = scheme.onErrorContainer,
-                                    onClick = {
-                                        if (runCatching { file.delete() }.getOrDefault(false)) {
-                                            reloadTick++
-                                        } else {
-                                            Toast.makeText(ctx, tvUiTr("Silinemedi", "Could not delete"), Toast.LENGTH_SHORT).show()
-                                        }
-                                    },
-                                )
+                                if (!file.isDirectory) {
+                                    TvActionPill(
+                                        label = if (isApk) tvUiTr("Kur", "Install") else tvUiTr("Aç", "Open"),
+                                        icon = Icons.Filled.PlayArrow,
+                                        containerColor = scheme.primaryContainer,
+                                        contentColor = scheme.onPrimaryContainer,
+                                        onClick = { onOpenFile(uri, file.name) },
+                                    )
+                                    TvActionPill(
+                                        label = tvUiTr("Sil", "Delete"),
+                                        icon = Icons.Filled.Delete,
+                                        containerColor = scheme.errorContainer,
+                                        contentColor = scheme.onErrorContainer,
+                                        onClick = {
+                                            if (runCatching { file.delete() }.getOrDefault(false)) {
+                                                reloadTick++
+                                            } else {
+                                                Toast.makeText(ctx, tvUiTr("Silinemedi", "Could not delete"), Toast.LENGTH_SHORT).show()
+                                            }
+                                        },
+                                    )
+                                }
                             }
                         }
                     }
