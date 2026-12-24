@@ -33,7 +33,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -782,6 +781,7 @@ internal fun TvStackToggleRow(
     subtitle: String,
     checked: Boolean,
     highlightSubtitle: Boolean = false,
+    modifier: Modifier = Modifier,
     onToggle: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -812,7 +812,7 @@ internal fun TvStackToggleRow(
         containerColor = scheme.surfaceContainerLow,
         focusedContainerColor = scheme.primaryContainer.copy(alpha = 0.48f),
         onFocusState = { focused = it },
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
     ) {
         Row(
             modifier = Modifier
@@ -854,8 +854,7 @@ internal fun TvStackToggleRow(
 }
 
 /**
- * Akıllı yüksek kontrast odak halkalı M3 Expressive D-Pad kartı:
- * Primary renkli butonlarda onPrimary (parlak kontrast), Error butonlarda error, diğerlerinde primary çerçeve kullanır.
+ * Tek tıklamalı (.clickable zaten focusable içerir) ve akıllı yüksek kontrast halkalı M3 Expressive D-Pad kartı.
  */
 @Composable
 internal fun TvFocusableCard(
@@ -901,7 +900,6 @@ internal fun TvFocusableCard(
                 focused = it.isFocused
                 onFocusState?.invoke(it.isFocused)
             }
-            .focusable()
             .clickable(onClick = onClick),
     ) {
         content(focused)
