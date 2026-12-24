@@ -14,7 +14,7 @@ import kotlinx.coroutines.launch
 
 enum class Tab { Send, Receive, Files }
 
-/** Telefon ve saat uygulaması ortak kullanır. */
+/** Telefon, TV ve saat uygulaması ortak kullanır. */
 class KShareViewModel(app: Application) : AndroidViewModel(app) {
 
     private val prefs = app.getSharedPreferences("kshare", 0)
@@ -36,6 +36,7 @@ class KShareViewModel(app: Application) : AndroidViewModel(app) {
         parallelEnabled = _parallelEnabled.value
     }
     val state: StateFlow<ShareState> = engine.state
+    val lanListenEndpoint: StateFlow<LanListenEndpoint?> = engine.lanListenEndpoint
 
     private val _selected = MutableStateFlow<List<Uri>>(emptyList())
     val selected: StateFlow<List<Uri>> = _selected.asStateFlow()
@@ -91,6 +92,26 @@ class KShareViewModel(app: Application) : AndroidViewModel(app) {
         engine.clearTransfers()
         engine.startReceiving()
     }
+
+    /** TV veya doğrudan LAN QR paylaşımı için tek tıkla taranabilir kshare://pair adresi üretir. */
+    fun buildPairUri(): String? {
+        val ep = lanListenEndpoint.value ?: return null
+        return Uri.Builder()
+            .scheme("kshare")
+            .authority("pair")
+            .appendQueryParameter("ip", ep.ip)
+            .appendQueryParameter("port", ep.port.toString())
+            .appendQueryParameter("id", ep.deviceId)
+            .appendQueryParameter("name", _deviceName.value)
+            .build()
+            .toString()
+    }
+
+    fun registerDirectLanPeer(host: String, port: Int, deviceId: String, name: String): Peer =
+        engine.registerDirectLanPeer(host, port, deviceId, name)
+
+    fun sendDirectLan(host: String, port: Int, deviceId: String, name: String) =
+        engine.sendDirectLan(host, port, deviceId, name, _selected.value)
 
     fun sendTo(peer: Peer) = engine.sendTo(peer.id, _selected.value)
     fun accept() = engine.accept()
