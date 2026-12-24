@@ -69,6 +69,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -77,6 +78,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -111,9 +113,10 @@ internal fun TvReceiveScreen(
         modifier = Modifier.fillMaxSize(),
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
+        // Orta Alan: NavRail daralınca sadece burası genişler
         Column(
             modifier = Modifier
-                .weight(1.25f)
+                .weight(1f)
                 .fillMaxHeight(),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -326,12 +329,12 @@ internal fun TvReceiveScreen(
             }
         }
 
-        // Sağ Sütun: Hızlı Eşleşme QR Kartı (kshare://pair)
+        // Sağ Sütun: Sabit Genişlikli Quick Pair Kartı (NavRail daralınca genişlemez)
         Surface(
             shape = RoundedCornerShape(28.dp),
             color = scheme.surfaceContainerLow,
             modifier = Modifier
-                .weight(0.85f)
+                .width(304.dp)
                 .fillMaxHeight(),
         ) {
             Column(
@@ -417,7 +420,8 @@ internal fun TvReceiveScreen(
 
 /**
  * TV Gönder Ekranı:
- * Sol/Orta: Seçili dosya önizlemeleri ve aksiyonlar | Sağ: Kompakt, dönen Material çerçeveli cihaz keşif sahnesi
+ * Sol: Aksiyonlar + Seçili dosya önizlemeleri
+ * Sağ: Büyük yükleme göstergesi (148.dp) + 1/2/3/4/4+ dinamik M3 bölünmeli cihaz keşif alanı
  */
 @Composable
 internal fun TvSendScreen(
@@ -452,7 +456,7 @@ internal fun TvSendScreen(
             shape = RoundedCornerShape(28.dp),
             color = scheme.surfaceContainerLow,
             modifier = Modifier
-                .weight(1.1f)
+                .weight(1.05f)
                 .fillMaxHeight(),
         ) {
             Column(
@@ -556,7 +560,7 @@ internal fun TvSendScreen(
             }
         }
 
-        // Sağ Sütun: Kompakt Cihaz Keşif & Aktarım Sahnesi (Telefondaki gibi dönen çerçeveli büyük simge)
+        // Sağ Sütun: Dinamik Bölünmeli Cihaz Keşif & Aktarım Sahnesi
         Surface(
             shape = RoundedCornerShape(28.dp),
             color = scheme.surfaceContainerLow,
@@ -567,7 +571,7 @@ internal fun TvSendScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(18.dp),
+                    .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 if (state.error != null) {
@@ -585,18 +589,21 @@ internal fun TvSendScreen(
                     }
                 }
 
+                val stageKey = when {
+                    state.stage == Stage.Transferring || state.stage == Stage.Connecting -> "transfer"
+                    state.peers.isEmpty() -> "searching"
+                    state.peers.size <= 4 -> "grid_${state.peers.size}"
+                    else -> "list"
+                }
+
                 AnimatedContent(
-                    targetState = when {
-                        state.stage == Stage.Transferring || state.stage == Stage.Connecting -> "transfer"
-                        state.peers.isNotEmpty() -> "peers"
-                        else -> "searching"
-                    },
+                    targetState = stageKey,
                     transitionSpec = {
-                        (fadeIn(motion.defaultEffectsSpec()) + scaleIn(spring(dampingRatio = 0.72f, stiffness = 360f), initialScale = 0.72f)) togetherWith
-                            (fadeOut(motion.fastEffectsSpec()) + scaleOut(motion.fastSpatialSpec(), targetScale = 0.72f))
+                        (fadeIn(motion.defaultEffectsSpec()) + scaleIn(spring(dampingRatio = 0.74f, stiffness = 360f), initialScale = 0.86f)) togetherWith
+                            (fadeOut(motion.fastEffectsSpec()) + scaleOut(motion.fastSpatialSpec(), targetScale = 0.88f))
                     },
                     modifier = Modifier.weight(1f),
-                    label = "tvSendStage",
+                    label = "tvSendDynamicStage",
                 ) { mode ->
                     when (mode) {
                         "searching" -> {
@@ -606,10 +613,10 @@ internal fun TvSendScreen(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
                                 LoadingIndicator(
-                                    modifier = Modifier.size(104.dp),
+                                    modifier = Modifier.size(148.dp),
                                     color = scheme.primary,
                                 )
-                                Spacer(Modifier.height(16.dp))
+                                Spacer(Modifier.height(18.dp))
                                 Text(
                                     text = tvUiTr("Cihazlar aranıyor…", "Searching devices…"),
                                     style = MaterialTheme.typography.titleMedium,
@@ -682,7 +689,117 @@ internal fun TvSendScreen(
                             }
                         }
 
+                        "grid_1" -> {
+                            val p = state.peers.firstOrNull()
+                            if (p != null) {
+                                TvPeerCard(
+                                    peer = p,
+                                    horizontal = false,
+                                    badgeSize = 112.dp,
+                                    badgeShape = badgeShape,
+                                    spin = spin,
+                                    onClick = { if (selectedUris.isEmpty()) onPickFromExplorer() else onSendToPeer(p) },
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
+                        }
+
+                        "grid_2" -> {
+                            Column(
+                                modifier = Modifier.fillMaxSize(),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                state.peers.take(2).forEach { p ->
+                                    TvPeerCard(
+                                        peer = p,
+                                        horizontal = true,
+                                        badgeSize = 74.dp,
+                                        badgeShape = badgeShape,
+                                        spin = spin,
+                                        onClick = { if (selectedUris.isEmpty()) onPickFromExplorer() else onSendToPeer(p) },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .weight(1f),
+                                    )
+                                }
+                            }
+                        }
+
+                        "grid_3" -> {
+                            val list = state.peers.take(3)
+                            Column(
+                                modifier = Modifier.fillMaxSize(),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .weight(1f),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    list.take(2).forEach { p ->
+                                        TvPeerCard(
+                                            peer = p,
+                                            horizontal = false,
+                                            badgeSize = 62.dp,
+                                            badgeShape = badgeShape,
+                                            spin = spin,
+                                            onClick = { if (selectedUris.isEmpty()) onPickFromExplorer() else onSendToPeer(p) },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .fillMaxHeight(),
+                                        )
+                                    }
+                                }
+                                list.getOrNull(2)?.let { p ->
+                                    TvPeerCard(
+                                        peer = p,
+                                        horizontal = true,
+                                        badgeSize = 72.dp,
+                                        badgeShape = badgeShape,
+                                        spin = spin,
+                                        onClick = { if (selectedUris.isEmpty()) onPickFromExplorer() else onSendToPeer(p) },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .weight(1f),
+                                    )
+                                }
+                            }
+                        }
+
+                        "grid_4" -> {
+                            val list = state.peers.take(4)
+                            Column(
+                                modifier = Modifier.fillMaxSize(),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                listOf(list.take(2), list.drop(2)).forEach { rowPeers ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .weight(1f),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    ) {
+                                        rowPeers.forEach { p ->
+                                            TvPeerCard(
+                                                peer = p,
+                                                horizontal = false,
+                                                badgeSize = 58.dp,
+                                                badgeShape = badgeShape,
+                                                spin = spin,
+                                                onClick = { if (selectedUris.isEmpty()) onPickFromExplorer() else onSendToPeer(p) },
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .fillMaxHeight(),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         else -> {
+                            // 4'ten fazla cihaz -> Kenar yumuşatmalı kaydırılabilir liste
                             val listState = rememberLazyListState()
                             SheetScrollFadeBox(
                                 listState = listState,
@@ -691,67 +808,122 @@ internal fun TvSendScreen(
                             ) {
                                 LazyColumn(
                                     state = listState,
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
                                     modifier = Modifier.fillMaxSize(),
                                 ) {
-                                    items(state.peers, key = { it.id }) { peer ->
-                                        TvFocusableCard(
-                                            onClick = {
-                                                if (selectedUris.isEmpty()) onPickFromExplorer() else onSendToPeer(peer)
-                                            },
-                                            shape = RoundedCornerShape(26.dp),
-                                            containerColor = scheme.surfaceContainerHigh,
-                                            focusedContainerColor = scheme.primaryContainer,
+                                    items(state.peers, key = { it.id }) { p ->
+                                        TvPeerCard(
+                                            peer = p,
+                                            horizontal = true,
+                                            badgeSize = 54.dp,
+                                            badgeShape = badgeShape,
+                                            spin = spin,
+                                            onClick = { if (selectedUris.isEmpty()) onPickFromExplorer() else onSendToPeer(p) },
                                             modifier = Modifier.fillMaxWidth(),
-                                        ) { focused ->
-                                            val tint = if (focused) scheme.onPrimaryContainer else scheme.onSurface
-                                            Column(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(vertical = 18.dp, horizontal = 16.dp),
-                                                horizontalAlignment = Alignment.CenterHorizontally,
-                                                verticalArrangement = Arrangement.spacedBy(10.dp),
-                                            ) {
-                                                // Yavaşça dönen Material 3 çerçeve + büyük cihaz ikonu
-                                                Box(Modifier.size(88.dp), contentAlignment = Alignment.Center) {
-                                                    Box(
-                                                        Modifier
-                                                            .fillMaxSize()
-                                                            .graphicsLayer { rotationZ = spin }
-                                                            .clip(badgeShape)
-                                                            .background(
-                                                                if (focused) scheme.primary else scheme.primaryContainer,
-                                                            ),
-                                                    )
-                                                    val glyphTint = if (focused) scheme.onPrimary else scheme.onPrimaryContainer
-                                                    if (peer.isWatch) {
-                                                        TvWatchGlyph(40.dp, glyphTint)
-                                                    } else {
-                                                        TvPhoneGlyph(40.dp, glyphTint)
-                                                    }
-                                                }
-                                                Text(
-                                                    text = peer.name,
-                                                    style = MaterialTheme.typography.titleMedium,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = tint,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                )
-                                                Text(
-                                                    text = if (peer.isWatch) "Wear OS" else tvUiTr("Göndermek için tıkla", "Click to send"),
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = tint.copy(alpha = 0.78f),
-                                                )
-                                            }
-                                        }
+                                        )
                                     }
                                 }
                             }
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TvPeerCard(
+    peer: Peer,
+    horizontal: Boolean,
+    badgeSize: Dp,
+    badgeShape: Shape,
+    spin: Float,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    TvFocusableCard(
+        onClick = onClick,
+        shape = RoundedCornerShape(24.dp),
+        containerColor = scheme.surfaceContainerHigh,
+        focusedContainerColor = scheme.primaryContainer,
+        modifier = modifier,
+    ) { focused ->
+        val tint = if (focused) scheme.onPrimaryContainer else scheme.onSurface
+        val glyphTint = if (focused) scheme.onPrimary else scheme.onPrimaryContainer
+        val badgeBg = if (focused) scheme.primary else scheme.primaryContainer
+
+        if (horizontal) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Box(Modifier.size(badgeSize), contentAlignment = Alignment.Center) {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .graphicsLayer { rotationZ = spin }
+                            .clip(badgeShape)
+                            .background(badgeBg),
+                    )
+                    if (peer.isWatch) TvWatchGlyph(badgeSize * 0.46f, glyphTint)
+                    else TvPhoneGlyph(badgeSize * 0.46f, glyphTint)
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                        text = peer.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = tint,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = if (peer.isWatch) "Wear OS" else tvUiTr("Göndermek için tıkla", "Click to send"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = tint.copy(alpha = 0.78f),
+                    )
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Box(Modifier.size(badgeSize), contentAlignment = Alignment.Center) {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .graphicsLayer { rotationZ = spin }
+                            .clip(badgeShape)
+                            .background(badgeBg),
+                    )
+                    if (peer.isWatch) TvWatchGlyph(badgeSize * 0.46f, glyphTint)
+                    else TvPhoneGlyph(badgeSize * 0.46f, glyphTint)
+                }
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = peer.name,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = tint,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = if (peer.isWatch) "Wear OS" else tvUiTr("K-Share Cihazı", "K-Share Device"),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = tint.copy(alpha = 0.76f),
+                    maxLines = 1,
+                )
             }
         }
     }
@@ -850,9 +1022,6 @@ private fun TvSelectedFilePreviewRow(
     }
 }
 
-/**
- * Tam Ekran 3 Sütunlu TV Web / QR Ekranı (Geri butonu yok, kumanda Geri tuşu ile çıkılır; SHA-256 kartı destekli).
- */
 @Composable
 internal fun TvWebQrScreen(
     server: LocalWebServer,
@@ -894,7 +1063,6 @@ internal fun TvWebQrScreen(
             .padding(horizontal = 18.dp, vertical = 14.dp),
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        // 1. Sütun: Web QR + SHA-256 Kartı + Adres + Durdur
         Surface(
             shape = RoundedCornerShape(28.dp),
             color = scheme.surfaceContainerLow,
@@ -1031,7 +1199,6 @@ internal fun TvWebQrScreen(
             }
         }
 
-        // 2. Sütun (Orta): Web QR Ayarları (M3 Expressive Stack)
         Surface(
             shape = RoundedCornerShape(28.dp),
             color = scheme.surfaceContainerLow,
@@ -1106,7 +1273,6 @@ internal fun TvWebQrScreen(
             }
         }
 
-        // 3. Sütun (Sağ): Gelen Erişim İstekleri
         Surface(
             shape = RoundedCornerShape(28.dp),
             color = scheme.surfaceContainerLow,
