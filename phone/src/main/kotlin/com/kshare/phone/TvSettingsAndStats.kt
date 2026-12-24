@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalComposeUiApi::class)
 
 package com.kshare.phone
 
@@ -64,6 +64,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
@@ -111,6 +112,9 @@ internal fun TvSettingsScreen(
     var autoUpdate by remember { mutableStateOf(UpdatePrefs.isAutoCheckEnabled(ctx)) }
     var cacheBytes by remember { mutableLongStateOf(-1L) }
 
+    val tabFocusMap = remember { TvSettingsTab.entries.associateWith { FocusRequester() } }
+    val activeTabFocus = tabFocusMap[activeTab] ?: FocusRequester.Default
+
     LaunchedEffect(activeTab) {
         if (activeTab == TvSettingsTab.Transfer) {
             cacheBytes = KShareCacheManager.totalSizeBytes(ctx)
@@ -147,36 +151,41 @@ internal fun TvSettingsScreen(
                     label = tvUiTr("Görünüm", "Appearance"),
                     icon = Icons.Filled.Star,
                     selected = activeTab == TvSettingsTab.Appearance,
+                    modifier = Modifier.focusRequester(tabFocusMap.getValue(TvSettingsTab.Appearance)),
                     onClick = { activeTab = TvSettingsTab.Appearance },
                 )
                 TvSettingsTabItem(
                     label = tvUiTr("Aktarım", "Transfer"),
                     icon = Icons.Filled.Settings,
                     selected = activeTab == TvSettingsTab.Transfer,
+                    modifier = Modifier.focusRequester(tabFocusMap.getValue(TvSettingsTab.Transfer)),
                     onClick = { activeTab = TvSettingsTab.Transfer },
                 )
                 TvSettingsTabItem(
                     label = tvUiTr("Güvenlik", "Security"),
                     icon = Icons.Filled.Lock,
                     selected = activeTab == TvSettingsTab.Security,
+                    modifier = Modifier.focusRequester(tabFocusMap.getValue(TvSettingsTab.Security)),
                     onClick = { activeTab = TvSettingsTab.Security },
                 )
                 TvSettingsTabItem(
                     label = tvUiTr("Cihaz Kimliği", "Device Identity"),
                     icon = Icons.Filled.Edit,
                     selected = activeTab == TvSettingsTab.Identity,
+                    modifier = Modifier.focusRequester(tabFocusMap.getValue(TvSettingsTab.Identity)),
                     onClick = { activeTab = TvSettingsTab.Identity },
                 )
                 TvSettingsTabItem(
                     label = tvUiTr("Hakkında", "Updates & About"),
                     icon = Icons.Filled.Info,
                     selected = activeTab == TvSettingsTab.Updates,
+                    modifier = Modifier.focusRequester(tabFocusMap.getValue(TvSettingsTab.Updates)),
                     onClick = { activeTab = TvSettingsTab.Updates },
                 )
             }
         }
 
-        // Sağ Seçili Kategori İçeriği (Tekrarlayan başlık yok, M3 Expressive Stack)
+        // Sağ Seçili Kategori İçeriği (Sola basınca her zaman aktif ayar tabına gider)
         AnimatedContent(
             targetState = activeTab,
             transitionSpec = {
@@ -190,6 +199,7 @@ internal fun TvSettingsScreen(
             label = "tvSettingsTabSwitch",
         ) { tab ->
             val scrollState = rememberScrollState()
+            val leftToTab = Modifier.focusProperties { left = activeTabFocus }
             SheetScrollFadeBox(
                 scrollState = scrollState,
                 fadeColor = scheme.background,
@@ -226,6 +236,7 @@ internal fun TvSettingsScreen(
                                             stringResource(R.string.theme_dark),
                                         ),
                                         selectedIndex = settings.themeMode,
+                                        leftFocus = activeTabFocus,
                                         onSelect = settings::updateThemeMode,
                                     )
                                 }
@@ -237,6 +248,7 @@ internal fun TvSettingsScreen(
                                     title = stringResource(R.string.settings_dynamic_color),
                                     subtitle = stringResource(R.string.settings_dynamic_color_summary),
                                     checked = settings.dynamicColor,
+                                    modifier = leftToTab,
                                     onToggle = { settings.updateDynamicColor(!settings.dynamicColor) },
                                 )
                             }
@@ -246,6 +258,7 @@ internal fun TvSettingsScreen(
                                 title = stringResource(R.string.settings_amoled_black),
                                 subtitle = stringResource(R.string.settings_amoled_black_summary),
                                 checked = settings.amoledBlack,
+                                modifier = leftToTab,
                                 onToggle = { settings.updateAmoledBlack(!settings.amoledBlack) },
                             )
                         }
@@ -256,6 +269,7 @@ internal fun TvSettingsScreen(
                                 title = tvUiTr("Paralel LAN aktarımı", "Parallel LAN transfers"),
                                 subtitle = tvUiTr("3 TCP akışı ile maksimum Wi-Fi hızı", "Maximum Wi-Fi speed with 3 TCP streams"),
                                 checked = parallelEnabled,
+                                modifier = leftToTab,
                                 onToggle = { onParallelChange(!parallelEnabled) },
                             )
                             TvStackToggleRow(
@@ -263,6 +277,7 @@ internal fun TvSettingsScreen(
                                 title = stringResource(R.string.settings_keep_screen_on),
                                 subtitle = stringResource(R.string.settings_keep_screen_on_summary),
                                 checked = settings.keepScreenOn,
+                                modifier = leftToTab,
                                 onToggle = { settings.updateKeepScreenOn(!settings.keepScreenOn) },
                             )
                             TvStackToggleRow(
@@ -270,6 +285,7 @@ internal fun TvSettingsScreen(
                                 title = tvUiTr("Aktarım İstatistikleri", "Transfer Statistics"),
                                 subtitle = tvUiTr("Veri miktarı, hız ve başarı oranını kaydet", "Track data volume, speed & success rate"),
                                 checked = settings.statsEnabled,
+                                modifier = leftToTab,
                                 onToggle = { settings.updateStatsEnabled(!settings.statsEnabled) },
                             )
                             TvStackActionRow(
@@ -281,6 +297,7 @@ internal fun TvSettingsScreen(
                                     else -> "${FileStore.sizeText(cacheBytes)} · ${tvUiTr("Temizlemek için tıkla", "Click to clear")}"
                                 },
                                 icon = Icons.Filled.Delete,
+                                modifier = leftToTab,
                                 onClick = {
                                     scope.launch {
                                         val freed = KShareCacheManager.clearAll(ctx)
@@ -302,6 +319,7 @@ internal fun TvSettingsScreen(
                                 title = stringResource(R.string.settings_auto_accept),
                                 subtitle = stringResource(R.string.settings_auto_accept_summary),
                                 checked = settings.autoAccept,
+                                modifier = leftToTab,
                                 onToggle = { settings.updateAutoAccept(!settings.autoAccept) },
                             )
 
@@ -341,6 +359,7 @@ internal fun TvSettingsScreen(
                                                     containerColor = scheme.errorContainer,
                                                     contentColor = scheme.onErrorContainer,
                                                     onClick = { settings.removeTrustedDevice(label) },
+                                                    modifier = leftToTab,
                                                 )
                                             }
                                         }
@@ -374,14 +393,16 @@ internal fun TvSettingsScreen(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
-                                        modes.forEach { (mode, label) ->
+                                        modes.forEachIndexed { idx, (mode, label) ->
                                             val sel = settings.installerMode == mode
                                             TvActionPill(
                                                 label = label,
                                                 containerColor = if (sel) scheme.primary else scheme.surfaceContainerHigh,
                                                 contentColor = if (sel) scheme.onPrimary else scheme.onSurface,
                                                 onClick = { settings.updateInstallerMode(mode) },
-                                                modifier = Modifier.weight(1f),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .then(if (idx == 0) leftToTab else Modifier),
                                             )
                                         }
                                     }
@@ -398,6 +419,7 @@ internal fun TvSettingsScreen(
                                 title = tvUiTr("Sessiz Kurulum Yetkisi (Root / Shizuku)", "Silent Install Access (Root / Shizuku)"),
                                 subtitle = bypassSummary,
                                 icon = Icons.Filled.Build,
+                                modifier = leftToTab,
                                 onClick = onOpenPrivilegeSheet,
                             )
 
@@ -409,6 +431,7 @@ internal fun TvSettingsScreen(
                                     else R.string.settings_permissions_missing,
                                 ),
                                 icon = if (permissionsGranted) Icons.Filled.CheckCircle else Icons.Filled.Warning,
+                                modifier = leftToTab,
                                 onClick = { openAppDetails(ctx) },
                             )
                         }
@@ -419,6 +442,7 @@ internal fun TvSettingsScreen(
                                 title = stringResource(R.string.settings_device_name),
                                 subtitle = deviceName,
                                 icon = Icons.Filled.Edit,
+                                modifier = leftToTab,
                                 onClick = onEditName,
                             )
                         }
@@ -431,6 +455,7 @@ internal fun TvSettingsScreen(
                                 title = tvUiTr("Güncellemeleri Denetle", "Check for Updates"),
                                 subtitle = if (appVersion.isNotEmpty()) "v$appVersion · GitHub Releases" else "GitHub Releases",
                                 icon = Icons.Filled.Refresh,
+                                modifier = leftToTab,
                                 onClick = onCheckUpdates,
                             )
                             TvStackToggleRow(
@@ -438,6 +463,7 @@ internal fun TvSettingsScreen(
                                 title = tvUiTr("Otomatik Güncelleme Kontrolü", "Automatic Update Checks"),
                                 subtitle = tvUiTr("Günde bir kez yeni sürüm bildirimi göster", "Check once a day for new releases"),
                                 checked = autoUpdate,
+                                modifier = leftToTab,
                                 onToggle = {
                                     val next = !autoUpdate
                                     autoUpdate = next
@@ -450,7 +476,9 @@ internal fun TvSettingsScreen(
                                     shape = RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomStart = 24.dp, bottomEnd = 24.dp),
                                     containerColor = scheme.primaryContainer,
                                     focusedContainerColor = scheme.primary,
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .then(leftToTab),
                                 ) { focused ->
                                     val tint = if (focused) scheme.onPrimary else scheme.onPrimaryContainer
                                     Row(
@@ -558,6 +586,7 @@ private fun TvAboutHeroCard(versionName: String, versionCode: Long) {
 private fun TvExpressiveThemePicker(
     labels: List<String>,
     selectedIndex: Int,
+    leftFocus: FocusRequester,
     onSelect: (Int) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -600,7 +629,8 @@ private fun TvExpressiveThemePicker(
                 focusedContainerColor = if (selected) scheme.primary else scheme.primaryContainer,
                 modifier = Modifier
                     .weight(1f)
-                    .height(44.dp),
+                    .height(44.dp)
+                    .then(if (index == 0) Modifier.focusProperties { left = leftFocus } else Modifier),
             ) { focused ->
                 val fg = when {
                     selected -> scheme.onPrimary
@@ -644,6 +674,7 @@ private fun TvSettingsTabItem(
     icon: ImageVector,
     selected: Boolean,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
     TvFocusableCard(
@@ -651,7 +682,7 @@ private fun TvSettingsTabItem(
         shape = CircleShape,
         containerColor = if (selected) scheme.primaryContainer else Color.Transparent,
         focusedContainerColor = if (selected) scheme.primary else scheme.primaryContainer.copy(alpha = 0.65f),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
     ) { focused ->
         val tint = when {
             focused && selected -> scheme.onPrimary
@@ -685,6 +716,7 @@ private fun TvStackActionRow(
     title: String,
     subtitle: String,
     icon: ImageVector,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -714,7 +746,7 @@ private fun TvStackActionRow(
         containerColor = scheme.surfaceContainerLow,
         focusedContainerColor = scheme.primaryContainer.copy(alpha = 0.5f),
         onFocusState = { focused = it },
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
     ) {
         Row(
             modifier = Modifier
@@ -743,9 +775,6 @@ private fun TvStackActionRow(
     }
 }
 
-/**
- * TV için tam ekran, tek ekrana sığan Aktarım İstatistikleri (Uzadıkça rengi açılan sütunlar + yukarı D-Pad odağı).
- */
 @Composable
 internal fun TvStatsScreen(
     store: TransferStatsStore,
