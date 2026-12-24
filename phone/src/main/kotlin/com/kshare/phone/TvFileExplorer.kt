@@ -93,7 +93,7 @@ internal fun TvFileExplorerScreen(
                 ) {
                     if (currentDir.parentFile != null && currentDir.absolutePath != rootDir.absolutePath) {
                         TvActionPill(
-                            label = tvTr("Yukarı", "Up"),
+                            label = tvUiTr("Yukarı", "Up"),
                             icon = Icons.AutoMirrored.Filled.ArrowBack,
                             containerColor = scheme.secondaryContainer,
                             contentColor = scheme.onSecondaryContainer,
@@ -102,7 +102,7 @@ internal fun TvFileExplorerScreen(
                     }
                     Column(Modifier.weight(1f)) {
                         Text(
-                            text = tvTr("Dosya Gezgini", "File Explorer"),
+                            text = tvUiTr("Dosya Gezgini", "File Explorer"),
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
                             color = scheme.onSurface,
@@ -117,7 +117,7 @@ internal fun TvFileExplorerScreen(
                     }
                     if (selectedUris.isNotEmpty()) {
                         TvActionPill(
-                            label = tvTr("Gönder (${selectedUris.size})", "Send (${selectedUris.size})"),
+                            label = tvUiTr("Gönder (${selectedUris.size})", "Send (${selectedUris.size})"),
                             icon = Icons.AutoMirrored.Filled.Send,
                             containerColor = scheme.primary,
                             contentColor = scheme.onPrimary,
@@ -125,7 +125,7 @@ internal fun TvFileExplorerScreen(
                         )
                     }
                     TvActionPill(
-                        label = tvTr("Yenile", "Refresh"),
+                        label = tvUiTr("Yenile", "Refresh"),
                         icon = Icons.Filled.Refresh,
                         containerColor = scheme.secondaryContainer,
                         contentColor = scheme.onSecondaryContainer,
@@ -142,13 +142,13 @@ internal fun TvFileExplorerScreen(
                         onClick = { currentDir = kshareDir },
                     )
                     TvActionPill(
-                        label = tvTr("İndirilenler", "Downloads"),
+                        label = tvUiTr("İndirilenler", "Downloads"),
                         containerColor = if (currentDir == downloadDir) scheme.primaryContainer else scheme.surfaceContainerHigh,
                         contentColor = if (currentDir == downloadDir) scheme.onPrimaryContainer else scheme.onSurface,
                         onClick = { currentDir = downloadDir },
                     )
                     TvActionPill(
-                        label = tvTr("Dahili Depolama", "Internal Storage"),
+                        label = tvUiTr("Dahili Depolama", "Internal Storage"),
                         containerColor = if (currentDir == rootDir) scheme.primaryContainer else scheme.surfaceContainerHigh,
                         contentColor = if (currentDir == rootDir) scheme.onPrimaryContainer else scheme.onSurface,
                         onClick = { currentDir = rootDir },
@@ -167,7 +167,7 @@ internal fun TvFileExplorerScreen(
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Text(
-                        text = tvTr("Bu klasör boş veya erişim izni gerekiyor.", "Folder is empty or storage permission is needed."),
+                        text = tvUiTr("Bu klasör boş veya erişim izni gerekiyor.", "Folder is empty or storage permission is needed."),
                         style = MaterialTheme.typography.titleMedium,
                         color = scheme.onSurfaceVariant,
                     )
@@ -232,10 +232,10 @@ internal fun TvFileExplorerScreen(
                                         )
                                         Text(
                                             text = if (file.isDirectory) {
-                                                tvTr("Klasör", "Folder")
+                                                tvUiTr("Klasör", "Folder")
                                             } else {
                                                 FileStore.sizeText(file.length()) +
-                                                    if (isSelected) tvTr(" · Seçildi", " · Selected") else ""
+                                                    if (isSelected) tvUiTr(" · Seçildi", " · Selected") else ""
                                             },
                                             style = MaterialTheme.typography.bodySmall,
                                             color = tint.copy(alpha = 0.75f),
@@ -246,14 +246,14 @@ internal fun TvFileExplorerScreen(
 
                             if (!file.isDirectory) {
                                 TvActionPill(
-                                    label = if (isApk) tvTr("Kur", "Install") else tvTr("Aç", "Open"),
+                                    label = if (isApk) tvUiTr("Kur", "Install") else tvUiTr("Aç", "Open"),
                                     icon = Icons.Filled.PlayArrow,
                                     containerColor = scheme.primaryContainer,
                                     contentColor = scheme.onPrimaryContainer,
                                     onClick = { onOpenFile(uri, file.name) },
                                 )
                                 TvActionPill(
-                                    label = tvTr("Sil", "Delete"),
+                                    label = tvUiTr("Sil", "Delete"),
                                     icon = Icons.Filled.Delete,
                                     containerColor = scheme.errorContainer,
                                     contentColor = scheme.onErrorContainer,
@@ -261,7 +261,7 @@ internal fun TvFileExplorerScreen(
                                         if (runCatching { file.delete() }.getOrDefault(false)) {
                                             reloadTick++
                                         } else {
-                                            Toast.makeText(ctx, tvTr("Silinemedi", "Could not delete"), Toast.LENGTH_SHORT).show()
+                                            Toast.makeText(ctx, tvUiTr("Silinemedi", "Could not delete"), Toast.LENGTH_SHORT).show()
                                         }
                                     },
                                 )
