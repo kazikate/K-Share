@@ -1,5 +1,8 @@
 package com.kshare.wear
 
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
