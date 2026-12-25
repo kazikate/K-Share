@@ -556,7 +556,7 @@ private fun PeerBadge(
                     d -> Icon(Icons.Filled.Check, contentDescription = null, tint = onContainer, modifier = Modifier.size(size * 0.5f))
                     isWatch -> WatchGlyph(size * 0.78f, onContainer, container)
                     isTv -> TvGlyph(size * 0.62f, onContainer)
-                    else -> PhoneGlyph(size * 0.60f, onContainer)
+                    else -> PhoneGlyph(size * 0.72f, onContainer, container)
                 }
             }
         }
@@ -656,24 +656,39 @@ private fun WatchGlyph(glyphSize: Dp, color: Color, bg: Color) {
 }
 
 @Composable
-internal fun PhoneGlyph(glyphSize: Dp, color: Color) {
+internal fun PhoneGlyph(glyphSize: Dp, color: Color, bg: Color) {
     Canvas(Modifier.size(glyphSize)) {
-        val w = size.width
-        val h = size.height
-        val sw = w * 0.095f
-        drawRoundRect(
-            color = color,
-            topLeft = Offset(w * 0.24f, h * 0.08f),
-            size = Size(w * 0.52f, h * 0.84f),
-            cornerRadius = CornerRadius(w * 0.14f, w * 0.14f),
-            style = Stroke(width = sw),
+        val s = size.minDimension
+        val bodyH = s * 0.90f
+        val bodyW = bodyH * 0.52f
+        val left = (size.width - bodyW) / 2f
+        val top = (size.height - bodyH) / 2f
+        val bodyRadius = CornerRadius(bodyW * 0.20f)
+
+        val bodyBrush = Brush.verticalGradient(
+            0f to color,
+            0.48f to color.copy(alpha = 0.86f).compositeOver(bg),
+            1f to color.copy(alpha = 0.42f).compositeOver(bg),
+            startY = top,
+            endY = top + bodyH,
         )
-        drawLine(
-            color = color,
-            start = Offset(w * 0.42f, h * 0.80f),
-            end = Offset(w * 0.58f, h * 0.80f),
-            strokeWidth = sw,
-            cap = StrokeCap.Round,
+        drawRoundRect(
+            brush = bodyBrush,
+            topLeft = Offset(left, top),
+            size = Size(bodyW, bodyH),
+            cornerRadius = bodyRadius,
+        )
+
+        val visorW = bodyW * 0.80f
+        val visorH = bodyH * 0.165f
+        val visorLeft = left + (bodyW - visorW) / 2f
+        val visorTop = top + bodyH * 0.105f
+        val visorColor = color.copy(alpha = 0.18f).compositeOver(bg)
+        drawRoundRect(
+            color = visorColor,
+            topLeft = Offset(visorLeft, visorTop),
+            size = Size(visorW, visorH),
+            cornerRadius = CornerRadius(visorH / 2f),
         )
     }
 }
