@@ -720,24 +720,14 @@ private fun TvStackActionRow(
     onClick: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val morphSpring = spring<Dp>(dampingRatio = 0.72f, stiffness = 460f)
-    var focused by remember { mutableStateOf(false) }
-
-    val topR by animateDpAsState(
-        targetValue = if (focused || pos == SegmentPos.Single || pos == SegmentPos.Top) 24.dp else 6.dp,
-        animationSpec = morphSpring,
-        label = "tvActTopR",
-    )
-    val botR by animateDpAsState(
-        targetValue = if (focused || pos == SegmentPos.Single || pos == SegmentPos.Bottom) 24.dp else 6.dp,
-        animationSpec = morphSpring,
-        label = "tvActBotR",
-    )
+    // Köşeler yalnızca segment konumuna göre belirlenir; odaklanma köşeleri bozmaz
+    val topR = if (pos == SegmentPos.Single || pos == SegmentPos.Top) 24.dp else 6.dp
+    val botR = if (pos == SegmentPos.Single || pos == SegmentPos.Bottom) 24.dp else 6.dp
     val shape = RoundedCornerShape(
-        topStart = topR.coerceAtLeast(0.dp),
-        topEnd = topR.coerceAtLeast(0.dp),
-        bottomStart = botR.coerceAtLeast(0.dp),
-        bottomEnd = botR.coerceAtLeast(0.dp),
+        topStart = topR,
+        topEnd = topR,
+        bottomStart = botR,
+        bottomEnd = botR,
     )
 
     TvFocusableCard(
@@ -745,7 +735,6 @@ private fun TvStackActionRow(
         shape = shape,
         containerColor = scheme.surfaceContainerLow,
         focusedContainerColor = scheme.primaryContainer.copy(alpha = 0.5f),
-        onFocusState = { focused = it },
         modifier = modifier.fillMaxWidth(),
     ) {
         Row(
