@@ -95,6 +95,7 @@ class MainActivity : ComponentActivity() {
                 if (appVersion.isNotEmpty()) {
                     AutoUpdateCheckHost(
                         currentVersion = appVersion,
+                        isTv = isTv,
                         onSendWearApk = { uri ->
                             vm.setSelected(listOf(uri))
                             vm.setTab(Tab.Send)
