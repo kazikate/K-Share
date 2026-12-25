@@ -1,8 +1,10 @@
 package com.kshare.core
 
+import android.app.Activity
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageInstaller
@@ -12,7 +14,11 @@ import android.graphics.Canvas
 import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
+import android.view.WindowManager
 import androidx.core.content.ContextCompat
 import androidx.core.content.pm.PackageInfoCompat
 import java.io.File
@@ -20,7 +26,9 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.lang.ref.WeakReference
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.ZipFile
 import kotlin.math.abs
 import kotlinx.coroutines.Dispatchers
@@ -67,6 +75,7 @@ object ApkInstaller {
     private const val MAX_INSPECT_BASE_BYTES = 512L * 1024L * 1024L
     private const val MAX_ARCHIVE_ENTRIES = 512
     private const val MAX_SPLIT_ENTRIES = 64
+    private const val PROGRESS_THROTTLE_MS = 80L
 
     private val ABI_TOKENS = listOf("arm64_v8a", "armeabi_v7a", "armeabi", "x86_64", "x86")
     private val DPI_MAP = mapOf(
@@ -192,26 +201,83 @@ object ApkInstaller {
     ): () -> Unit {
         val app = ctx.applicationContext
         val installer = app.packageManager.packageInstaller
+        val activityRef = WeakReference(ctx.findActivity())
+        val mainHandler = Handler(Looper.getMainLooper())
+
         var sessionId = -1
         var receiver: BroadcastReceiver? = null
-        var finished = false
+        var sessionCallback: PackageInstaller.SessionCallback? = null
+        var addedKeepScreenOn = false
+        val finished = AtomicBoolean(false)
+        val committed = AtomicBoolean(false)
+        var lastProgressPostMs = 0L
 
-        fun unregister() {
-            val r = receiver ?: return
-            receiver = null
-            runCatching { app.unregisterReceiver(r) }
+        fun postProgress(value: Float?, force: Boolean = false) {
+            if (finished.get()) return
+            val now = SystemClock.uptimeMillis()
+            if (!force && value != null && now - lastProgressPostMs < PROGRESS_THROTTLE_MS) return
+            lastProgressPostMs = now
+            mainHandler.post {
+                if (!finished.get()) onProgress(value)
+            }
+        }
+
+        fun setKeepScreenOn(enable: Boolean) {
+            mainHandler.post {
+                val act = activityRef.get() ?: return@post
+                if (act.isFinishing || act.isDestroyed) return@post
+                if (enable) {
+                    val alreadyOn = (act.window.attributes.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) != 0
+                    if (!alreadyOn) {
+                        act.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                        addedKeepScreenOn = true
+                    }
+                } else if (addedKeepScreenOn) {
+                    act.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    addedKeepScreenOn = false
+                }
+            }
+        }
+
+        fun cleanupResources() {
+            setKeepScreenOn(false)
+            receiver?.let { r ->
+                receiver = null
+                runCatching { app.unregisterReceiver(r) }
+            }
+            sessionCallback?.let { cb ->
+                sessionCallback = null
+                runCatching { installer.unregisterSessionCallback(cb) }
+            }
         }
 
         fun finish(res: InstallResult) {
-            if (finished) return
-            finished = true
-            unregister()
-            onResult(res)
+            if (!finished.compareAndSet(false, true)) return
+            cleanupResources()
+            mainHandler.post { onResult(res) }
         }
 
         try {
+            setKeepScreenOn(true)
+
+            val expectedSize = withContext(Dispatchers.IO) {
+                if (parsed.selectedEntries.isEmpty()) {
+                    parsed.localFile.length().coerceAtLeast(0L)
+                } else {
+                    ZipFile(parsed.localFile).use { zip ->
+                        parsed.selectedEntries.take(MAX_SPLIT_ENTRIES)
+                            .mapNotNull { zip.getEntry(it) }
+                            .sumOf { it.size.coerceAtLeast(0L) }
+                    }
+                }
+            }
+
             val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
                 setAppPackageName(parsed.packageName)
+                if (expectedSize in 1L..MAX_PACKAGE_BYTES) {
+                    setSize(expectedSize)
+                }
+                setInstallReason(PackageManager.INSTALL_REASON_USER)
                 if (Build.VERSION.SDK_INT >= 31) {
                     setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
                 }
@@ -225,7 +291,7 @@ object ApkInstaller {
                     val msg = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
                     when (status) {
                         PackageInstaller.STATUS_PENDING_USER_ACTION -> {
-                            onProgress(null)
+                            postProgress(null, force = true)
                             val confirm = if (Build.VERSION.SDK_INT >= 33) {
                                 intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
                             } else {
@@ -233,9 +299,21 @@ object ApkInstaller {
                                 intent.getParcelableExtra(Intent.EXTRA_INTENT)
                             }
                             if (confirm != null) {
-                                confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                runCatching { app.startActivity(confirm) }
-                                    .onFailure { finish(InstallResult.Error(tr(app, "Onay ekranı açılamadı", "Could not open confirmation"))) }
+                                mainHandler.post {
+                                    val act = activityRef.get()?.takeIf { !it.isFinishing && !it.isDestroyed }
+                                    val launched = if (act != null) {
+                                        runCatching { act.startActivity(confirm) }.isSuccess
+                                    } else {
+                                        false
+                                    }
+                                    if (!launched) {
+                                        confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        runCatching { app.startActivity(confirm) }
+                                            .onFailure {
+                                                finish(InstallResult.Error(tr(app, "Onay ekranı açılamadı", "Could not open confirmation")))
+                                            }
+                                    }
+                                }
                             } else {
                                 finish(InstallResult.Error(tr(app, "Onay ekranı açılamadı", "Could not open confirmation")))
                             }
@@ -249,6 +327,36 @@ object ApkInstaller {
             receiver = rx
             ContextCompat.registerReceiver(app, rx, IntentFilter(action), ContextCompat.RECEIVER_NOT_EXPORTED)
 
+            val cb = object : PackageInstaller.SessionCallback() {
+                override fun onCreated(sid: Int) {}
+                override fun onBadgingChanged(sid: Int) {}
+                override fun onActiveChanged(sid: Int, active: Boolean) {}
+                override fun onProgressChanged(sid: Int, progress: Float) {
+                    if (sid != sessionId || finished.get() || !committed.get()) return
+                    val mapped = (0.55f + progress.coerceIn(0f, 1f) * 0.43f).coerceIn(0.55f, 0.98f)
+                    postProgress(mapped)
+                }
+
+                override fun onFinished(sid: Int, success: Boolean) {
+                    if (sid != sessionId || finished.get()) return
+                    mainHandler.postDelayed({
+                        if (!finished.get()) {
+                            if (success) {
+                                finish(InstallResult.Success)
+                            } else {
+                                finish(
+                                    InstallResult.Error(
+                                        tr(app, "Kurulum tamamlanamadı veya iptal edildi", "Installation failed or was canceled"),
+                                    ),
+                                )
+                            }
+                        }
+                    }, 900L)
+                }
+            }
+            sessionCallback = cb
+            installer.registerSessionCallback(cb, mainHandler)
+
             withContext(Dispatchers.IO) {
                 installer.openSession(sessionId).use { session ->
                     if (parsed.selectedEntries.isEmpty()) {
@@ -259,7 +367,7 @@ object ApkInstaller {
                         parsed.localFile.inputStream().use { ins ->
                             session.openWrite("base.apk", 0, total).use { out ->
                                 copyWithLimit(ins, out, MAX_PACKAGE_BYTES) { copied ->
-                                    onProgress((copied.toFloat() / total).coerceIn(0f, 0.95f))
+                                    postProgress(((copied.toFloat() / total) * 0.55f).coerceIn(0f, 0.55f))
                                 }
                                 session.fsync(out)
                             }
@@ -280,7 +388,7 @@ object ApkInstaller {
                                 zip.getInputStream(entry).use { ins ->
                                     session.openWrite(safeName, 0, entryLen).use { out ->
                                         val written = copyWithLimit(ins, out, remainingBudget) { entryCopied ->
-                                            onProgress(((totalCopied + entryCopied).toFloat() / total).coerceIn(0f, 0.95f))
+                                            postProgress((((totalCopied + entryCopied).toFloat() / total) * 0.55f).coerceIn(0f, 0.55f))
                                         }
                                         totalCopied += written
                                         session.fsync(out)
@@ -290,7 +398,8 @@ object ApkInstaller {
                         }
                     }
 
-                    onProgress(null)
+                    committed.set(true)
+                    postProgress(0.55f, force = true)
                     val callbackIntent = Intent(action).setPackage(app.packageName)
                     val flags = PendingIntent.FLAG_UPDATE_CURRENT or
                         if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
@@ -304,8 +413,9 @@ object ApkInstaller {
         }
 
         return {
-            unregister()
-            if (!finished && sessionId >= 0) {
+            val wasFinished = finished.getAndSet(true)
+            cleanupResources()
+            if (!wasFinished && sessionId >= 0) {
                 runCatching { installer.abandonSession(sessionId) }
             }
         }
@@ -313,13 +423,19 @@ object ApkInstaller {
 
     // ---------- yardımcılar ----------
 
+    private tailrec fun Context.findActivity(): Activity? = when (this) {
+        is Activity -> this
+        is ContextWrapper -> baseContext.findActivity()
+        else -> null
+    }
+
     private fun copyWithLimit(
         input: InputStream,
         output: OutputStream,
         maxBytes: Long,
         onCopied: ((Long) -> Unit)? = null,
     ): Long {
-        val buf = ByteArray(64 * 1024)
+        val buf = ByteArray(256 * 1024)
         var total = 0L
         while (true) {
             val n = input.read(buf)
