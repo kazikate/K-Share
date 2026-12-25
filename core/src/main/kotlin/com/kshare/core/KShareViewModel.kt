@@ -93,12 +93,17 @@ class KShareViewModel(app: Application) : AndroidViewModel(app) {
         engine.startReceiving()
     }
 
-    /** TV veya doğrudan LAN QR paylaşımı için tek tıkla taranabilir kshare://pair adresi üretir. */
+    /**
+     * TV veya doğrudan LAN QR paylaşımı için kamera, Circle to Search ve
+     * uygulama içi tarayıcının hepsiyle uyumlu Quick Pair adresi üretir.
+     */
     fun buildPairUri(): String? {
         val ep = lanListenEndpoint.value ?: return null
         return Uri.Builder()
-            .scheme("kshare")
-            .authority("pair")
+            .scheme("https")
+            .authority("kazikate.github.io")
+            .appendPath("K-Share")
+            .appendPath("pair")
             .appendQueryParameter("ip", ep.ip)
             .appendQueryParameter("port", ep.port.toString())
             .appendQueryParameter("id", ep.deviceId)
