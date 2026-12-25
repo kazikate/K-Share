@@ -187,6 +187,9 @@ fun TvApp(
     var showPrivilegeSheet by remember { mutableStateOf(false) }
     var restoreFocusTarget by remember { mutableStateOf<FocusRequester?>(null) }
 
+    // Onay pop-up'ı kapandığında sol menüyü açmadan Yenile butonuna dönmek için
+    val receiveRefreshFocus = remember { FocusRequester() }
+
     // Nearby Wi-Fi / Bluetooth / Konum çalışma zamanı izinleri
     var permissionsGranted by remember { mutableStateOf(KSharePermissions.granted(ctx)) }
     val permLauncher = rememberLauncherForActivityResult(
@@ -280,6 +283,22 @@ fun TvApp(
                     Toast.makeText(ctx, it, Toast.LENGTH_LONG).show()
                 }
             }
+        }
+    }
+
+    fun deleteFileSmart(uri: Uri) {
+        val deleted = runCatching {
+            if (uri.scheme == "file") {
+                uri.path?.let { File(it).delete() } == true
+            } else {
+                ctx.contentResolver.delete(uri, null, null) > 0
+            }
+        }.getOrDefault(false)
+        if (deleted) {
+            vm.refreshFiles()
+            Toast.makeText(ctx, tvUiTr("Dosya silindi", "File deleted"), Toast.LENGTH_SHORT).show()
+        } else {
+            Toast.makeText(ctx, tvUiTr("Dosya silinemedi", "Could not delete file"), Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -478,6 +497,7 @@ fun TvApp(
                                                 deviceName = deviceName,
                                                 lanEndpoint = lanEndpoint,
                                                 pairUri = remember(lanEndpoint, deviceName) { vm.buildPairUri() },
+                                                refreshFocusRequester = receiveRefreshFocus,
                                                 onRestartReceive = {
                                                     if (!permissionsGranted) {
                                                         permLauncher.launch(KSharePermissions.required())
@@ -491,6 +511,7 @@ fun TvApp(
                                                 onOpenFile = { uri, name ->
                                                     openFileSmart(uri, name, files.map { it.uri to it.name })
                                                 },
+                                                onDeleteFile = ::deleteFileSmart,
                                             )
                                             TvSection.Send -> TvSendScreen(
                                                 state = state,
@@ -572,12 +593,19 @@ fun TvApp(
             lastIncoming?.let { req ->
                 TvIncomingCard(
                     request = req,
-                    onAccept = { vm.accept() },
+                    onAccept = {
+                        if (section == TvSection.Receive) restoreFocusTarget = receiveRefreshFocus
+                        vm.accept()
+                    },
                     onTrustAndAccept = {
+                        if (section == TvSection.Receive) restoreFocusTarget = receiveRefreshFocus
                         settings.addTrustedDevice(req.deviceId, req.name)
                         vm.accept()
                     },
-                    onDecline = { vm.decline() },
+                    onDecline = {
+                        if (section == TvSection.Receive) restoreFocusTarget = receiveRefreshFocus
+                        vm.decline()
+                    },
                 )
             }
         }
@@ -833,7 +861,6 @@ private fun TvNavRail(
         label = "tvRailLabelAlpha",
     )
 
-    // State doğrudan graphicsLayer içinde okunur -> 0 recomposition (TV performansı)
     val spinTransition = rememberInfiniteTransition(label = "tvRailLogoSpin")
     val spinState = spinTransition.animateFloat(
         initialValue = 0f,
@@ -1696,7 +1723,6 @@ internal fun TvQrCode(
     modifier: Modifier = Modifier,
 ) {
     val matrix = remember(content) { encodeTvQrMatrix(content) }
-    // QR çizimi tek seferde Path olarak önbelleğe alınır -> NavRail animasyonunda 0 ekstra maliyet
     Spacer(
         modifier = modifier
             .size(size)
