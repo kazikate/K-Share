@@ -7,11 +7,13 @@
 package com.kshare.phone
 
 import android.app.PendingIntent
+import android.app.UiModeManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.BitmapDrawable
@@ -26,6 +28,8 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -95,6 +99,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
 import com.kshare.core.FileActions
 import com.kshare.core.FileStore
@@ -111,6 +117,17 @@ import rikka.shizuku.Shizuku
 
 private fun instTr(trText: String, enText: String): String =
     if (Locale.getDefault().language == "tr") trText else enText
+
+@Suppress("DEPRECATION")
+private fun isTvEnvironment(ctx: Context, settings: AppSettings): Boolean {
+    if (settings.forceTvMode) return true
+    val uiMode = ctx.getSystemService(UiModeManager::class.java)?.currentModeType
+    val configUiMode = ctx.resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK
+    return uiMode == Configuration.UI_MODE_TYPE_TELEVISION ||
+        configUiMode == Configuration.UI_MODE_TYPE_TELEVISION ||
+        ctx.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) ||
+        ctx.packageManager.hasSystemFeature(PackageManager.FEATURE_TELEVISION)
+}
 
 data class InstallRequest(
     val uri: Uri,
@@ -613,7 +630,9 @@ private fun pkgDrawableToBitmap(drawable: Drawable, sizePx: Int): Bitmap {
 }
 
 /**
- * Telefon için K-Share M3 Expressive Paket Yükleyici BottomSheet'i.
+ * K-Share M3 Expressive Paket Yükleyici.
+ * TV algılandığında (harici dosya gezginlerinden açılsa bile) otomatik olarak
+ * ortada açılan D-Pad uyumlu pop-up (TvPackageInstallCard) gösterir.
  */
 @Composable
 fun PackageInstallSheet(
@@ -621,9 +640,31 @@ fun PackageInstallSheet(
     settings: AppSettings,
     onDismiss: () -> Unit,
 ) {
+    val ctx = LocalContext.current
+    val isTv = remember(ctx, settings.forceTvMode) { isTvEnvironment(ctx, settings) }
+    var installing by remember(req) { mutableStateOf(false) }
+
+    if (isTv) {
+        Dialog(
+            onDismissRequest = { if (!installing) onDismiss() },
+            properties = DialogProperties(
+                dismissOnBackPress = !installing,
+                dismissOnClickOutside = !installing,
+                usePlatformDefaultWidth = false,
+            ),
+        ) {
+            TvPackageInstallCard(
+                req = req,
+                settings = settings,
+                onInstallingChange = { installing = it },
+                onDismiss = onDismiss,
+            )
+        }
+        return
+    }
+
     val scheme = MaterialTheme.colorScheme
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var installing by remember(req) { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = { if (!installing) onDismiss() },
@@ -659,6 +700,7 @@ fun PackageInstallSheet(
 internal fun TvPackageInstallCard(
     req: InstallRequest,
     settings: AppSettings,
+    onInstallingChange: (Boolean) -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -681,7 +723,10 @@ internal fun TvPackageInstallCard(
                 req = req,
                 settings = settings,
                 tvStyle = true,
-                onInstallingChange = { installing = it },
+                onInstallingChange = {
+                    installing = it
+                    onInstallingChange(it)
+                },
                 onDismiss = onDismiss,
             )
         }
@@ -707,6 +752,11 @@ private fun PackageInstallContent(
 
     var installing by remember(req) { mutableStateOf(false) }
     var progress by remember(req) { mutableFloatStateOf(0f) }
+    val smoothProgress by animateFloatAsState(
+        targetValue = progress,
+        animationSpec = tween(durationMillis = 220, easing = LinearEasing),
+        label = "pkgInstallSmoothProgress",
+    )
     var doneSuccess by remember(req) { mutableStateOf(false) }
     var errorMsg by remember(req) { mutableStateOf<String?>(null) }
 
@@ -964,7 +1014,7 @@ private fun PackageInstallContent(
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         LinearWavyProgressIndicator(
-                            progress = { progress },
+                            progress = { smoothProgress },
                             modifier = Modifier.fillMaxWidth(),
                         )
                         Spacer(Modifier.height(8.dp))
