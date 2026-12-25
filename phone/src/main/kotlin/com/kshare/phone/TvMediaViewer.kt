@@ -98,6 +98,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import java.util.Locale
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -906,10 +907,28 @@ private fun TvImageViewerContent(
                 }
             }
 
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 when {
                     pageBmp != null -> {
                         val isActivePage = pageItem.uri == item.uri
+                        val boxW = constraints.maxWidth.toFloat().coerceAtLeast(1f)
+                        val boxH = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+                        val bmpW = pageBmp.width.toFloat().coerceAtLeast(1f)
+                        val bmpH = pageBmp.height.toFloat().coerceAtLeast(1f)
+                        val isSideways = ((rotationDeg / 90f).roundToInt() and 1) != 0
+                        val baseFit = minOf(boxW / bmpW, boxH / bmpH)
+                        val rotFit = minOf(boxW / bmpH, boxH / bmpW)
+                        val targetFitScale = if (isActivePage && isSideways && baseFit > 0f) {
+                            rotFit / baseFit
+                        } else {
+                            1f
+                        }
+                        val animFitScale by animateFloatAsState(
+                            targetValue = targetFitScale,
+                            animationSpec = spring(dampingRatio = 0.78f, stiffness = 360f),
+                            label = "imgRotFitScale",
+                        )
+
                         Image(
                             bitmap = pageBmp,
                             contentDescription = pageItem.name,
@@ -918,7 +937,7 @@ private fun TvImageViewerContent(
                                 .fillMaxSize()
                                 .graphicsLayer {
                                     rotationZ = if (isActivePage) animRotation else 0f
-                                    val sc = if (isActivePage) animScale else 1f
+                                    val sc = if (isActivePage) animFitScale * animScale else 1f
                                     scaleX = sc
                                     scaleY = sc
                                 },
