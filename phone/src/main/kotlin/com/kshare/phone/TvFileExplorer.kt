@@ -79,7 +79,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
@@ -113,6 +112,7 @@ internal fun TvFileExplorerScreen(
     selectedUris: List<Uri>,
     onToggleSelect: (Uri) -> Unit,
     onSendSelected: (List<Uri>) -> Unit,
+    onRememberFocus: (FocusRequester) -> Unit,
     onOpenFile: (Uri, String, List<Pair<Uri, String>>) -> Unit,
 ) {
     val ctx = LocalContext.current
@@ -413,6 +413,7 @@ internal fun TvFileExplorerScreen(
                                     modifier = Modifier
                                         .focusRequester(upButtonFocus)
                                         .focusProperties {
+                                            up = FocusRequester.Cancel
                                             left = locKShareFocus
                                             down = downFromTopBar
                                         },
@@ -436,6 +437,7 @@ internal fun TvFileExplorerScreen(
                                 modifier = Modifier
                                     .focusRequester(sortButtonFocus)
                                     .focusProperties {
+                                        up = FocusRequester.Cancel
                                         if (!canGoUp) left = locKShareFocus
                                         down = downFromTopBar
                                     },
@@ -449,7 +451,10 @@ internal fun TvFileExplorerScreen(
                                 },
                                 modifier = Modifier
                                     .focusRequester(filterButtonFocus)
-                                    .focusProperties { down = downFromTopBar },
+                                    .focusProperties {
+                                        up = FocusRequester.Cancel
+                                        down = downFromTopBar
+                                    },
                             )
                             TvActionPill(
                                 label = tvUiTr("Yenile", "Refresh"),
@@ -457,7 +462,11 @@ internal fun TvFileExplorerScreen(
                                 containerColor = scheme.secondaryContainer,
                                 contentColor = scheme.onSecondaryContainer,
                                 onClick = { reloadTick++ },
-                                modifier = Modifier.focusProperties { down = downFromTopBar },
+                                modifier = Modifier.focusProperties {
+                                    up = FocusRequester.Cancel
+                                    right = FocusRequester.Cancel
+                                    down = downFromTopBar
+                                },
                             )
                         }
 
@@ -583,7 +592,6 @@ internal fun TvFileExplorerScreen(
                         }
                     }
 
-                    // Çıkmakta olan klasör listesi odak kabul etmez
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -619,6 +627,7 @@ internal fun TvFileExplorerScreen(
                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                                 ) {
                                     itemsIndexed(dirEntries, key = { _, item -> item.path }) { idx, item ->
+                                        val isLastItem = idx == dirEntries.lastIndex
                                         val isSelected = item.uri in selectedUriSet
                                         val prevSelected = idx > 0 && dirEntries[idx - 1].uri in selectedUriSet
                                         val nextSelected = idx < dirEntries.lastIndex && dirEntries[idx + 1].uri in selectedUriSet
@@ -676,7 +685,11 @@ internal fun TvFileExplorerScreen(
                                                 focusedContainerColor = scheme.primaryContainer,
                                                 modifier = itemAnimMod
                                                     .then(itemRequestersMod)
-                                                    .focusProperties { left = nearestLeftFocus },
+                                                    .focusProperties {
+                                                        left = nearestLeftFocus
+                                                        right = FocusRequester.Cancel
+                                                        if (isLastItem) down = FocusRequester.Cancel
+                                                    },
                                             ) { focused ->
                                                 val tint = if (focused) scheme.onPrimaryContainer else scheme.onSurface
                                                 Row(
@@ -722,6 +735,7 @@ internal fun TvFileExplorerScreen(
                                                         .focusProperties {
                                                             left = nearestLeftFocus
                                                             right = openBtnFocus
+                                                            if (isLastItem) down = FocusRequester.Cancel
                                                         },
                                                 ) { focused ->
                                                     val tint = if (focused || isSelected) scheme.onPrimaryContainer else scheme.onSurface
@@ -760,9 +774,11 @@ internal fun TvFileExplorerScreen(
                                                     verticalAlignment = Alignment.CenterVertically,
                                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                                 ) {
-                                                    // Açık tonlu Aç/Kur butonu -> dosya satırı odaklandığında asla kaybolmaz
                                                     TvFocusableCard(
-                                                        onClick = { onOpenFile(item.uri, item.name, siblingFiles) },
+                                                        onClick = {
+                                                            onRememberFocus(openBtnFocus)
+                                                            onOpenFile(item.uri, item.name, siblingFiles)
+                                                        },
                                                         shape = CircleShape,
                                                         containerColor = scheme.secondary,
                                                         focusedContainerColor = scheme.primary,
@@ -772,6 +788,7 @@ internal fun TvFileExplorerScreen(
                                                             .focusProperties {
                                                                 left = rowFocus
                                                                 right = deleteBtnFocus
+                                                                if (isLastItem) down = FocusRequester.Cancel
                                                             },
                                                     ) { focused ->
                                                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -801,6 +818,7 @@ internal fun TvFileExplorerScreen(
                                                             .focusProperties {
                                                                 left = openBtnFocus
                                                                 right = FocusRequester.Cancel
+                                                                if (isLastItem) down = FocusRequester.Cancel
                                                             },
                                                     ) { focused ->
                                                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -844,6 +862,8 @@ private fun TvFileAvatar(
         }
     }
 
+    val bmp = thumb
+    val isApkWithIcon = item.isApk && bmp != null && !selected
     val cookieShape = MaterialShapes.Cookie9Sided.toShape()
     val normalShape = RoundedCornerShape(14.dp)
     val shape = if (selected) cookieShape else normalShape
@@ -851,6 +871,7 @@ private fun TvFileAvatar(
     val container by animateColorAsState(
         targetValue = when {
             selected -> scheme.primary
+            isApkWithIcon -> Color.Transparent
             item.isDirectory -> scheme.tertiaryContainer
             else -> scheme.primaryContainer
         },
@@ -867,11 +888,10 @@ private fun TvFileAvatar(
     Box(
         modifier = Modifier
             .size(44.dp)
-            .clip(shape)
+            .then(if (isApkWithIcon) Modifier else Modifier.clip(shape))
             .background(container),
         contentAlignment = Alignment.Center,
     ) {
-        val bmp = thumb
         when {
             selected -> {
                 Icon(
@@ -887,7 +907,7 @@ private fun TvFileAvatar(
                 Image(
                     bitmap = bmp.asImageBitmap(),
                     contentDescription = null,
-                    contentScale = ContentScale.Crop,
+                    contentScale = if (item.isApk) ContentScale.Fit else ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
                 )
             }
@@ -959,6 +979,7 @@ private fun TvExpressiveSegmentBar(
                     .then(if (index == 0) Modifier.focusRequester(firstFocus) else Modifier)
                     .focusProperties {
                         if (index == 0) left = leftFocus
+                        if (index == labels.lastIndex) right = FocusRequester.Cancel
                         down = downFocus
                     },
             ) { focused ->
