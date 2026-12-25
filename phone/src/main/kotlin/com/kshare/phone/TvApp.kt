@@ -6,6 +6,7 @@ import android.app.Activity
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
@@ -68,6 +69,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -78,6 +80,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -95,7 +98,13 @@ import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -146,6 +155,7 @@ fun TvApp(
 ) {
     val ctx = LocalContext.current
     val view = LocalView.current
+    val focusManager = LocalFocusManager.current
     val scope = rememberCoroutineScope()
     val scheme = MaterialTheme.colorScheme
     val motion = MaterialTheme.motionScheme
@@ -174,6 +184,18 @@ fun TvApp(
     var showPrivilegeSheet by remember { mutableStateOf(false) }
     var restoreFocusTarget by remember { mutableStateOf<FocusRequester?>(null) }
 
+    // Tab bar'dan sağa geçerken daralma süresince odağın geri sekmesini engelleyen kilit
+    val contentFocus = remember { FocusRequester() }
+    var blockRailReentry by remember { mutableStateOf(false) }
+    var lastRightFromRailMs by remember { mutableLongStateOf(0L) }
+
+    LaunchedEffect(blockRailReentry) {
+        if (blockRailReentry) {
+            delay(380L)
+            blockRailReentry = false
+        }
+    }
+
     LaunchedEffect(viewingMedia) {
         if (viewingMedia != null) lastMedia = viewingMedia
     }
@@ -198,7 +220,6 @@ fun TvApp(
         pendingInstall != null ||
         showExitDialog
 
-    // Herhangi bir overlay (APK yükleyici, medya oynatıcı, pop-up) kapandığında odağı açıldığı butona geri döndürür
     var hadOverlay by remember { mutableStateOf(false) }
     LaunchedEffect(overlayBlocksFocus) {
         if (overlayBlocksFocus) {
@@ -255,7 +276,6 @@ fun TvApp(
         webQrMode = false
     }
 
-    // Receive dışındaki sekmelerde Geri -> Receive sekmesine döner; Receive'de iken Çıkış Onayı açılır
     BackHandler(enabled = !webQrMode && !overlayBlocksFocus) {
         if (section != TvSection.Receive) {
             section = TvSection.Receive
@@ -338,13 +358,14 @@ fun TvApp(
                 targetState = webQrMode,
                 transitionSpec = {
                     val slideSpec = motion.defaultSpatialSpec<IntOffset>()
-                    if (targetState) {
+                    val transform = if (targetState) {
                         (slideInHorizontally(slideSpec) { it / 3 } + fadeIn(motion.defaultEffectsSpec())) togetherWith
                             (slideOutHorizontally(slideSpec) { -it / 3 } + fadeOut(motion.fastEffectsSpec()))
                     } else {
                         (slideInHorizontally(slideSpec) { -it / 3 } + fadeIn(motion.defaultEffectsSpec())) togetherWith
                             (slideOutHorizontally(slideSpec) { it / 3 } + fadeOut(motion.fastEffectsSpec()))
                     }
+                    transform.using(null)
                 },
                 label = "tvWebQrModeSwitch",
             ) { isWebQr ->
@@ -376,6 +397,24 @@ fun TvApp(
                                 isActive = state.stage == Stage.Advertising ||
                                     state.stage == Stage.Discovering ||
                                     state.stage == Stage.Transferring,
+                                blockReentry = blockRailReentry,
+                                onNavigateRight = {
+                                    lastRightFromRailMs = SystemClock.uptimeMillis()
+                                    val moved = focusManager.moveFocus(FocusDirection.Right) ||
+                                        runCatching {
+                                            contentFocus.requestFocus()
+                                            true
+                                        }.getOrDefault(false)
+                                    if (moved) {
+                                        blockRailReentry = true
+                                    }
+                                    moved
+                                },
+                                onRailFocusLost = {
+                                    if (SystemClock.uptimeMillis() - lastRightFromRailMs < 250L) {
+                                        blockRailReentry = true
+                                    }
+                                },
                                 onSelect = { section = it },
                             )
 
@@ -383,15 +422,25 @@ fun TvApp(
                                 modifier = Modifier
                                     .weight(1f)
                                     .fillMaxHeight()
-                                    .focusGroup(),
+                                    .focusRequester(contentFocus)
+                                    .focusGroup()
+                                    .onPreviewKeyEvent { ev ->
+                                        // Kullanıcı sağ panelden bilerek Sola bastığında rail kilidini anında aç
+                                        if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionLeft && blockRailReentry) {
+                                            blockRailReentry = false
+                                        }
+                                        false
+                                    },
                             ) {
                                 AnimatedContent(
                                     targetState = section,
                                     transitionSpec = {
                                         val slideSpec = motion.defaultSpatialSpec<IntOffset>()
-                                        (slideInVertically(slideSpec) { it / 10 } + fadeIn(motion.defaultEffectsSpec())) togetherWith
-                                            (slideOutVertically(slideSpec) { -it / 10 } + fadeOut(motion.fastEffectsSpec()))
+                                        ((slideInVertically(slideSpec) { it / 10 } + fadeIn(motion.defaultEffectsSpec())) togetherWith
+                                            (slideOutVertically(slideSpec) { -it / 10 } + fadeOut(motion.fastEffectsSpec())))
+                                            .using(null)
                                     },
+                                    contentAlignment = Alignment.TopEnd,
                                     modifier = Modifier.fillMaxSize(),
                                     label = "tvSectionSwitch",
                                 ) { activeSection ->
@@ -731,6 +780,9 @@ private fun TvNavRail(
     deviceName: String,
     selectedCount: Int,
     isActive: Boolean,
+    blockReentry: Boolean,
+    onNavigateRight: () -> Boolean,
+    onRailFocusLost: () -> Unit,
     onSelect: (TvSection) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -776,6 +828,7 @@ private fun TvNavRail(
     fun navEdgeMod(index: Int): Modifier = Modifier
         .focusRequester(navFocuses[index])
         .focusProperties {
+            canFocus = !blockReentry
             left = FocusRequester.Cancel
             up = if (index == 0) FocusRequester.Cancel else navFocuses[index - 1]
             down = if (index == navFocuses.lastIndex) FocusRequester.Cancel else navFocuses[index + 1]
@@ -788,8 +841,21 @@ private fun TvNavRail(
             .width(railWidth)
             .fillMaxHeight()
             .clipToBounds()
-            .focusGroup()
-            .onFocusChanged { railFocused = it.hasFocus },
+            .onPreviewKeyEvent { ev ->
+                if (railFocused && ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionRight) {
+                    onNavigateRight()
+                } else {
+                    false
+                }
+            }
+            .onFocusChanged { st ->
+                val hadFocus = railFocused
+                railFocused = st.hasFocus
+                if (hadFocus && !st.hasFocus) {
+                    onRailFocusLost()
+                }
+            }
+            .focusGroup(),
     ) {
         Column(
             modifier = Modifier
@@ -1414,7 +1480,6 @@ internal fun TvFocusableCard(
     val motion = MaterialTheme.motionScheme
     var focused by remember { mutableStateOf(false) }
 
-    // Yumuşak M3 Expressive öne çıkma ve yükseklik animasyonu
     val focusScale by animateFloatAsState(
         targetValue = if (focused) 1.016f else 1f,
         animationSpec = motion.defaultSpatialSpec(),
