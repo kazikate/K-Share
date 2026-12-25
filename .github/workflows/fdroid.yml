@@ -112,6 +112,35 @@ jobs:
           </html>
           HTML
 
+      - name: Add Quick Pair redirect page
+        run: |
+          mkdir -p pages/pair
+          cat > pages/pair/index.html <<'HTML'
+          <!doctype html>
+          <html>
+            <head>
+              <meta charset="utf-8">
+              <meta name="viewport" content="width=device-width, initial-scale=1">
+              <title>K-Share Quick Pair</title>
+              <style>
+                body { font-family: system-ui, sans-serif; background: #111; color: #eee; display: grid; place-items: center; min-height: 100vh; margin: 0; text-align: center; }
+                a { display: inline-block; margin-top: 12px; padding: 12px 22px; border-radius: 999px; background: #4f7cff; color: #fff; text-decoration: none; font-weight: 600; }
+              </style>
+            </head>
+            <body>
+              <div>
+                <p>Opening K-Share…</p>
+                <a id="open" href="kshare://pair">Open in K-Share</a>
+              </div>
+              <script>
+                const target = "kshare://pair" + location.search;
+                document.getElementById("open").href = target;
+                location.replace(target);
+              </script>
+            </body>
+          </html>
+          HTML
+
       - name: Print Repo SHA-256 Fingerprint
         env:
           KEY_ALIAS: ${{ secrets.KSHARE_KEY_ALIAS }}
