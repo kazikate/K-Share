@@ -90,12 +90,24 @@
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
 
-            <!-- Akıllı QR -> K-Share oturumuna doğrudan katılım -->
+            <!-- Akıllı QR -> K-Share oturumuna veya doğrudan LAN eşleşmesine katılım -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="kshare" android:host="join" />
+                <data android:scheme="kshare" android:host="pair" />
+            </intent-filter>
+
+            <!-- Circle to Search & normal kamera için HTTPS Quick Pair linki -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="https"
+                    android:host="kazikate.github.io"
+                    android:pathPrefix="/K-Share/pair" />
             </intent-filter>
 
             <!-- Başka uygulamalardan Paylaş -> K-Share -->
