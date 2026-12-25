@@ -262,7 +262,7 @@ internal fun TvReceiveScreen(
                 ) {
                     LazyColumn(
                         state = listState,
-                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+                        contentPadding = PaddingValues(start = 6.dp, end = 6.dp, top = 8.dp, bottom = 18.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         items(state.transfers, key = { it.id }) { item ->
@@ -317,7 +317,7 @@ internal fun TvReceiveScreen(
                     ) {
                         LazyColumn(
                             state = listState,
-                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+                            contentPadding = PaddingValues(start = 6.dp, end = 6.dp, top = 8.dp, bottom = 18.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             items(recentFiles, key = { it.uri.toString() }) { file ->
@@ -557,7 +557,7 @@ internal fun TvSendScreen(
                     ) {
                         LazyColumn(
                             state = previewListState,
-                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+                            contentPadding = PaddingValues(start = 6.dp, end = 6.dp, top = 8.dp, bottom = 18.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             items(selectedUris, key = { it.toString() }) { uri ->
@@ -820,7 +820,7 @@ internal fun TvSendScreen(
                                 ) {
                                     LazyColumn(
                                         state = listState,
-                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+                                        contentPadding = PaddingValues(start = 6.dp, end = 6.dp, top = 8.dp, bottom = 18.dp),
                                         verticalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
                                         items(state.transfers, key = { it.id }) { item ->
@@ -953,7 +953,7 @@ internal fun TvSendScreen(
                             ) {
                                 LazyColumn(
                                     state = listState,
-                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+                                    contentPadding = PaddingValues(start = 6.dp, end = 6.dp, top = 8.dp, bottom = 18.dp),
                                     verticalArrangement = Arrangement.spacedBy(10.dp),
                                     modifier = Modifier.fillMaxSize(),
                                 ) {
@@ -1486,7 +1486,7 @@ internal fun TvWebQrScreen(
                     Column(
                         modifier = Modifier
                             .verticalScroll(scrollState)
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                            .padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 18.dp),
                         verticalArrangement = Arrangement.spacedBy(3.dp),
                     ) {
                         TvStackToggleRow(
@@ -1655,7 +1655,7 @@ internal fun TvWebQrScreen(
                             ) {
                                 LazyColumn(
                                     state = reqListState,
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                    contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 18.dp),
                                     verticalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
                                     items(state.pendingRequests, key = { it.id }) { req ->
