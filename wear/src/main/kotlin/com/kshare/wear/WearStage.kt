@@ -59,15 +59,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -202,51 +202,38 @@ fun WavyRing(progress: Float?, color: Color, trackColor: Color, modifier: Modifi
 @Composable
 internal fun PhoneGlyph(glyphSize: Dp, color: Color, bg: Color) {
     Canvas(Modifier.size(glyphSize)) {
-        val w = size.width
-        val h = size.height
-        val bodyH = h * 0.94f
-        val bodyW = bodyH * 0.465f
-        val left = (w - bodyW) / 2f
-        val top = (h - bodyH) / 2f
-        val r = bodyW * 0.13f
+        val s = size.minDimension
+        val bodyH = s * 0.90f
+        val bodyW = bodyH * 0.52f
+        val left = (size.width - bodyW) / 2f
+        val top = (size.height - bodyH) / 2f
+        val bodyRadius = CornerRadius(bodyW * 0.20f)
 
-        val bw = bodyW * 0.05f
-        val bx = left + bodyW - bw * 0.45f
-        val br = CornerRadius(bw / 2f)
-        drawRoundRect(color.copy(alpha = 0.85f), Offset(bx, top + bodyH * 0.19f), Size(bw, bodyH * 0.13f), br)
-        drawRoundRect(color.copy(alpha = 0.85f), Offset(bx, top + bodyH * 0.37f), Size(bw, bodyH * 0.07f), br)
+        val bodyBrush = Brush.verticalGradient(
+            0f to color,
+            0.48f to color.copy(alpha = 0.86f).compositeOver(bg),
+            1f to color.copy(alpha = 0.42f).compositeOver(bg),
+            startY = top,
+            endY = top + bodyH,
+        )
+        drawRoundRect(
+            brush = bodyBrush,
+            topLeft = Offset(left, top),
+            size = Size(bodyW, bodyH),
+            cornerRadius = bodyRadius,
+        )
 
-        drawRoundRect(color, Offset(left, top), Size(bodyW, bodyH), CornerRadius(r))
-
-        val inset = bodyW * 0.05f
-        val sl = left + inset
-        val st = top + inset
-        val sw = bodyW - inset * 2f
-        val sh = bodyH - inset * 2f
-        val sr = CornerRadius(r - inset * 0.7f)
-        drawRoundRect(bg, Offset(sl, st), Size(sw, sh), sr)
-        clipPath(Path().apply { addRoundRect(RoundRect(sl, st, sl + sw, st + sh, sr)) }) {
-            val wave = Path().apply {
-                moveTo(sl, st + sh * 0.40f)
-                cubicTo(sl + sw * 0.30f, st + sh * 0.20f, sl + sw * 0.62f, st + sh * 0.58f, sl + sw, st + sh * 0.34f)
-                lineTo(sl + sw, st + sh)
-                lineTo(sl, st + sh)
-                close()
-            }
-            drawPath(wave, color.copy(alpha = 0.22f))
-            val cell = sw * 0.17f
-            val gap = (sw - cell * 4f) / 5f
-            for (i in 0 until 4) {
-                val cx = sl + gap + i * (cell + gap)
-                drawRoundRect(
-                    color.copy(alpha = 0.55f), Offset(cx, st + sh * 0.72f), Size(cell, cell), CornerRadius(cell * 0.3f),
-                )
-                drawRoundRect(
-                    color.copy(alpha = 0.40f), Offset(cx, st + sh * 0.86f), Size(cell, cell), CornerRadius(cell * 0.3f),
-                )
-            }
-        }
-        drawCircle(color, radius = bodyW * 0.032f, center = Offset(left + bodyW / 2f, st + bodyW * 0.07f))
+        val visorW = bodyW * 0.80f
+        val visorH = bodyH * 0.165f
+        val visorLeft = left + (bodyW - visorW) / 2f
+        val visorTop = top + bodyH * 0.105f
+        val visorColor = color.copy(alpha = 0.18f).compositeOver(bg)
+        drawRoundRect(
+            color = visorColor,
+            topLeft = Offset(visorLeft, visorTop),
+            size = Size(visorW, visorH),
+            cornerRadius = CornerRadius(visorH / 2f),
+        )
     }
 }
 
@@ -539,6 +526,8 @@ internal fun HeroListScreen(
 fun WearPeerStage(
     phase: WPhase,
     peerName: String?,
+    isWatch: Boolean = false,
+    isTv: Boolean = false,
     progress: Float,
     slow: Boolean,
     error: String?,
@@ -553,7 +542,7 @@ fun WearPeerStage(
     val finished = phase == WPhase.NotFound || phase == WPhase.Done
     val searching = phase == WPhase.Searching
     HeroListScreen(
-        icon = { PeerIcon(phase, progress, 1f) },
+        icon = { PeerIcon(phase, isWatch, isTv, progress, 1f) },
         text = { PeerText(phase, peerName, progress, slow, error, verificationCode) },
         wifiEnabled = !transferring || slow,
         compact = searching || transferring || finished,
@@ -668,7 +657,7 @@ private fun PeerText(
 }
 
 @Composable
-private fun PeerIcon(phase: WPhase, progress: Float, k: Float) {
+private fun PeerIcon(phase: WPhase, isWatch: Boolean, isTv: Boolean, progress: Float, k: Float) {
     val spatial = spring<Float>(dampingRatio = 0.45f, stiffness = 280f)
 
     val badgesNeeded = phase == WPhase.Found || phase == WPhase.Connecting ||
@@ -710,12 +699,12 @@ private fun PeerIcon(phase: WPhase, progress: Float, k: Float) {
             visible = showBadge,
             enter = fadeIn() + scaleIn(animationSpec = spatial, initialScale = 0.15f),
             exit = fadeOut() + scaleOut(animationSpec = tween(250), targetScale = 0.6f),
-        ) { WearBadge(phase, progress, k) }
+        ) { WearBadge(phase, isWatch, isTv, progress, k) }
     }
 }
 
 @Composable
-private fun WearBadge(phase: WPhase, progress: Float, k: Float) {
+private fun WearBadge(phase: WPhase, isWatch: Boolean, isTv: Boolean, progress: Float, k: Float) {
     val scheme = MaterialTheme.colorScheme
     val done = phase == WPhase.Done
     val container by animateColorAsState(
@@ -776,10 +765,11 @@ private fun WearBadge(phase: WPhase, progress: Float, k: Float) {
                 },
                 label = "glyph",
             ) { d ->
-                if (d) {
-                    Icon(Icons.Filled.Check, contentDescription = null, tint = content, modifier = Modifier.size(64.dp * k))
-                } else {
-                    PhoneGlyph(72.dp * k, content, container)
+                when {
+                    d -> Icon(Icons.Filled.Check, contentDescription = null, tint = content, modifier = Modifier.size(64.dp * k))
+                    isWatch -> PeerWatchGlyph(86.dp * k, content, container)
+                    isTv -> WearTvGlyph(66.dp * k, content)
+                    else -> PhoneGlyph(80.dp * k, content, container)
                 }
             }
         }
