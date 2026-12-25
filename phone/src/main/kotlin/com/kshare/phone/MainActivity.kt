@@ -131,19 +131,28 @@ class MainActivity : ComponentActivity() {
 
     private fun handleIntent(intent: Intent) {
         val dataUri = intent.data
-        if (intent.action == Intent.ACTION_VIEW && dataUri?.scheme == "kshare") {
-            when (dataUri.host) {
-                "join" -> {
-                    val targetUrl = dataUri.getQueryParameter("url")?.trim()
-                    if (!targetUrl.isNullOrEmpty()) {
-                        KShareLaunchBus.emit(KShareLaunchAction.JoinQrSession, targetUrl)
+        if (intent.action == Intent.ACTION_VIEW && dataUri != null) {
+            if (dataUri.scheme.equals("kshare", ignoreCase = true)) {
+                when (dataUri.host) {
+                    "join" -> {
+                        val targetUrl = dataUri.getQueryParameter("url")?.trim()
+                        if (!targetUrl.isNullOrEmpty()) {
+                            KShareLaunchBus.emit(KShareLaunchAction.JoinQrSession, targetUrl)
+                            return
+                        }
+                    }
+                    "pair" -> {
+                        KShareLaunchBus.emit(KShareLaunchAction.PairLanPeer, dataUri.toString())
                         return
                     }
                 }
-                "pair" -> {
-                    KShareLaunchBus.emit(KShareLaunchAction.PairLanPeer, dataUri.toString())
-                    return
-                }
+            } else if (
+                (dataUri.scheme.equals("https", ignoreCase = true) || dataUri.scheme.equals("http", ignoreCase = true)) &&
+                dataUri.host.equals("kazikate.github.io", ignoreCase = true) &&
+                dataUri.path?.startsWith("/K-Share/pair") == true
+            ) {
+                KShareLaunchBus.emit(KShareLaunchAction.PairLanPeer, dataUri.toString())
+                return
             }
         }
 
