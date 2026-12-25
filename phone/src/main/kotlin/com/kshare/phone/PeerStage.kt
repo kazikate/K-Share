@@ -79,6 +79,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -554,7 +555,7 @@ private fun PeerBadge(
                 when {
                     d -> Icon(Icons.Filled.Check, contentDescription = null, tint = onContainer, modifier = Modifier.size(size * 0.5f))
                     isWatch -> WatchGlyph(size * 0.78f, onContainer, container)
-                    isTv -> TvGlyph(size * 0.74f, onContainer, container)
+                    isTv -> TvGlyph(size * 0.58f, onContainer, container)
                     else -> PhoneGlyph(size * 0.72f, onContainer, container)
                 }
             }
@@ -696,36 +697,35 @@ internal fun PhoneGlyph(glyphSize: Dp, color: Color, bg: Color) {
 internal fun TvGlyph(glyphSize: Dp, color: Color, bg: Color) {
     Canvas(Modifier.size(glyphSize)) {
         val s = size.minDimension
-        val screenW = s * 0.88f
-        val screenH = screenW * 0.60f
-        val legLenY = s * 0.14f
-        val legOutX = s * 0.085f
-        val legStroke = s * 0.092f
-        val totalH = screenH + legLenY + legStroke * 0.45f
+        val screenW = s
+        val screenH = s * 0.646f
+        val legStroke = s * 0.072f
+        val legDrop = s * 0.090f
+        val totalH = screenH + legDrop + legStroke * 0.5f
 
         val left = (size.width - screenW) / 2f
-        val top = (size.height - totalH) / 2f
-        val outerR = CornerRadius(screenH * 0.22f)
+        val top = (size.height - totalH) / 2f + s * 0.015f
+        val outerR = CornerRadius(s * 0.120f)
 
-        val legStartY = top + screenH - legStroke * 0.15f
-        val legEndY = top + screenH + legLenY
+        val legStartY = top + screenH - s * 0.025f
+        val legEndY = top + screenH + legDrop
         val legBrush = Brush.verticalGradient(
-            0f to color.copy(alpha = 0.60f).compositeOver(bg),
-            1f to color.copy(alpha = 0.88f).compositeOver(bg),
-            startY = legStartY,
+            0f to color.copy(alpha = 0.52f).compositeOver(bg),
+            1f to color.copy(alpha = 0.86f).compositeOver(bg),
+            startY = top + screenH,
             endY = legEndY + legStroke * 0.5f,
         )
         drawLine(
             brush = legBrush,
-            start = Offset(left + screenW * 0.22f, legStartY),
-            end = Offset(left + screenW * 0.22f - legOutX, legEndY),
+            start = Offset(left + screenW * 0.221f, legStartY),
+            end = Offset(left + screenW * 0.144f, legEndY),
             strokeWidth = legStroke,
             cap = StrokeCap.Round,
         )
         drawLine(
             brush = legBrush,
-            start = Offset(left + screenW * 0.78f, legStartY),
-            end = Offset(left + screenW * 0.78f + legOutX, legEndY),
+            start = Offset(left + screenW * 0.779f, legStartY),
+            end = Offset(left + screenW * 0.856f, legEndY),
             strokeWidth = legStroke,
             cap = StrokeCap.Round,
         )
@@ -733,7 +733,7 @@ internal fun TvGlyph(glyphSize: Dp, color: Color, bg: Color) {
         val frameBrush = Brush.verticalGradient(
             0f to color,
             0.55f to color.copy(alpha = 0.88f).compositeOver(bg),
-            1f to color.copy(alpha = 0.62f).compositeOver(bg),
+            1f to color.copy(alpha = 0.68f).compositeOver(bg),
             startY = top,
             endY = top + screenH,
         )
@@ -744,33 +744,41 @@ internal fun TvGlyph(glyphSize: Dp, color: Color, bg: Color) {
             cornerRadius = outerR,
         )
 
-        val inset = screenW * 0.085f
-        val inL = left + inset
-        val inT = top + inset
-        val inW = screenW - inset * 2f
-        val inH = screenH - inset * 2f
-        val inR = CornerRadius((screenH * 0.22f - inset * 0.72f).coerceAtLeast(4f))
+        val bezel = s * 0.084f
+        val inL = left + bezel
+        val inT = top + bezel
+        val inW = screenW - bezel * 2f
+        val inH = screenH - bezel * 2f
+        val inR = CornerRadius(s * 0.042f)
+
+        val isDarkContainer = color.luminance() > bg.luminance()
+        val panelBg = if (isDarkContainer) {
+            Color.Black.copy(alpha = 0.38f).compositeOver(bg)
+        } else {
+            color.copy(alpha = 0.22f).compositeOver(bg)
+        }
+        val glowTint = if (isDarkContainer) color else bg
 
         drawRoundRect(
-            color = color.copy(alpha = 0.16f).compositeOver(bg),
+            color = panelBg,
             topLeft = Offset(inL, inT),
             size = Size(inW, inH),
             cornerRadius = inR,
         )
 
         clipPath(Path().apply { addRoundRect(RoundRect(inL, inT, inL + inW, inT + inH, inR)) }) {
-            val glowCenter = Offset(inL + inW * 0.50f, inT + inH * 1.02f)
+            val glowCenter = Offset(inL + inW * 0.50f, inT + inH * 0.98f)
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        color.copy(alpha = 0.55f),
-                        color.copy(alpha = 0.16f),
-                        color.copy(alpha = 0f),
+                        glowTint.copy(alpha = 0.56f),
+                        glowTint.copy(alpha = 0.22f),
+                        glowTint.copy(alpha = 0f),
                     ),
                     center = glowCenter,
-                    radius = inW * 0.68f,
+                    radius = inW * 0.62f,
                 ),
-                radius = inW * 0.68f,
+                radius = inW * 0.62f,
                 center = glowCenter,
             )
         }
