@@ -209,6 +209,8 @@ private fun TvVideoPlayerContent(
     BackHandler {
         when {
             showMoreMenu -> showMoreMenu = false
+            pendingSeekMs != null -> pendingSeekMs = null
+            controlsVisible -> controlsVisible = false
             else -> onDismiss()
         }
     }
@@ -867,7 +869,6 @@ private fun TvImageViewerContent(
             .focusable(enabled = !dockVisible),
         contentAlignment = Alignment.Center,
     ) {
-        // Resimler arası yönlü yatay kayma animasyonu
         AnimatedContent(
             targetState = currentIndex to item,
             transitionSpec = {
