@@ -242,8 +242,9 @@ internal fun TvSettingsScreen(
             targetState = activeTab,
             transitionSpec = {
                 val slideSpec = motion.defaultSpatialSpec<IntOffset>()
-                (slideInVertically(slideSpec) { it / 8 } + fadeIn(motion.defaultEffectsSpec())) togetherWith
-                    (slideOutVertically(slideSpec) { -it / 8 } + fadeOut(motion.fastEffectsSpec()))
+                ((slideInVertically(slideSpec) { it / 8 } + fadeIn(motion.defaultEffectsSpec())) togetherWith
+                    (slideOutVertically(slideSpec) { -it / 8 } + fadeOut(motion.fastEffectsSpec())))
+                    .using(null)
             },
             modifier = Modifier
                 .weight(1f)
@@ -289,7 +290,7 @@ internal fun TvSettingsScreen(
                         modifier = Modifier
                             .fillMaxSize()
                             .verticalScroll(scrollState)
-                            .padding(vertical = 2.dp),
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
                         verticalArrangement = Arrangement.spacedBy(3.dp),
                     ) {
                         when (tab) {
@@ -729,7 +730,6 @@ private fun TvInlineUpdateCard(
     val actionBtnFocus = remember { FocusRequester() }
     var refocusAfterCheck by remember { mutableStateOf(false) }
 
-    // Kontrol bittiğinde odağı tekrar Denetle / Güncelle / Tekrar Dene butonuna döndürür
     LaunchedEffect(state) {
         if (state !is TvUpdateUiState.Checking && state !is TvUpdateUiState.Idle && refocusAfterCheck) {
             delay(50)
@@ -752,7 +752,6 @@ private fun TvInlineUpdateCard(
             .animateContentSize(animationSpec = motion.defaultSpatialSpec()),
     ) {
         Box(modifier = Modifier.fillMaxWidth()) {
-            // Denetleme sırasında buton kaybolduğunda odağın sol panele kaçmasını önleyen 1dp çapa
             Box(
                 modifier = Modifier
                     .size(1.dp)
@@ -904,8 +903,9 @@ private fun TvInlineUpdateCard(
 @Composable
 private fun TvAboutHeroCard(versionName: String, versionCode: Long) {
     val scheme = MaterialTheme.colorScheme
+    // State doğrudan graphicsLayer içinde okunur -> 0 recomposition (TV performansı)
     val spinTransition = rememberInfiniteTransition(label = "tvAboutSpin")
-    val spin by spinTransition.animateFloat(
+    val spinState = spinTransition.animateFloat(
         initialValue = 0f,
         targetValue = 360f,
         animationSpec = infiniteRepeatable(tween(durationMillis = 24_000, easing = LinearEasing)),
@@ -929,8 +929,11 @@ private fun TvAboutHeroCard(versionName: String, versionCode: Long) {
                 Box(
                     Modifier
                         .fillMaxSize()
-                        .graphicsLayer { rotationZ = spin }
-                        .clip(badgeShape)
+                        .graphicsLayer {
+                            rotationZ = spinState.value
+                            shape = badgeShape
+                            clip = true
+                        }
                         .background(scheme.primaryContainer),
                 )
                 LogoGlyph(38.dp, scheme.onPrimaryContainer)
