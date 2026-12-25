@@ -137,7 +137,7 @@ internal fun TvSettingsScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
                     text = tvUiTr("Ayarlar", "Settings"),
@@ -594,7 +594,7 @@ private fun TvExpressiveThemePicker(
 
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         labels.forEachIndexed { index, label ->
             val selected = selectedIndex == index
