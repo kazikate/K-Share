@@ -11,13 +11,11 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -31,6 +29,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -166,7 +165,6 @@ fun TvApp(
     var webQrMode by remember { mutableStateOf(false) }
     var viewingMedia by remember { mutableStateOf<Pair<List<TvMediaItem>, Int>?>(null) }
     var lastMedia by remember { mutableStateOf<Pair<List<TvMediaItem>, Int>?>(null) }
-    var showUpdateSheet by remember { mutableStateOf(false) }
     var showNameDialog by remember { mutableStateOf(false) }
     var showPrivilegeSheet by remember { mutableStateOf(false) }
 
@@ -304,7 +302,7 @@ fun TvApp(
             AnimatedContent(
                 targetState = webQrMode,
                 transitionSpec = {
-                    val slideSpec = spring<IntOffset>(dampingRatio = 0.78f, stiffness = 360f)
+                    val slideSpec = motion.defaultSpatialSpec<IntOffset>()
                     if (targetState) {
                         (slideInHorizontally(slideSpec) { it / 3 } + fadeIn(motion.defaultEffectsSpec())) togetherWith
                             (slideOutHorizontally(slideSpec) { -it / 3 } + fadeOut(motion.fastEffectsSpec()))
@@ -315,96 +313,119 @@ fun TvApp(
                 },
                 label = "tvWebQrModeSwitch",
             ) { isWebQr ->
-                if (isWebQr) {
-                    TvWebQrScreen(
-                        server = webServer,
-                        uris = selectedUris,
-                        onBack = { webQrMode = false },
-                    )
-                } else {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 18.dp, vertical = 14.dp),
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    ) {
-                        TvNavRail(
-                            selected = section,
-                            deviceName = deviceName,
-                            selectedCount = selectedUris.size,
-                            isActive = state.stage == Stage.Advertising ||
-                                state.stage == Stage.Discovering ||
-                                state.stage == Stage.Transferring,
-                            onSelect = { section = it },
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(
+                            if (isWebQr != webQrMode) Modifier.focusProperties { canFocus = false }
+                            else Modifier,
+                        ),
+                ) {
+                    if (isWebQr) {
+                        TvWebQrScreen(
+                            server = webServer,
+                            uris = selectedUris,
+                            onBack = { webQrMode = false },
                         )
-
-                        AnimatedContent(
-                            targetState = section,
-                            transitionSpec = {
-                                val slideSpec = spring<IntOffset>(dampingRatio = 0.80f, stiffness = 400f)
-                                (slideInVertically(slideSpec) { it / 10 } + fadeIn(motion.defaultEffectsSpec())) togetherWith
-                                    (slideOutVertically(slideSpec) { -it / 10 } + fadeOut(motion.fastEffectsSpec()))
-                            },
+                    } else {
+                        Row(
                             modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight(),
-                            label = "tvSectionSwitch",
-                        ) { activeSection ->
-                            when (activeSection) {
-                                TvSection.Receive -> TvReceiveScreen(
-                                    state = state,
-                                    recentFiles = files.take(6),
-                                    deviceName = deviceName,
-                                    lanEndpoint = lanEndpoint,
-                                    pairUri = remember(lanEndpoint, deviceName) { vm.buildPairUri() },
-                                    onRestartReceive = { vm.startReceiving() },
-                                    onOpenWebShare = { webQrMode = true },
-                                    onTogglePause = { vm.togglePause() },
-                                    onCancelTransfer = { vm.cancel() },
-                                    onOpenFile = { uri, name ->
-                                        openFileSmart(uri, name, files.map { it.uri to it.name })
+                                .fillMaxSize()
+                                .padding(horizontal = 18.dp, vertical = 14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        ) {
+                            TvNavRail(
+                                selected = section,
+                                deviceName = deviceName,
+                                selectedCount = selectedUris.size,
+                                isActive = state.stage == Stage.Advertising ||
+                                    state.stage == Stage.Discovering ||
+                                    state.stage == Stage.Transferring,
+                                onSelect = { section = it },
+                            )
+
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                                    .focusGroup(),
+                            ) {
+                                AnimatedContent(
+                                    targetState = section,
+                                    transitionSpec = {
+                                        val slideSpec = motion.defaultSpatialSpec<IntOffset>()
+                                        (slideInVertically(slideSpec) { it / 10 } + fadeIn(motion.defaultEffectsSpec())) togetherWith
+                                            (slideOutVertically(slideSpec) { -it / 10 } + fadeOut(motion.fastEffectsSpec()))
                                     },
-                                )
-                                TvSection.Send -> TvSendScreen(
-                                    state = state,
-                                    selectedUris = selectedUris,
-                                    onRefreshPeers = { vm.startSending() },
-                                    onPickFromExplorer = { section = TvSection.Files },
-                                    onRemoveSelected = { vm.remove(it) },
-                                    onClearSelected = { vm.clearSelected() },
-                                    onSendToPeer = { peer -> vm.sendTo(peer) },
-                                    onOpenWebShare = { webQrMode = true },
-                                    onTogglePause = { vm.togglePause() },
-                                    onCancelTransfer = { vm.cancel() },
-                                )
-                                TvSection.Files -> TvFileExplorerScreen(
-                                    selectedUris = selectedUris,
-                                    onToggleSelect = { vm.toggle(it) },
-                                    onSendSelected = { uris ->
-                                        vm.setSelected(uris)
-                                        section = TvSection.Send
-                                    },
-                                    onOpenFile = ::openFileSmart,
-                                )
-                                TvSection.Stats -> TvStatsScreen(
-                                    store = statsStore,
-                                    statsEnabled = settings.statsEnabled,
-                                    onEnableStats = { settings.updateStatsEnabled(true) },
-                                )
-                                TvSection.Settings -> TvSettingsScreen(
-                                    settings = settings,
-                                    deviceName = deviceName,
-                                    parallelEnabled = parallelEnabled,
-                                    permissionsGranted = permissionsGranted,
-                                    isRealTv = isRealTv,
-                                    appVersion = appVersion,
-                                    appVersionCode = appVersionCode,
-                                    onParallelChange = { vm.setParallelEnabled(it) },
-                                    onEditName = { showNameDialog = true },
-                                    onOpenPrivilegeSheet = { showPrivilegeSheet = true },
-                                    onCheckUpdates = { showUpdateSheet = true },
-                                    onExitTvPreview = { settings.updateForceTvMode(false) },
-                                )
+                                    modifier = Modifier.fillMaxSize(),
+                                    label = "tvSectionSwitch",
+                                ) { activeSection ->
+                                    // Çıkmakta olan sekme odak kabul etmez -> sağa basınca asla tab bar'a geri sekmez
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .then(
+                                                if (activeSection != section) Modifier.focusProperties { canFocus = false }
+                                                else Modifier,
+                                            ),
+                                    ) {
+                                        when (activeSection) {
+                                            TvSection.Receive -> TvReceiveScreen(
+                                                state = state,
+                                                recentFiles = files.take(6),
+                                                deviceName = deviceName,
+                                                lanEndpoint = lanEndpoint,
+                                                pairUri = remember(lanEndpoint, deviceName) { vm.buildPairUri() },
+                                                onRestartReceive = { vm.startReceiving() },
+                                                onOpenWebShare = { webQrMode = true },
+                                                onTogglePause = { vm.togglePause() },
+                                                onCancelTransfer = { vm.cancel() },
+                                                onOpenFile = { uri, name ->
+                                                    openFileSmart(uri, name, files.map { it.uri to it.name })
+                                                },
+                                            )
+                                            TvSection.Send -> TvSendScreen(
+                                                state = state,
+                                                selectedUris = selectedUris,
+                                                onRefreshPeers = { vm.startSending() },
+                                                onPickFromExplorer = { section = TvSection.Files },
+                                                onRemoveSelected = { vm.remove(it) },
+                                                onClearSelected = { vm.clearSelected() },
+                                                onSendToPeer = { peer -> vm.sendTo(peer) },
+                                                onOpenWebShare = { webQrMode = true },
+                                                onTogglePause = { vm.togglePause() },
+                                                onCancelTransfer = { vm.cancel() },
+                                            )
+                                            TvSection.Files -> TvFileExplorerScreen(
+                                                selectedUris = selectedUris,
+                                                onToggleSelect = { vm.toggle(it) },
+                                                onSendSelected = { uris ->
+                                                    vm.setSelected(uris)
+                                                    section = TvSection.Send
+                                                },
+                                                onOpenFile = ::openFileSmart,
+                                            )
+                                            TvSection.Stats -> TvStatsScreen(
+                                                store = statsStore,
+                                                statsEnabled = settings.statsEnabled,
+                                                onEnableStats = { settings.updateStatsEnabled(true) },
+                                            )
+                                            TvSection.Settings -> TvSettingsScreen(
+                                                settings = settings,
+                                                deviceName = deviceName,
+                                                parallelEnabled = parallelEnabled,
+                                                permissionsGranted = permissionsGranted,
+                                                isRealTv = isRealTv,
+                                                appVersion = appVersion,
+                                                appVersionCode = appVersionCode,
+                                                onParallelChange = { vm.setParallelEnabled(it) },
+                                                onEditName = { showNameDialog = true },
+                                                onOpenPrivilegeSheet = { showPrivilegeSheet = true },
+                                                onExitTvPreview = { settings.updateForceTvMode(false) },
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -415,8 +436,8 @@ fun TvApp(
         // Gelen Bağlantı Onay Pop-up'ı
         AnimatedVisibility(
             visible = showIncomingOverlay && lastIncoming != null,
-            enter = fadeIn(tween(240)),
-            exit = fadeOut(tween(180)),
+            enter = fadeIn(motion.defaultEffectsSpec()),
+            exit = fadeOut(motion.fastEffectsSpec()),
         ) {
             Box(
                 modifier = Modifier
@@ -427,7 +448,7 @@ fun TvApp(
         AnimatedVisibility(
             visible = showIncomingOverlay && lastIncoming != null,
             enter = fadeIn(motion.defaultEffectsSpec()) +
-                scaleIn(spring(dampingRatio = 0.72f, stiffness = 380f), initialScale = 0.88f),
+                scaleIn(motion.defaultSpatialSpec(), initialScale = 0.88f),
             exit = fadeOut(motion.fastEffectsSpec()) +
                 scaleOut(motion.fastSpatialSpec(), targetScale = 0.92f),
             modifier = Modifier.align(Alignment.Center),
@@ -445,11 +466,11 @@ fun TvApp(
             }
         }
 
-        // Cihaz Adı Değiştirme Pop-up'ı (TV D-Pad uyumlu)
+        // Cihaz Adı Değiştirme Pop-up'ı
         AnimatedVisibility(
             visible = showNameDialog,
-            enter = fadeIn(tween(220)),
-            exit = fadeOut(tween(160)),
+            enter = fadeIn(motion.defaultEffectsSpec()),
+            exit = fadeOut(motion.fastEffectsSpec()),
         ) {
             Box(
                 modifier = Modifier
@@ -460,7 +481,7 @@ fun TvApp(
         AnimatedVisibility(
             visible = showNameDialog,
             enter = fadeIn(motion.defaultEffectsSpec()) +
-                scaleIn(spring(dampingRatio = 0.74f, stiffness = 380f), initialScale = 0.88f),
+                scaleIn(motion.defaultSpatialSpec(), initialScale = 0.88f),
             exit = fadeOut(motion.fastEffectsSpec()) +
                 scaleOut(motion.fastSpatialSpec(), targetScale = 0.92f),
             modifier = Modifier.align(Alignment.Center),
@@ -479,11 +500,11 @@ fun TvApp(
             )
         }
 
-        // Paket Yükleyici Pop-up'ı (TV D-Pad uyumlu)
+        // Paket Yükleyici Pop-up'ı
         AnimatedVisibility(
             visible = pendingInstall != null && lastInstallReq != null,
-            enter = fadeIn(tween(220)),
-            exit = fadeOut(tween(160)),
+            enter = fadeIn(motion.defaultEffectsSpec()),
+            exit = fadeOut(motion.fastEffectsSpec()),
         ) {
             Box(
                 modifier = Modifier
@@ -494,7 +515,7 @@ fun TvApp(
         AnimatedVisibility(
             visible = pendingInstall != null && lastInstallReq != null,
             enter = fadeIn(motion.defaultEffectsSpec()) +
-                scaleIn(spring(dampingRatio = 0.74f, stiffness = 380f), initialScale = 0.88f),
+                scaleIn(motion.defaultSpatialSpec(), initialScale = 0.88f),
             exit = fadeOut(motion.fastEffectsSpec()) +
                 scaleOut(motion.fastSpatialSpec(), targetScale = 0.92f),
             modifier = Modifier.align(Alignment.Center),
@@ -512,9 +533,9 @@ fun TvApp(
         AnimatedVisibility(
             visible = viewingMedia != null && lastMedia != null,
             enter = fadeIn(motion.defaultEffectsSpec()) +
-                scaleIn(spring(dampingRatio = 0.82f, stiffness = 360f), initialScale = 0.92f),
+                scaleIn(motion.defaultSpatialSpec(), initialScale = 0.92f),
             exit = fadeOut(motion.fastEffectsSpec()) +
-                scaleOut(spring(dampingRatio = 0.86f, stiffness = 400f), targetScale = 0.92f),
+                scaleOut(motion.fastSpatialSpec(), targetScale = 0.92f),
         ) {
             lastMedia?.let { (mediaList, startIndex) ->
                 TvMediaViewerOverlay(
@@ -529,13 +550,6 @@ fun TvApp(
                 )
             }
         }
-    }
-
-    if (showUpdateSheet && appVersion.isNotEmpty()) {
-        UpdateSheet(
-            currentVersion = appVersion,
-            onDismiss = { showUpdateSheet = false },
-        )
     }
 
     if (showPrivilegeSheet) {
@@ -556,17 +570,18 @@ private fun TvNavRail(
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
     val firstFocus = remember { FocusRequester() }
     var railFocused by remember { mutableStateOf(false) }
 
     val railWidth by animateDpAsState(
         targetValue = if (railFocused) 206.dp else 76.dp,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 420f),
+        animationSpec = motion.defaultSpatialSpec(),
         label = "tvRailWidth",
     )
     val labelAlpha by animateFloatAsState(
         targetValue = if (railFocused) 1f else 0f,
-        animationSpec = tween(durationMillis = if (railFocused) 180 else 110),
+        animationSpec = motion.fastEffectsSpec(),
         label = "tvRailLabelAlpha",
     )
 
@@ -580,12 +595,12 @@ private fun TvNavRail(
     val badgeShape = remember { SettingsPolygonShape(settingsBadgePolygon) }
     val logoContainerColor by animateColorAsState(
         targetValue = if (isActive) scheme.primaryContainer else scheme.surfaceContainerHighest,
-        animationSpec = tween(300),
+        animationSpec = motion.defaultEffectsSpec(),
         label = "railLogoBg",
     )
     val logoContentColor by animateColorAsState(
         targetValue = if (isActive) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
-        animationSpec = tween(300),
+        animationSpec = motion.defaultEffectsSpec(),
         label = "railLogoFg",
     )
 
@@ -600,6 +615,7 @@ private fun TvNavRail(
             .width(railWidth)
             .fillMaxHeight()
             .clipToBounds()
+            .focusGroup()
             .onFocusChanged { railFocused = it.hasFocus },
     ) {
         Column(
@@ -609,7 +625,6 @@ private fun TvNavRail(
             horizontalAlignment = Alignment.Start,
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            // 76dp dar genişlikte: 10dp dış padding + 6dp sol padding + 44dp logo + 6dp + 10dp = 76dp (tam merkezli, hiç kaymaz)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -708,6 +723,7 @@ private fun TvNavItem(
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
     TvFocusableCard(
         onClick = onClick,
         shape = CircleShape,
@@ -722,10 +738,9 @@ private fun TvNavItem(
                 selected -> scheme.onPrimaryContainer
                 else -> scheme.onSurfaceVariant
             },
-            animationSpec = tween(180),
+            animationSpec = motion.fastEffectsSpec(),
             label = "navTint",
         )
-        // 76dp dar genişlikte: 10dp dış + 18dp sol + 20dp ikon + 18dp + 10dp = 76dp (ikon asla yerinden oynamaz)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1062,16 +1077,16 @@ internal fun TvStackToggleRow(
     onToggle: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val morphSpring = spring<Dp>(dampingRatio = 0.72f, stiffness = 460f)
+    val motion = MaterialTheme.motionScheme
 
     val topR by animateDpAsState(
         targetValue = if (checked || pos == SegmentPos.Single || pos == SegmentPos.Top) 24.dp else 6.dp,
-        animationSpec = morphSpring,
+        animationSpec = motion.fastSpatialSpec(),
         label = "tvStackTopR",
     )
     val botR by animateDpAsState(
         targetValue = if (checked || pos == SegmentPos.Single || pos == SegmentPos.Bottom) 24.dp else 6.dp,
-        animationSpec = morphSpring,
+        animationSpec = motion.fastSpatialSpec(),
         label = "tvStackBotR",
     )
     val shape = RoundedCornerShape(
@@ -1134,9 +1149,10 @@ internal fun Modifier.animatedTvFocusRing(
     ringColor: Color,
     gapColor: Color,
 ): Modifier {
+    val motion = MaterialTheme.motionScheme
     val ringAlpha by animateFloatAsState(
         targetValue = if (focused) 1f else 0f,
-        animationSpec = tween(150),
+        animationSpec = motion.fastEffectsSpec(),
         label = "animatedFocusRingAlpha",
     )
     return tvFocusRing(
@@ -1218,15 +1234,22 @@ internal fun TvFocusableCard(
     content: @Composable (focused: Boolean) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
     var focused by remember { mutableStateOf(false) }
+
+    val focusScale by animateFloatAsState(
+        targetValue = if (focused) 1.012f else 1f,
+        animationSpec = motion.fastSpatialSpec(),
+        label = "tvFocusScale",
+    )
     val bg by animateColorAsState(
         targetValue = if (focused) focusedContainerColor else containerColor,
-        animationSpec = tween(160),
+        animationSpec = motion.fastEffectsSpec(),
         label = "tvFocusBg",
     )
     val ringAlpha by animateFloatAsState(
         targetValue = if (focused) 1f else 0f,
-        animationSpec = tween(150),
+        animationSpec = motion.fastEffectsSpec(),
         label = "tvFocusRingAlpha",
     )
     val ringColor = when (focusedContainerColor) {
@@ -1240,6 +1263,10 @@ internal fun TvFocusableCard(
         color = bg,
         tonalElevation = if (focused) 6.dp else 0.dp,
         modifier = modifier
+            .graphicsLayer {
+                scaleX = focusScale
+                scaleY = focusScale
+            }
             .tvFocusRing(
                 shape = shape,
                 focused = focused,
