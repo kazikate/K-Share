@@ -125,10 +125,11 @@ fun WearApp(
                         onFiles = { screen = Screen.Files },
                         onName = { screen = Screen.Name },
                     )
-                    Screen.Pick -> PickScreen(
-                        selected = selected,
-                        onToggle = vm::toggle,
-                        onNext = { screen = Screen.Peers },
+                    Screen.Pick -> FilesScreen(
+                        pickMode = true,
+                        onSendUris = { uris -> vm.setSelected(uris); screen = Screen.Peers },
+                        onInstall = { installSource = it },
+                        onPreviewText = { textSource = it },
                     )
                     Screen.Note -> NoteScreen(
                         onSend = { uri ->
@@ -159,6 +160,7 @@ fun WearApp(
                         onPreviewText = { textSource = it },
                     )
                     Screen.Files -> FilesScreen(
+                        pickMode = false,
                         onSendUris = { uris -> vm.setSelected(uris); screen = Screen.Peers },
                         onInstall = { installSource = it },
                         onPreviewText = { textSource = it },
