@@ -1,7 +1,9 @@
 package com.kshare.core
 
+import android.app.UiModeManager
 import android.content.Context
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
@@ -47,19 +49,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
-/** Yerel ağ kontrol sunucusunun aktif bağlantı bilgisi (TV / doğrudan QR eşleşmesi için). */
 data class LanListenEndpoint(
     val ip: String,
     val port: Int,
     val deviceId: String,
 )
 
-/**
- * Quick Share tarzı aktarım motoru.
- * Cihaz keşfi hem Google Nearby Connections hem de yerel ağ (mDNS + UDP Broadcast) üzerinden yapılır;
- * aynı cihaz [myDeviceId] üzerinden tekilleştirilir. Bağlantıda öncelikle doğrudan LAN (KSL2 çift yönlü
- * doğrulamalı ECDH + AES-256-GCM) denenir, başarısız olursa otomatik olarak Nearby Connections yoluna geçilir.
- */
 class KShareEngine(context: Context, var deviceName: String) {
 
     private data class DirectLanTarget(
@@ -67,6 +62,7 @@ class KShareEngine(context: Context, var deviceName: String) {
         val name: String,
         val host: String,
         val port: Int,
+        val isTv: Boolean = false,
     )
 
     private val app = context.applicationContext
@@ -82,13 +78,22 @@ class KShareEngine(context: Context, var deviceName: String) {
     private val wifi = WifiKeeper(app)
     private val secureRandom: SecureRandom by lazy { SecureRandom() }
 
-    private val myType: String =
-        if (app.packageManager.hasSystemFeature(PackageManager.FEATURE_WATCH)) "W" else "P"
+    private val isWatchDevice: Boolean =
+        app.packageManager.hasSystemFeature(PackageManager.FEATURE_WATCH)
 
-    /** Paralel aktarım tercihi (saatte daima 1 akış kullanılır). */
+    private val isTvDevice: Boolean = !isWatchDevice && (
+        app.getSystemService(UiModeManager::class.java)?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION ||
+            app.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+        )
+
+    private val myType: String = when {
+        isWatchDevice -> "W"
+        isTvDevice -> "T"
+        else -> "P"
+    }
+
     @Volatile var parallelEnabled: Boolean = true
 
-    /** Kurulum başına sabit kriptografik cihaz kimliği. */
     private val myUid: String = prefs.getString("uid", null)?.takeIf { it.isNotBlank() }
         ?: UUID.randomUUID().toString().replace("-", "").take(12).also {
             prefs.edit().putString("uid", it).apply()
@@ -123,7 +128,6 @@ class KShareEngine(context: Context, var deviceName: String) {
     private val outgoing = HashSet<Long>()
     private val cancelledItems = ConcurrentHashMap.newKeySet<Long>()
 
-    // Nearby + LAN + Doğrudan QR birleşik cihaz tablosu (anahtar: deviceId)
     private val peerOrder = LinkedHashSet<String>()
     private val nearbyPeers = HashMap<String, NearbyPeerInfo>()
     private val endpointToDeviceId = HashMap<String, String>()
@@ -142,7 +146,6 @@ class KShareEngine(context: Context, var deviceName: String) {
     private var retryTargetKey: String? = null
     private var retryOldPeerId: String? = null
 
-    // Kriptografik güvenilir cihaz doğrulama durumu (Nearby)
     private val pendingAuthDigits = HashMap<String, String>()
     private val pendingPeerKeys = HashMap<String, String>()
     private val pendingPeerNames = HashMap<String, String>()
@@ -155,7 +158,6 @@ class KShareEngine(context: Context, var deviceName: String) {
     private var authTimeoutJob: Job? = null
     private var outgoingAuthGate: CompletableDeferred<Boolean>? = null
 
-    // Doğrudan LAN kontrol kanalı (mDNS/UDP -> TCP KSL2 el sıkışması + heartbeat)
     private var lanServerJob: Job? = null
     @Volatile private var lanControlServer: ServerSocket? = null
     private var lanSessionJob: Job? = null
@@ -228,7 +230,8 @@ class KShareEngine(context: Context, var deviceName: String) {
 
     private fun advName() = "$deviceName${TransferProtocol.TYPE_TAG}$myType:$myUid"
 
-    private fun parseName(raw: String): Triple<String, Boolean, String> {
+    /** Returns Quad(name, isWatch, isTv, deviceKey). */
+    private fun parseName(raw: String): Quad<String, Boolean, Boolean, String> {
         val i = raw.lastIndexOf(TransferProtocol.TYPE_TAG)
         if (i >= 0) {
             val name = raw.substring(0, i)
@@ -236,14 +239,17 @@ class KShareEngine(context: Context, var deviceName: String) {
             if (tail.length >= 3 && tail[1] == ':') {
                 val type = tail[0]
                 val uid = tail.substring(2)
-                return Triple(name, type == 'W', "$type:$uid")
+                return Quad(name, type == 'W', type == 'T', "$type:$uid")
             }
             if (tail.length == 1) {
-                return Triple(name, tail[0] == 'W', "legacy:${tail[0]}:$name")
+                val t = tail[0]
+                return Quad(name, t == 'W', t == 'T', "legacy:$t:$name")
             }
         }
-        return Triple(raw, false, "legacy:$raw")
+        return Quad(raw, false, false, "legacy:$raw")
     }
+
+    private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
 
     private fun publishPeers() {
         val merged = peerOrder.mapNotNull { devId ->
@@ -251,9 +257,9 @@ class KShareEngine(context: Context, var deviceName: String) {
             val direct = directLanPeers[devId]
             val nb = nearbyPeers[devId]
             when {
-                lan != null -> Peer(devId, lan.name, lan.isWatch)
-                direct != null -> Peer(devId, direct.name, false)
-                nb != null -> Peer(devId, nb.name, nb.isWatch)
+                lan != null -> Peer(devId, lan.name, lan.isWatch, isTv = lan.deviceId.startsWith("T:"))
+                direct != null -> Peer(devId, direct.name, false, isTv = direct.isTv)
+                nb != null -> Peer(devId, nb.name, nb.isWatch, isTv = nb.isTv)
                 else -> null
             }
         }
@@ -378,8 +384,6 @@ class KShareEngine(context: Context, var deviceName: String) {
             if (savedError != null) setError(savedError)
         }
     }
-
-    // ---------- genel API ----------
 
     fun clearTransfers() {
         errorClearJob?.cancel()
@@ -526,20 +530,19 @@ class KShareEngine(context: Context, var deviceName: String) {
         }
     }
 
-    /** QR ile okutulan cihazı keşif beklemeden doğrudan hedef listesine ekler. */
     fun registerDirectLanPeer(host: String, port: Int, deviceId: String, name: String): Peer {
-        val safeId = deviceId.trim().ifEmpty { "P:qr_${host}_$port" }
+        val safeId = deviceId.trim().ifEmpty { "P:lan_${host}_$port" }
         val safeName = name.trim().ifEmpty { host }
-        directLanPeers[safeId] = DirectLanTarget(safeId, safeName, host, port)
+        val isTv = safeId.startsWith("T:")
+        directLanPeers[safeId] = DirectLanTarget(safeId, safeName, host, port, isTv)
         peerOrder.add(safeId)
         if (_state.value.stage == Stage.Idle) {
             _state.update { it.copy(stage = Stage.Discovering) }
         }
         publishPeers()
-        return Peer(safeId, safeName, false)
+        return Peer(safeId, safeName, false, isTv = isTv)
     }
 
-    /** QR ile okutulan cihaza keşif beklemeden doğrudan KSL2 şifreli LAN bağlantısı kurar. */
     fun sendDirectLan(host: String, port: Int, deviceId: String, name: String, uris: List<Uri>) {
         if (uris.isEmpty()) return
         sending = true
@@ -663,13 +666,8 @@ class KShareEngine(context: Context, var deviceName: String) {
         }
     }
 
-    fun confirmOutgoing() {
-        // ViewModel uyumluluğu için korunur.
-    }
-
-    fun declineOutgoing() {
-        cancelTransfer()
-    }
+    fun confirmOutgoing() {}
+    fun declineOutgoing() { cancelTransfer() }
 
     fun accept() {
         val req = _state.value.incoming ?: return
@@ -694,7 +692,6 @@ class KShareEngine(context: Context, var deviceName: String) {
         client.rejectConnection(req.endpointId)
     }
 
-    /** Kuyruktaki veya o an aktarılan tek bir dosyayı diğerlerini bozmadan iptal eder. */
     fun cancelItem(id: Long) {
         val existing = _state.value.transfers.firstOrNull { it.id == id } ?: return
         if (existing.finished) return
@@ -827,9 +824,7 @@ class KShareEngine(context: Context, var deviceName: String) {
         wifiTransport.closeAll()
         closeLanServer()
         closeLanSession()
-        if (lanTouched) {
-            lanDiscovery.stopAll()
-        }
+        if (lanTouched) lanDiscovery.stopAll()
         fastAddr = null
         if (nearbyTouched) {
             client.stopAdvertising()
@@ -855,8 +850,6 @@ class KShareEngine(context: Context, var deviceName: String) {
         activeEndpoint = null
         _state.update { ShareState(received = it.received, transfers = it.transfers) }
     }
-
-    // ---------- Doğrudan LAN (mDNS + UDP + KSL2 çift yönlü kontrol kanalı) ----------
 
     private fun startLanControlServer(gen: Int) {
         closeLanServer()
@@ -958,7 +951,6 @@ class KShareEngine(context: Context, var deviceName: String) {
                 return
             }
 
-            // İstemcinin açık anahtarı KSL2 transkript imzasıyla zaten doğrulandı
             val pendingTrustName = TrustedKeyStore.consumePendingTrust(hs.peerDeviceId)
             if (pendingTrustName != null && hs.peerIdentityPub.isNotEmpty()) {
                 TrustedKeyStore.pin(app, hs.peerDeviceId, pendingTrustName.ifBlank { hs.peerName }, hs.peerIdentityPub)
@@ -1233,16 +1225,14 @@ class KShareEngine(context: Context, var deviceName: String) {
         runCatching { sock?.close() }
     }
 
-    // ---------- Nearby geri çağrıları ----------
-
     private val discoveryCallback = object : EndpointDiscoveryCallback() {
         override fun onEndpointFound(id: String, info: DiscoveredEndpointInfo) {
-            val (n, isWatch, key) = parseName(info.endpointName)
+            val (n, isWatch, isTv, key) = parseName(info.endpointName)
             val prev = nearbyPeers[key]
             if (prev != null && prev.endpointId != id) {
                 endpointToDeviceId.remove(prev.endpointId)
             }
-            nearbyPeers[key] = NearbyPeerInfo(id, n, isWatch)
+            nearbyPeers[key] = NearbyPeerInfo(id, n, isWatch, isTv = isTv)
             endpointToDeviceId[id] = key
             peerLastSeen[key] = System.currentTimeMillis()
             peerOrder.add(key)
@@ -1275,16 +1265,13 @@ class KShareEngine(context: Context, var deviceName: String) {
     private val connectionCallback = object : ConnectionLifecycleCallback() {
         override fun onConnectionInitiated(id: String, info: ConnectionInfo) {
             pendingAuthDigits[id] = info.authenticationDigits
+            val (n, _, _, key) = parseName(info.endpointName)
+            pendingPeerKeys[id] = key
+            pendingPeerNames[id] = n
             if (sending) {
-                val (n, _, key) = parseName(info.endpointName)
-                pendingPeerKeys[id] = key
-                pendingPeerNames[id] = n
                 _state.update { it.copy(outgoingCode = info.authenticationDigits) }
                 client.acceptConnection(id, payloadCallback)
             } else {
-                val (n, _, key) = parseName(info.endpointName)
-                pendingPeerKeys[id] = key
-                pendingPeerNames[id] = n
                 _state.update {
                     it.copy(
                         incoming = IncomingRequest(
@@ -1584,8 +1571,6 @@ class KShareEngine(context: Context, var deviceName: String) {
         }
     }
 
-    // ---------- Wi-Fi veri yolu koordinasyonu ----------
-
     private fun startFastServer(endpointId: String) {
         val gen = startGen
         wifiTransport.fastDone = false
@@ -1640,8 +1625,6 @@ class KShareEngine(context: Context, var deviceName: String) {
             }
         }
     }
-
-    // ---------- Nearby (yedek) yolu ----------
 
     private suspend fun awaitFastLink() {
         var waited = 0
