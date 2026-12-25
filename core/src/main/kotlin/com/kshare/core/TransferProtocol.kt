@@ -25,6 +25,7 @@ internal data class NearbyPeerInfo(
     val endpointId: String,
     val name: String,
     val isWatch: Boolean,
+    val isTv: Boolean = false,
 )
 
 internal class ItemCancelledException : Exception()
