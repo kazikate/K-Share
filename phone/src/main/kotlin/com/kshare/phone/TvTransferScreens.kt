@@ -61,6 +61,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -442,8 +443,9 @@ internal fun TvSendScreen(
     val scheme = MaterialTheme.colorScheme
     val motion = MaterialTheme.motionScheme
     val badgeShape = remember { SettingsPolygonShape(settingsBadgePolygon) }
+    // State doğrudan graphicsLayer içinde okunur -> 0 recomposition (TV performansı)
     val spinTransition = rememberInfiniteTransition(label = "tvPeerBadgeSpin")
-    val spin by spinTransition.animateFloat(
+    val spinState = spinTransition.animateFloat(
         initialValue = 0f,
         targetValue = 360f,
         animationSpec = infiniteRepeatable(tween(durationMillis = 20_000, easing = LinearEasing)),
@@ -702,7 +704,7 @@ internal fun TvSendScreen(
                                     horizontal = false,
                                     badgeSize = 112.dp,
                                     badgeShape = badgeShape,
-                                    spin = spin,
+                                    spinState = spinState,
                                     onClick = { if (selectedUris.isEmpty()) onPickFromExplorer() else onSendToPeer(p) },
                                     modifier = Modifier.fillMaxSize(),
                                 )
@@ -718,9 +720,9 @@ internal fun TvSendScreen(
                                     TvPeerCard(
                                         peer = p,
                                         horizontal = true,
-                                        badgeSize = 74.dp,
+                                        badgeSize = 148.dp,
                                         badgeShape = badgeShape,
-                                        spin = spin,
+                                        spinState = spinState,
                                         onClick = { if (selectedUris.isEmpty()) onPickFromExplorer() else onSendToPeer(p) },
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -748,7 +750,7 @@ internal fun TvSendScreen(
                                             horizontal = false,
                                             badgeSize = 62.dp,
                                             badgeShape = badgeShape,
-                                            spin = spin,
+                                            spinState = spinState,
                                             onClick = { if (selectedUris.isEmpty()) onPickFromExplorer() else onSendToPeer(p) },
                                             modifier = Modifier
                                                 .weight(1f)
@@ -760,9 +762,9 @@ internal fun TvSendScreen(
                                     TvPeerCard(
                                         peer = p,
                                         horizontal = true,
-                                        badgeSize = 72.dp,
+                                        badgeSize = 112.dp,
                                         badgeShape = badgeShape,
-                                        spin = spin,
+                                        spinState = spinState,
                                         onClick = { if (selectedUris.isEmpty()) onPickFromExplorer() else onSendToPeer(p) },
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -791,7 +793,7 @@ internal fun TvSendScreen(
                                                 horizontal = false,
                                                 badgeSize = 58.dp,
                                                 badgeShape = badgeShape,
-                                                spin = spin,
+                                                spinState = spinState,
                                                 onClick = { if (selectedUris.isEmpty()) onPickFromExplorer() else onSendToPeer(p) },
                                                 modifier = Modifier
                                                     .weight(1f)
@@ -804,7 +806,6 @@ internal fun TvSendScreen(
                         }
 
                         else -> {
-                            // 4'ten fazla cihaz -> Kenar yumuşatmalı kaydırılabilir liste
                             val listState = rememberLazyListState()
                             SheetScrollFadeBox(
                                 listState = listState,
@@ -823,7 +824,7 @@ internal fun TvSendScreen(
                                             horizontal = true,
                                             badgeSize = 54.dp,
                                             badgeShape = badgeShape,
-                                            spin = spin,
+                                            spinState = spinState,
                                             onClick = { if (selectedUris.isEmpty()) onPickFromExplorer() else onSendToPeer(p) },
                                             modifier = Modifier.fillMaxWidth(),
                                         )
@@ -844,11 +845,12 @@ private fun TvPeerCard(
     horizontal: Boolean,
     badgeSize: Dp,
     badgeShape: Shape,
-    spin: Float,
+    spinState: State<Float>,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val largeHorizontal = badgeSize >= 120.dp
     TvFocusableCard(
         onClick = onClick,
         shape = RoundedCornerShape(24.dp),
@@ -864,25 +866,28 @@ private fun TvPeerCard(
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 18.dp, vertical = 14.dp),
+                    .padding(horizontal = if (largeHorizontal) 22.dp else 18.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (largeHorizontal) 22.dp else 16.dp),
             ) {
                 Box(Modifier.size(badgeSize), contentAlignment = Alignment.Center) {
                     Box(
                         Modifier
                             .fillMaxSize()
-                            .graphicsLayer { rotationZ = spin }
-                            .clip(badgeShape)
+                            .graphicsLayer {
+                                rotationZ = spinState.value
+                                shape = badgeShape
+                                clip = true
+                            }
                             .background(badgeBg),
                     )
                     if (peer.isWatch) TvWatchGlyph(badgeSize * 0.46f, glyphTint)
                     else TvPhoneGlyph(badgeSize * 0.46f, glyphTint)
                 }
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
                         text = peer.name,
-                        style = MaterialTheme.typography.titleMedium,
+                        style = if (largeHorizontal) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = tint,
                         maxLines = 1,
@@ -890,7 +895,7 @@ private fun TvPeerCard(
                     )
                     Text(
                         text = if (peer.isWatch) "Wear OS" else tvUiTr("Göndermek için tıkla", "Click to send"),
-                        style = MaterialTheme.typography.bodySmall,
+                        style = if (largeHorizontal) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodySmall,
                         color = tint.copy(alpha = 0.78f),
                     )
                 }
@@ -907,8 +912,11 @@ private fun TvPeerCard(
                     Box(
                         Modifier
                             .fillMaxSize()
-                            .graphicsLayer { rotationZ = spin }
-                            .clip(badgeShape)
+                            .graphicsLayer {
+                                rotationZ = spinState.value
+                                shape = badgeShape
+                                clip = true
+                            }
                             .background(badgeBg),
                     )
                     if (peer.isWatch) TvWatchGlyph(badgeSize * 0.46f, glyphTint)
