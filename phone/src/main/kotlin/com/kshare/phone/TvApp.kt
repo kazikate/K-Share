@@ -47,6 +47,7 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
@@ -73,13 +74,13 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -88,7 +89,6 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -100,6 +100,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
@@ -280,7 +281,6 @@ fun TvApp(
             .background(scheme.background)
             .safeDrawingPadding(),
     ) {
-        // Yalnızca overlay gerçekten açıkken arka plan odağını kapat (asla canFocus = true set etme!)
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -403,7 +403,6 @@ fun TvApp(
             }
         }
 
-        // Gelen Bağlantı Onay Katmanı: Dim ayrı kararır, pop-up ayrı ölçeklenir
         AnimatedVisibility(
             visible = showIncomingOverlay && lastIncoming != null,
             enter = fadeIn(tween(240)),
@@ -436,7 +435,6 @@ fun TvApp(
             }
         }
 
-        // Tam Ekran TV Medya Oynatıcı (M3 açılış ve kapanış animasyonu)
         AnimatedVisibility(
             visible = viewingMedia != null && lastMedia != null,
             enter = fadeIn(motion.defaultEffectsSpec()) +
@@ -930,7 +928,70 @@ internal fun TvStackToggleRow(
 }
 
 /**
- * Tek tıklamalı, butonu küçültmeyen dış odak halkalı (outer halo) M3 Expressive D-Pad kartı.
+ * Kart sınırlarından taşmadan (0 overflow) eşmerkezli çift odak halkası çizer.
+ * Hem TvFocusableCard hem de PackageInstallSheet gibi standart M3 butonlarda kullanılabilir.
+ */
+internal fun Modifier.tvFocusRing(
+    shape: Shape,
+    focused: Boolean,
+    ringColor: Color,
+    gapColor: Color,
+    ringAlpha: Float = if (focused) 1f else 0f,
+): Modifier = this
+    .zIndex(if (focused) 1f else 0f)
+    .drawWithContent {
+        drawContent()
+        if (ringAlpha <= 0.01f) return@drawWithContent
+
+        val strokeW = 2.5.dp.toPx()
+        val gapW = 1.75.dp.toPx()
+        val outerInset = strokeW / 2f
+        val gapInset = strokeW + gapW / 2f
+
+        if (shape is CornerBasedShape) {
+            val maxR = minOf(size.width, size.height) / 2f
+            val tl = shape.topStart.toPx(size, this).coerceAtMost(maxR)
+            val tr = shape.topEnd.toPx(size, this).coerceAtMost(maxR)
+            val br = shape.bottomEnd.toPx(size, this).coerceAtMost(maxR)
+            val bl = shape.bottomStart.toPx(size, this).coerceAtMost(maxR)
+
+            fun concentricPath(inset: Float): Path = Path().apply {
+                addRoundRect(
+                    RoundRect(
+                        left = inset,
+                        top = inset,
+                        right = (size.width - inset).coerceAtLeast(inset),
+                        bottom = (size.height - inset).coerceAtLeast(inset),
+                        topLeftCornerRadius = CornerRadius((tl - inset).coerceAtLeast(0f)),
+                        topRightCornerRadius = CornerRadius((tr - inset).coerceAtLeast(0f)),
+                        bottomRightCornerRadius = CornerRadius((br - inset).coerceAtLeast(0f)),
+                        bottomLeftCornerRadius = CornerRadius((bl - inset).coerceAtLeast(0f)),
+                    ),
+                )
+            }
+
+            drawPath(
+                path = concentricPath(gapInset),
+                color = gapColor.copy(alpha = ringAlpha * 0.92f),
+                style = Stroke(width = gapW),
+            )
+            drawPath(
+                path = concentricPath(outerInset),
+                color = ringColor.copy(alpha = ringAlpha),
+                style = Stroke(width = strokeW),
+            )
+        } else {
+            val outline = shape.createOutline(size, layoutDirection, this)
+            drawOutline(
+                outline = outline,
+                color = ringColor.copy(alpha = ringAlpha),
+                style = Stroke(width = strokeW),
+            )
+        }
+    }
+
+/**
+ * Taşmayan eşmerkezli çift odak halkalı M3 Expressive D-Pad kartı.
  */
 @Composable
 internal fun TvFocusableCard(
@@ -944,11 +1005,6 @@ internal fun TvFocusableCard(
 ) {
     val scheme = MaterialTheme.colorScheme
     var focused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(
-        targetValue = if (focused) 1.015f else 1f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
-        label = "tvFocusScale",
-    )
     val bg by animateColorAsState(
         targetValue = if (focused) focusedContainerColor else containerColor,
         animationSpec = tween(160),
@@ -970,27 +1026,13 @@ internal fun TvFocusableCard(
         color = bg,
         tonalElevation = if (focused) 6.dp else 0.dp,
         modifier = modifier
-            .scale(scale)
-            .drawWithContent {
-                drawContent()
-                if (ringAlpha > 0.01f) {
-                    val gap = 2.dp.toPx()
-                    val strokeW = 2.5.dp.toPx()
-                    val expand = gap + strokeW / 2f
-                    val outline = shape.createOutline(
-                        size = Size(size.width + expand * 2f, size.height + expand * 2f),
-                        layoutDirection = layoutDirection,
-                        density = this,
-                    )
-                    translate(left = -expand, top = -expand) {
-                        drawOutline(
-                            outline = outline,
-                            color = ringColor.copy(alpha = ringAlpha),
-                            style = Stroke(width = strokeW),
-                        )
-                    }
-                }
-            }
+            .tvFocusRing(
+                shape = shape,
+                focused = focused,
+                ringColor = ringColor,
+                gapColor = scheme.background,
+                ringAlpha = ringAlpha,
+            )
             .onFocusChanged {
                 focused = it.isFocused
                 onFocusState?.invoke(it.isFocused)
