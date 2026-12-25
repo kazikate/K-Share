@@ -22,6 +22,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -73,10 +74,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -116,12 +128,19 @@ internal fun TvReceiveScreen(
     onDeleteFile: (Uri) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val badgeShape = remember { SettingsPolygonShape(settingsBadgePolygon) }
+    val spinTransition = rememberInfiniteTransition(label = "tvReceiveBadgeSpin")
+    val spinState = spinTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(durationMillis = 22_000, easing = LinearEasing)),
+        label = "spin",
+    )
 
     Row(
         modifier = Modifier.fillMaxSize(),
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        // Orta Alan: NavRail daralınca sadece burası genişler
         Column(
             modifier = Modifier
                 .weight(1f)
@@ -135,7 +154,7 @@ internal fun TvReceiveScreen(
             ) {
                 Column(
                     modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Text(
                         text = when (state.stage) {
@@ -144,7 +163,7 @@ internal fun TvReceiveScreen(
                             } else {
                                 tvUiTr("Dosya Alınıyor…", "Receiving Files…")
                             }
-                            Stage.Advertising -> tvUiTr("Almaya Hazır (LAN + Nearby)", "Ready to Receive (LAN + Nearby)")
+                            Stage.Advertising -> tvUiTr("Almaya Hazır", "Ready to Receive")
                             Stage.Connecting -> tvUiTr("Bağlanılıyor…", "Connecting…")
                             Stage.Done -> tvUiTr("Aktarım Tamamlandı", "Transfer Complete")
                             else -> tvUiTr("Alıcı Başlatılıyor…", "Starting Receiver…")
@@ -152,17 +171,6 @@ internal fun TvReceiveScreen(
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                         color = scheme.onSurface,
-                    )
-                    Text(
-                        text = if (lanEndpoint != null) {
-                            "$deviceName · ${lanEndpoint.ip}:${lanEndpoint.port}"
-                        } else {
-                            tvUiTr("$deviceName · Nearby aktif, Wi-Fi bekleniyor", "$deviceName · Nearby active, waiting for Wi-Fi")
-                        },
-                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                        color = scheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
                     )
 
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -272,8 +280,8 @@ internal fun TvReceiveScreen(
                         Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(24.dp)) {
                             Text(
                                 text = tvUiTr(
-                                    "Henüz alınan dosya yok. Telefonundan Nearby/LAN ile gönder veya sağdaki QR kodu okut.",
-                                    "No received files yet. Send via Nearby/LAN from your phone or scan the QR code on the right.",
+                                    "Henüz alınan dosya yok. Telefonundan veya saatinden Nearby/LAN ile gönder.",
+                                    "No received files yet. Send via Nearby/LAN from your phone or watch.",
                                 ),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = scheme.onSurfaceVariant,
@@ -344,7 +352,7 @@ internal fun TvReceiveScreen(
             }
         }
 
-        // Sağ Sütun: Sabit Genişlikli Quick Pair Kartı (NavRail daralınca genişlemez)
+        // Sağ Sütun: Dolgun Cihaz Rozeti + Görünür Adın
         Surface(
             shape = RoundedCornerShape(28.dp),
             color = scheme.surfaceContainerLow,
@@ -355,89 +363,40 @@ internal fun TvReceiveScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(20.dp),
+                    .padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
-                Text(
-                    text = tvUiTr("Hızlı Eşleşme (QR)", "Quick Pair (QR)"),
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = scheme.onSurface,
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = tvUiTr(
-                        "Telefon kamerasıyla okutup doğrudan LAN bağlantısı kur",
-                        "Scan with your phone camera for direct LAN pairing",
-                    ),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = scheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                )
-                Spacer(Modifier.height(16.dp))
-
-                if (pairUri != null) {
-                    Surface(
-                        shape = RoundedCornerShape(26.dp),
-                        color = Color.White,
-                        shadowElevation = 6.dp,
-                        modifier = Modifier.size(216.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(12.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            TvQrCode(
-                                content = pairUri,
-                                size = 192.dp,
-                                dotColor = Color(0xFF141218),
-                                finderColor = Color(0xFF1E1B26),
-                            )
-                        }
-                    }
-                } else {
+                Box(Modifier.size(188.dp), contentAlignment = Alignment.Center) {
                     Box(
-                        modifier = Modifier.size(200.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            LoadingIndicator(Modifier.size(56.dp))
-                            Text(
-                                text = tvUiTr("Yerel ağ bekleniyor…", "Waiting for local Wi-Fi…"),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = scheme.onSurfaceVariant,
-                            )
-                        }
-                    }
+                        Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                rotationZ = spinState.value
+                                shape = badgeShape
+                                clip = true
+                            }
+                            .background(scheme.primaryContainer),
+                    )
+                    TvTvGlyph(106.dp, scheme.onPrimaryContainer)
                 }
 
-                Spacer(Modifier.height(12.dp))
-                if (lanEndpoint != null) {
-                    Surface(shape = CircleShape, color = scheme.secondaryContainer) {
-                        Text(
-                            text = "${lanEndpoint.ip}:${lanEndpoint.port}",
-                            style = MaterialTheme.typography.labelLarge.copy(fontFamily = FontFamily.Monospace),
-                            color = scheme.onSecondaryContainer,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                        )
-                    }
-                }
+                Spacer(Modifier.height(20.dp))
+
+                Text(
+                    text = tvUiTr("Görünür adın: $deviceName", "Visible as: $deviceName"),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = scheme.onSurface,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }
 }
 
-/**
- * TV Gönder Ekranı:
- * Sol: Aksiyonlar + Seçili dosya önizlemeleri
- * Sağ: Büyük yükleme göstergesi (148.dp) + 1/2/3/4/4+ dinamik M3 bölünmeli cihaz keşif alanı
- */
 @Composable
 internal fun TvSendScreen(
     state: ShareState,
@@ -466,7 +425,6 @@ internal fun TvSendScreen(
         modifier = Modifier.fillMaxSize(),
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        // Sol/Orta Sütun: Aksiyonlar + Seçili Dosya Önizlemeleri
         Surface(
             shape = RoundedCornerShape(28.dp),
             color = scheme.surfaceContainerLow,
@@ -576,7 +534,6 @@ internal fun TvSendScreen(
             }
         }
 
-        // Sağ Sütun: Dinamik Bölünmeli Cihaz Keşif & Aktarım Sahnesi
         Surface(
             shape = RoundedCornerShape(28.dp),
             color = scheme.surfaceContainerLow,
@@ -871,6 +828,21 @@ private fun TvPeerCard(
         val glyphTint = if (focused) scheme.onPrimary else scheme.onPrimaryContainer
         val badgeBg = if (focused) scheme.primary else scheme.primaryContainer
 
+        @Composable
+        fun PeerGlyph() {
+            when {
+                peer.isWatch -> TvWatchGlyph(badgeSize * 0.78f, glyphTint, badgeBg)
+                peer.isTv -> TvTvGlyph(badgeSize * 0.56f, glyphTint)
+                else -> TvPhoneGlyph(badgeSize * 0.56f, glyphTint)
+            }
+        }
+
+        val subtitleText = when {
+            peer.isWatch -> "Wear OS"
+            peer.isTv -> "Android TV"
+            else -> tvUiTr("Göndermek için tıkla", "Click to send")
+        }
+
         if (horizontal) {
             Row(
                 modifier = Modifier
@@ -890,8 +862,7 @@ private fun TvPeerCard(
                             }
                             .background(badgeBg),
                     )
-                    if (peer.isWatch) TvWatchGlyph(badgeSize * 0.46f, glyphTint)
-                    else TvPhoneGlyph(badgeSize * 0.46f, glyphTint)
+                    PeerGlyph()
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
@@ -903,7 +874,7 @@ private fun TvPeerCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = if (peer.isWatch) "Wear OS" else tvUiTr("Göndermek için tıkla", "Click to send"),
+                        text = subtitleText,
                         style = MaterialTheme.typography.bodySmall,
                         color = tint.copy(alpha = 0.78f),
                         maxLines = 1,
@@ -930,8 +901,7 @@ private fun TvPeerCard(
                             }
                             .background(badgeBg),
                     )
-                    if (peer.isWatch) TvWatchGlyph(badgeSize * 0.46f, glyphTint)
-                    else TvPhoneGlyph(badgeSize * 0.46f, glyphTint)
+                    PeerGlyph()
                 }
                 Spacer(Modifier.height(10.dp))
                 Text(
@@ -944,13 +914,110 @@ private fun TvPeerCard(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = if (peer.isWatch) "Wear OS" else tvUiTr("K-Share Cihazı", "K-Share Device"),
+                    text = subtitleText,
                     style = MaterialTheme.typography.labelSmall,
                     color = tint.copy(alpha = 0.76f),
                     maxLines = 1,
                 )
             }
         }
+    }
+}
+
+@Composable
+internal fun TvWatchGlyph(glyphSize: Dp, color: Color, bg: Color) {
+    Canvas(Modifier.size(glyphSize)) {
+        val s = size.minDimension
+        fun x(v: Float) = v / 512f * s
+        fun o(a: Float, b: Float) = Offset(x(a), x(b))
+
+        drawRoundRect(
+            color.copy(alpha = 0.85f),
+            topLeft = o(378f, 226f),
+            size = Size(x(28f), x(60f)),
+            cornerRadius = CornerRadius(x(10f)),
+        )
+
+        val strap = Brush.verticalGradient(
+            0f to color,
+            0.6f to color,
+            1f to color.copy(alpha = 0.55f),
+            startY = x(63f),
+            endY = x(449f),
+        )
+        val top = Path().apply {
+            moveTo(x(166f), x(196f))
+            cubicTo(x(172f), x(150f), x(186f), x(124f), x(190f), x(100f))
+            cubicTo(x(192f), x(78f), x(206f), x(63f), x(232f), x(63f))
+            lineTo(x(280f), x(63f))
+            cubicTo(x(306f), x(63f), x(320f), x(78f), x(322f), x(100f))
+            cubicTo(x(326f), x(124f), x(340f), x(150f), x(346f), x(196f))
+            close()
+        }
+        val bottom = Path().apply {
+            moveTo(x(166f), x(316f))
+            cubicTo(x(172f), x(362f), x(186f), x(388f), x(190f), x(412f))
+            cubicTo(x(192f), x(434f), x(206f), x(449f), x(232f), x(449f))
+            lineTo(x(280f), x(449f))
+            cubicTo(x(306f), x(449f), x(320f), x(434f), x(322f), x(412f))
+            cubicTo(x(326f), x(388f), x(340f), x(362f), x(346f), x(316f))
+            close()
+        }
+        drawPath(top, strap)
+        drawPath(bottom, strap)
+
+        val c = o(256f, 256f)
+        val r = x(131f)
+        val edge = color.copy(alpha = 0.30f).compositeOver(bg)
+        drawCircle(
+            Brush.radialGradient(0f to bg, 0.6f to bg, 1f to edge, center = c, radius = r),
+            radius = r,
+            center = c,
+        )
+        clipPath(Path().apply { addOval(Rect(center = c, radius = r)) }) {
+            val g = o(256f, 372f)
+            drawCircle(
+                Brush.radialGradient(
+                    listOf(color.copy(alpha = 0.5f), color.copy(alpha = 0f)),
+                    center = g,
+                    radius = x(95f),
+                ),
+                radius = x(95f),
+                center = g,
+            )
+        }
+
+        drawLine(color.copy(alpha = 0.8f), o(262f, 254f), o(324f, 219f), strokeWidth = x(17f), cap = StrokeCap.Round)
+        drawLine(color, o(198f, 220f), o(258f, 256f), strokeWidth = x(44f), cap = StrokeCap.Round)
+        val m = o(260f, 254f)
+        drawCircle(
+            Brush.radialGradient(
+                listOf(color.copy(alpha = 0.9f), color.copy(alpha = 0f)),
+                center = m,
+                radius = x(20f),
+            ),
+            radius = x(20f),
+            center = m,
+        )
+    }
+}
+
+@Composable
+internal fun TvTvGlyph(glyphSize: Dp, color: Color) {
+    Canvas(Modifier.size(glyphSize)) {
+        val w = size.width
+        val h = size.height
+        val sw = w * 0.095f
+        val st = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(w * 0.08f, h * 0.16f),
+            size = Size(w * 0.84f, h * 0.54f),
+            cornerRadius = CornerRadius(w * 0.12f, w * 0.12f),
+            style = st,
+        )
+        drawLine(color, Offset(w * 0.34f, h * 0.84f), Offset(w * 0.66f, h * 0.84f), strokeWidth = sw, cap = StrokeCap.Round)
+        drawLine(color, Offset(w * 0.50f, h * 0.70f), Offset(w * 0.50f, h * 0.84f), strokeWidth = sw, cap = StrokeCap.Round)
     }
 }
 
