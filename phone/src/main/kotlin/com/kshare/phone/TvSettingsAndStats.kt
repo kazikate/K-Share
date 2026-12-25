@@ -2,21 +2,25 @@
 
 package com.kshare.phone
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
@@ -51,12 +55,15 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -79,7 +86,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.kshare.core.FileStore
@@ -87,6 +93,13 @@ import java.util.Locale
 import kotlinx.coroutines.launch
 
 private enum class TvSettingsTab { Appearance, Transfer, Security, Identity, Updates }
+
+private sealed interface TvUpdateUiState {
+    data object Idle : TvUpdateUiState
+    data object Checking : TvUpdateUiState
+    data class Loaded(val release: ReleaseInfo, val hasUpdate: Boolean) : TvUpdateUiState
+    data class Error(val message: String) : TvUpdateUiState
+}
 
 @Composable
 internal fun TvSettingsScreen(
@@ -100,7 +113,6 @@ internal fun TvSettingsScreen(
     onParallelChange: (Boolean) -> Unit,
     onEditName: () -> Unit,
     onOpenPrivilegeSheet: () -> Unit,
-    onCheckUpdates: () -> Unit,
     onExitTvPreview: () -> Unit,
 ) {
     val ctx = LocalContext.current
@@ -112,12 +124,38 @@ internal fun TvSettingsScreen(
     var autoUpdate by remember { mutableStateOf(UpdatePrefs.isAutoCheckEnabled(ctx)) }
     var cacheBytes by remember { mutableLongStateOf(-1L) }
 
+    var updateUiState by remember { mutableStateOf<TvUpdateUiState>(TvUpdateUiState.Idle) }
+    var downloadingUpdate by remember { mutableStateOf(false) }
+    var downloadProgress by remember { mutableFloatStateOf(0f) }
+
     val tabFocusMap = remember { TvSettingsTab.entries.associateWith { FocusRequester() } }
     val activeTabFocus = tabFocusMap[activeTab] ?: FocusRequester.Default
+
+    fun runUpdateCheck() {
+        if (updateUiState is TvUpdateUiState.Checking || downloadingUpdate) return
+        updateUiState = TvUpdateUiState.Checking
+        scope.launch {
+            val res = fetchLatestRelease()
+            updateUiState = res.fold(
+                onSuccess = { rel ->
+                    UpdatePrefs.markCheckedNow(ctx)
+                    val newer = appVersion.isNotEmpty() && UpdateVerifier.isNewerVersion(rel.tag, appVersion)
+                    TvUpdateUiState.Loaded(rel, newer)
+                },
+                onFailure = { err ->
+                    TvUpdateUiState.Error(
+                        err.localizedMessage ?: tvUiTr("GitHub bağlantısı kurulamadı.", "Could not reach GitHub."),
+                    )
+                },
+            )
+        }
+    }
 
     LaunchedEffect(activeTab) {
         if (activeTab == TvSettingsTab.Transfer) {
             cacheBytes = KShareCacheManager.totalSizeBytes(ctx)
+        } else if (activeTab == TvSettingsTab.Updates && updateUiState is TvUpdateUiState.Idle) {
+            runUpdateCheck()
         }
     }
 
@@ -185,11 +223,11 @@ internal fun TvSettingsScreen(
             }
         }
 
-        // Sağ Seçili Kategori İçeriği (Sola basınca her zaman aktif ayar tabına gider)
+        // Sağ Seçili Kategori İçeriği
         AnimatedContent(
             targetState = activeTab,
             transitionSpec = {
-                val slideSpec = spring<IntOffset>(dampingRatio = 0.80f, stiffness = 400f)
+                val slideSpec = motion.defaultSpatialSpec<IntOffset>()
                 (slideInVertically(slideSpec) { it / 8 } + fadeIn(motion.defaultEffectsSpec())) togetherWith
                     (slideOutVertically(slideSpec) { -it / 8 } + fadeOut(motion.fastEffectsSpec()))
             },
@@ -200,313 +238,579 @@ internal fun TvSettingsScreen(
         ) { tab ->
             val scrollState = rememberScrollState()
             val leftToTab = Modifier.focusProperties { left = activeTabFocus }
-            SheetScrollFadeBox(
-                scrollState = scrollState,
-                fadeColor = scheme.background,
-                modifier = Modifier.fillMaxSize(),
+            // Çıkmakta olan sekme odak kabul etmez
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(
+                        if (tab != activeTab) Modifier.focusProperties { canFocus = false }
+                        else Modifier,
+                    ),
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .verticalScroll(scrollState)
-                        .padding(vertical = 2.dp),
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                SheetScrollFadeBox(
+                    scrollState = scrollState,
+                    fadeColor = scheme.background,
+                    modifier = Modifier.fillMaxSize(),
                 ) {
-                    when (tab) {
-                        TvSettingsTab.Appearance -> {
-                            Surface(
-                                shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp, bottomStart = 6.dp, bottomEnd = 6.dp),
-                                color = scheme.surfaceContainerLow,
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(scrollState)
+                            .padding(vertical = 2.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        when (tab) {
+                            TvSettingsTab.Appearance -> {
+                                Surface(
+                                    shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp, bottomStart = 6.dp, bottomEnd = 6.dp),
+                                    color = scheme.surfaceContainerLow,
+                                    modifier = Modifier.fillMaxWidth(),
                                 ) {
-                                    Text(
-                                        text = stringResource(R.string.settings_theme),
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = scheme.onSurface,
-                                    )
-                                    TvExpressiveThemePicker(
-                                        labels = listOf(
-                                            stringResource(R.string.theme_system),
-                                            stringResource(R.string.theme_light),
-                                            stringResource(R.string.theme_dark),
-                                        ),
-                                        selectedIndex = settings.themeMode,
-                                        leftFocus = activeTabFocus,
-                                        onSelect = settings::updateThemeMode,
+                                    Column(
+                                        modifier = Modifier.padding(16.dp),
+                                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.settings_theme),
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = scheme.onSurface,
+                                        )
+                                        TvExpressiveThemePicker(
+                                            labels = listOf(
+                                                stringResource(R.string.theme_system),
+                                                stringResource(R.string.theme_light),
+                                                stringResource(R.string.theme_dark),
+                                            ),
+                                            selectedIndex = settings.themeMode,
+                                            leftFocus = activeTabFocus,
+                                            onSelect = settings::updateThemeMode,
+                                        )
+                                    }
+                                }
+
+                                if (Build.VERSION.SDK_INT >= 31) {
+                                    TvStackToggleRow(
+                                        pos = SegmentPos.Middle,
+                                        title = stringResource(R.string.settings_dynamic_color),
+                                        subtitle = stringResource(R.string.settings_dynamic_color_summary),
+                                        checked = settings.dynamicColor,
+                                        modifier = leftToTab,
+                                        onToggle = { settings.updateDynamicColor(!settings.dynamicColor) },
                                     )
                                 }
-                            }
 
-                            if (Build.VERSION.SDK_INT >= 31) {
                                 TvStackToggleRow(
-                                    pos = SegmentPos.Middle,
-                                    title = stringResource(R.string.settings_dynamic_color),
-                                    subtitle = stringResource(R.string.settings_dynamic_color_summary),
-                                    checked = settings.dynamicColor,
+                                    pos = SegmentPos.Bottom,
+                                    title = stringResource(R.string.settings_amoled_black),
+                                    subtitle = stringResource(R.string.settings_amoled_black_summary),
+                                    checked = settings.amoledBlack,
                                     modifier = leftToTab,
-                                    onToggle = { settings.updateDynamicColor(!settings.dynamicColor) },
+                                    onToggle = { settings.updateAmoledBlack(!settings.amoledBlack) },
                                 )
                             }
 
-                            TvStackToggleRow(
-                                pos = SegmentPos.Bottom,
-                                title = stringResource(R.string.settings_amoled_black),
-                                subtitle = stringResource(R.string.settings_amoled_black_summary),
-                                checked = settings.amoledBlack,
-                                modifier = leftToTab,
-                                onToggle = { settings.updateAmoledBlack(!settings.amoledBlack) },
-                            )
-                        }
+                            TvSettingsTab.Transfer -> {
+                                TvStackToggleRow(
+                                    pos = SegmentPos.Top,
+                                    title = tvUiTr("Paralel LAN aktarımı", "Parallel LAN transfers"),
+                                    subtitle = tvUiTr("3 TCP akışı ile maksimum Wi-Fi hızı", "Maximum Wi-Fi speed with 3 TCP streams"),
+                                    checked = parallelEnabled,
+                                    modifier = leftToTab,
+                                    onToggle = { onParallelChange(!parallelEnabled) },
+                                )
+                                TvStackToggleRow(
+                                    pos = SegmentPos.Middle,
+                                    title = stringResource(R.string.settings_keep_screen_on),
+                                    subtitle = stringResource(R.string.settings_keep_screen_on_summary),
+                                    checked = settings.keepScreenOn,
+                                    modifier = leftToTab,
+                                    onToggle = { settings.updateKeepScreenOn(!settings.keepScreenOn) },
+                                )
+                                TvStackToggleRow(
+                                    pos = SegmentPos.Middle,
+                                    title = tvUiTr("Aktarım İstatistikleri", "Transfer Statistics"),
+                                    subtitle = tvUiTr("Veri miktarı, hız ve başarı oranını kaydet", "Track data volume, speed & success rate"),
+                                    checked = settings.statsEnabled,
+                                    modifier = leftToTab,
+                                    onToggle = { settings.updateStatsEnabled(!settings.statsEnabled) },
+                                )
+                                TvStackActionRow(
+                                    pos = SegmentPos.Bottom,
+                                    title = tvUiTr("Önbelleği Temizle", "Clear Cache"),
+                                    subtitle = when {
+                                        cacheBytes < 0L -> tvUiTr("Hesaplanıyor…", "Calculating…")
+                                        cacheBytes == 0L -> tvUiTr("Önbellek temiz", "Cache is clean")
+                                        else -> "${FileStore.sizeText(cacheBytes)} · ${tvUiTr("Temizlemek için tıkla", "Click to clear")}"
+                                    },
+                                    icon = Icons.Filled.Delete,
+                                    modifier = leftToTab,
+                                    onClick = {
+                                        scope.launch {
+                                            val freed = KShareCacheManager.clearAll(ctx)
+                                            cacheBytes = KShareCacheManager.totalSizeBytes(ctx)
+                                            Toast.makeText(
+                                                ctx,
+                                                if (freed > 0L) tvUiTr("${FileStore.sizeText(freed)} temizlendi", "Freed ${FileStore.sizeText(freed)}")
+                                                else tvUiTr("Önbellek zaten temiz", "Cache is already clean"),
+                                                Toast.LENGTH_SHORT,
+                                            ).show()
+                                        }
+                                    },
+                                )
+                            }
 
-                        TvSettingsTab.Transfer -> {
-                            TvStackToggleRow(
-                                pos = SegmentPos.Top,
-                                title = tvUiTr("Paralel LAN aktarımı", "Parallel LAN transfers"),
-                                subtitle = tvUiTr("3 TCP akışı ile maksimum Wi-Fi hızı", "Maximum Wi-Fi speed with 3 TCP streams"),
-                                checked = parallelEnabled,
-                                modifier = leftToTab,
-                                onToggle = { onParallelChange(!parallelEnabled) },
-                            )
-                            TvStackToggleRow(
-                                pos = SegmentPos.Middle,
-                                title = stringResource(R.string.settings_keep_screen_on),
-                                subtitle = stringResource(R.string.settings_keep_screen_on_summary),
-                                checked = settings.keepScreenOn,
-                                modifier = leftToTab,
-                                onToggle = { settings.updateKeepScreenOn(!settings.keepScreenOn) },
-                            )
-                            TvStackToggleRow(
-                                pos = SegmentPos.Middle,
-                                title = tvUiTr("Aktarım İstatistikleri", "Transfer Statistics"),
-                                subtitle = tvUiTr("Veri miktarı, hız ve başarı oranını kaydet", "Track data volume, speed & success rate"),
-                                checked = settings.statsEnabled,
-                                modifier = leftToTab,
-                                onToggle = { settings.updateStatsEnabled(!settings.statsEnabled) },
-                            )
-                            TvStackActionRow(
-                                pos = SegmentPos.Bottom,
-                                title = tvUiTr("Önbelleği Temizle", "Clear Cache"),
-                                subtitle = when {
-                                    cacheBytes < 0L -> tvUiTr("Hesaplanıyor…", "Calculating…")
-                                    cacheBytes == 0L -> tvUiTr("Önbellek temiz", "Cache is clean")
-                                    else -> "${FileStore.sizeText(cacheBytes)} · ${tvUiTr("Temizlemek için tıkla", "Click to clear")}"
-                                },
-                                icon = Icons.Filled.Delete,
-                                modifier = leftToTab,
-                                onClick = {
-                                    scope.launch {
-                                        val freed = KShareCacheManager.clearAll(ctx)
-                                        cacheBytes = KShareCacheManager.totalSizeBytes(ctx)
-                                        Toast.makeText(
-                                            ctx,
-                                            if (freed > 0L) tvUiTr("${FileStore.sizeText(freed)} temizlendi", "Freed ${FileStore.sizeText(freed)}")
-                                            else tvUiTr("Önbellek zaten temiz", "Cache is already clean"),
-                                            Toast.LENGTH_SHORT,
-                                        ).show()
-                                    }
-                                },
-                            )
-                        }
+                            TvSettingsTab.Security -> {
+                                TvStackToggleRow(
+                                    pos = SegmentPos.Top,
+                                    title = stringResource(R.string.settings_auto_accept),
+                                    subtitle = stringResource(R.string.settings_auto_accept_summary),
+                                    checked = settings.autoAccept,
+                                    modifier = leftToTab,
+                                    onToggle = { settings.updateAutoAccept(!settings.autoAccept) },
+                                )
 
-                        TvSettingsTab.Security -> {
-                            TvStackToggleRow(
-                                pos = SegmentPos.Top,
-                                title = stringResource(R.string.settings_auto_accept),
-                                subtitle = stringResource(R.string.settings_auto_accept_summary),
-                                checked = settings.autoAccept,
-                                modifier = leftToTab,
-                                onToggle = { settings.updateAutoAccept(!settings.autoAccept) },
-                            )
-
-                            Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = scheme.surfaceContainerLow,
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = scheme.surfaceContainerLow,
+                                    modifier = Modifier.fillMaxWidth(),
                                 ) {
-                                    Text(
-                                        text = tvUiTr("Güvenilir Cihazlar", "Trusted Devices"),
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = scheme.onSurface,
-                                    )
-                                    val trusted = settings.trustedDevices.sorted()
-                                    if (trusted.isEmpty()) {
+                                    Column(
+                                        modifier = Modifier.padding(16.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
                                         Text(
-                                            text = tvUiTr("Henüz güvenilir cihaz yok.", "No trusted devices yet."),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = scheme.onSurfaceVariant,
+                                            text = tvUiTr("Güvenilir Cihazlar", "Trusted Devices"),
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = scheme.onSurface,
                                         )
-                                    } else {
-                                        trusted.forEach { label ->
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                            ) {
-                                                Text(label, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurface)
+                                        val trusted = settings.trustedDevices.sorted()
+                                        if (trusted.isEmpty()) {
+                                            Text(
+                                                text = tvUiTr("Henüz güvenilir cihaz yok.", "No trusted devices yet."),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = scheme.onSurfaceVariant,
+                                            )
+                                        } else {
+                                            trusted.forEach { label ->
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                ) {
+                                                    Text(label, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurface)
+                                                    TvActionPill(
+                                                        label = tvUiTr("Kaldır", "Remove"),
+                                                        icon = Icons.Filled.Delete,
+                                                        containerColor = scheme.errorContainer,
+                                                        contentColor = scheme.onErrorContainer,
+                                                        onClick = { settings.removeTrustedDevice(label) },
+                                                        modifier = leftToTab,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = scheme.surfaceContainerLow,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(16.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Text(
+                                            text = tvUiTr("Paket Yükleyici Modu", "Package Installer Mode"),
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = scheme.onSurface,
+                                        )
+                                        val modes = listOf(
+                                            AppSettings.INSTALLER_DEFAULT to tvUiTr("Varsayılan", "Default"),
+                                            AppSettings.INSTALLER_KSHARE to "K-Share",
+                                            AppSettings.INSTALLER_SYSTEM to tvUiTr("Sistem", "System"),
+                                            AppSettings.INSTALLER_ROOT to "Root",
+                                            AppSettings.INSTALLER_SHIZUKU to "Shizuku",
+                                        )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            modes.forEachIndexed { idx, (mode, label) ->
+                                                val sel = settings.installerMode == mode
                                                 TvActionPill(
-                                                    label = tvUiTr("Kaldır", "Remove"),
-                                                    icon = Icons.Filled.Delete,
-                                                    containerColor = scheme.errorContainer,
-                                                    contentColor = scheme.onErrorContainer,
-                                                    onClick = { settings.removeTrustedDevice(label) },
-                                                    modifier = leftToTab,
+                                                    label = label,
+                                                    containerColor = if (sel) scheme.primary else scheme.surfaceContainerHigh,
+                                                    contentColor = if (sel) scheme.onPrimary else scheme.onSurface,
+                                                    onClick = { settings.updateInstallerMode(mode) },
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .then(if (idx == 0) leftToTab else Modifier),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                val bypassSummary = when (settings.bypassBackend) {
+                                    AppSettings.BYPASS_ROOT -> tvUiTr("Root (su) aktif", "Root (su) active")
+                                    AppSettings.BYPASS_SHIZUKU -> tvUiTr("Shizuku aktif", "Shizuku active")
+                                    else -> tvUiTr("Kapalı · Root veya Shizuku yetkisi ver", "Off · Grant Root or Shizuku access")
+                                }
+                                TvStackActionRow(
+                                    pos = SegmentPos.Middle,
+                                    title = tvUiTr("Sessiz Kurulum Yetkisi (Root / Shizuku)", "Silent Install Access (Root / Shizuku)"),
+                                    subtitle = bypassSummary,
+                                    icon = Icons.Filled.Build,
+                                    modifier = leftToTab,
+                                    onClick = onOpenPrivilegeSheet,
+                                )
+
+                                TvStackActionRow(
+                                    pos = SegmentPos.Bottom,
+                                    title = stringResource(R.string.settings_permissions),
+                                    subtitle = stringResource(
+                                        if (permissionsGranted) R.string.settings_permissions_granted
+                                        else R.string.settings_permissions_missing,
+                                    ),
+                                    icon = if (permissionsGranted) Icons.Filled.CheckCircle else Icons.Filled.Warning,
+                                    modifier = leftToTab,
+                                    onClick = { openAppDetails(ctx) },
+                                )
+                            }
+
+                            TvSettingsTab.Identity -> {
+                                TvStackActionRow(
+                                    pos = SegmentPos.Single,
+                                    title = stringResource(R.string.settings_device_name),
+                                    subtitle = deviceName,
+                                    icon = Icons.Filled.Edit,
+                                    modifier = leftToTab,
+                                    onClick = onEditName,
+                                )
+                            }
+
+                            TvSettingsTab.Updates -> {
+                                TvAboutHeroCard(versionName = appVersion, versionCode = appVersionCode)
+                                Spacer(Modifier.height(6.dp))
+
+                                // Doğrudan satır içi K-Share TV güncelleme kartı (BottomSheet yok, saat yok)
+                                TvInlineUpdateCard(
+                                    appVersion = appVersion,
+                                    state = updateUiState,
+                                    downloading = downloadingUpdate,
+                                    progress = downloadProgress,
+                                    leftFocus = activeTabFocus,
+                                    onCheck = ::runUpdateCheck,
+                                    onDownloadInstall = { rel ->
+                                        val url = rel.phoneApkUrl
+                                        if (url == null) {
+                                            runCatching {
+                                                ctx.startActivity(
+                                                    Intent(Intent.ACTION_VIEW, Uri.parse(rel.htmlUrl))
+                                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                                )
+                                            }
+                                            return@TvInlineUpdateCard
+                                        }
+                                        if (downloadingUpdate) return@TvInlineUpdateCard
+                                        downloadingUpdate = true
+                                        downloadProgress = 0f
+                                        scope.launch {
+                                            val outcome = downloadVerifiedApk(
+                                                ctx = ctx,
+                                                url = url,
+                                                tag = rel.tag,
+                                                assetName = rel.phoneApkName,
+                                                directSha256 = rel.phoneApkSha256,
+                                                checksumsUrl = rel.checksumsUrl,
+                                                onProgress = { downloadProgress = it },
+                                            )
+                                            downloadingUpdate = false
+                                            when (outcome) {
+                                                is DownloadOutcome.Success -> {
+                                                    ApkBundleInstaller.installFile(ctx, outcome.file)?.let { err ->
+                                                        Toast.makeText(ctx, err, Toast.LENGTH_LONG).show()
+                                                    }
+                                                }
+                                                DownloadOutcome.MissingManifest -> {
+                                                    Toast.makeText(
+                                                        ctx,
+                                                        tvUiTr(
+                                                            "Sürümde SHA-256 doğrulama özeti bulunamadı. Kurulum engellendi.",
+                                                            "Missing SHA-256 manifest. Installation blocked.",
+                                                        ),
+                                                        Toast.LENGTH_LONG,
+                                                    ).show()
+                                                }
+                                                DownloadOutcome.IntegrityFailed -> {
+                                                    Toast.makeText(
+                                                        ctx,
+                                                        tvUiTr(
+                                                            "SHA-256 bütünlük doğrulaması başarısız. Kurulum iptal edildi.",
+                                                            "SHA-256 verification failed. Installation aborted.",
+                                                        ),
+                                                        Toast.LENGTH_LONG,
+                                                    ).show()
+                                                }
+                                                DownloadOutcome.SignatureFailed -> {
+                                                    Toast.makeText(
+                                                        ctx,
+                                                        tvUiTr(
+                                                            "APK geliştirici imzası eşleşmiyor. Kurulum engellendi.",
+                                                            "APK signing certificate mismatch. Installation blocked.",
+                                                        ),
+                                                        Toast.LENGTH_LONG,
+                                                    ).show()
+                                                }
+                                                DownloadOutcome.NetworkFailed -> {
+                                                    Toast.makeText(
+                                                        ctx,
+                                                        tvUiTr("Güncelleme indirilemedi.", "Failed to download update."),
+                                                        Toast.LENGTH_LONG,
+                                                    ).show()
+                                                }
+                                            }
+                                        }
+                                    },
+                                )
+
+                                // Yeni sürüm varsa hemen altında M3 Expressive Yenilikler (Changelog) kartı belirir
+                                val loadedRel = (updateUiState as? TvUpdateUiState.Loaded)?.takeIf { it.hasUpdate }?.release
+                                AnimatedVisibility(
+                                    visible = loadedRel != null && loadedRel.notes.isNotBlank(),
+                                    enter = expandVertically(motion.defaultSpatialSpec()) + fadeIn(motion.defaultEffectsSpec()),
+                                    exit = shrinkVertically(motion.fastSpatialSpec()) + fadeOut(motion.fastEffectsSpec()),
+                                ) {
+                                    loadedRel?.let { rel ->
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = scheme.surfaceContainerHigh,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 18.dp, vertical = 14.dp),
+                                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                            ) {
+                                                Text(
+                                                    text = "${rel.tag} · ${tvUiTr("Yenilikler", "Changelog")}",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = scheme.primary,
+                                                )
+                                                Text(
+                                                    text = rel.notes.trim(),
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = scheme.onSurface,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                TvStackToggleRow(
+                                    pos = if (!isRealTv) SegmentPos.Middle else SegmentPos.Bottom,
+                                    title = tvUiTr("Otomatik Güncelleme Kontrolü", "Automatic Update Checks"),
+                                    subtitle = tvUiTr("Günde bir kez yeni sürüm bildirimi göster", "Check once a day for new releases"),
+                                    checked = autoUpdate,
+                                    modifier = leftToTab,
+                                    onToggle = {
+                                        val next = !autoUpdate
+                                        autoUpdate = next
+                                        UpdatePrefs.setAutoCheckEnabled(ctx, next)
+                                    },
+                                )
+                                if (!isRealTv) {
+                                    TvFocusableCard(
+                                        onClick = onExitTvPreview,
+                                        shape = RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomStart = 24.dp, bottomEnd = 24.dp),
+                                        containerColor = scheme.primaryContainer,
+                                        focusedContainerColor = scheme.primary,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .then(leftToTab),
+                                    ) { focused ->
+                                        val tint = if (focused) scheme.onPrimary else scheme.onPrimaryContainer
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 16.dp, vertical = 13.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        ) {
+                                            TvPhoneGlyph(22.dp, tint)
+                                            Column {
+                                                Text(
+                                                    text = tvUiTr("Telefon Moduna Dön", "Return to Phone Mode"),
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = tint,
+                                                )
+                                                Text(
+                                                    text = tvUiTr("TV arayüzü önizlemesinden çık", "Exit TV UI preview mode"),
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = tint.copy(alpha = 0.85f),
                                                 )
                                             }
                                         }
                                     }
                                 }
                             }
-
-                            Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = scheme.surfaceContainerLow,
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    Text(
-                                        text = tvUiTr("Paket Yükleyici Modu", "Package Installer Mode"),
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = scheme.onSurface,
-                                    )
-                                    val modes = listOf(
-                                        AppSettings.INSTALLER_DEFAULT to tvUiTr("Varsayılan", "Default"),
-                                        AppSettings.INSTALLER_KSHARE to "K-Share",
-                                        AppSettings.INSTALLER_SYSTEM to tvUiTr("Sistem", "System"),
-                                        AppSettings.INSTALLER_ROOT to "Root",
-                                        AppSettings.INSTALLER_SHIZUKU to "Shizuku",
-                                    )
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
-                                        modes.forEachIndexed { idx, (mode, label) ->
-                                            val sel = settings.installerMode == mode
-                                            TvActionPill(
-                                                label = label,
-                                                containerColor = if (sel) scheme.primary else scheme.surfaceContainerHigh,
-                                                contentColor = if (sel) scheme.onPrimary else scheme.onSurface,
-                                                onClick = { settings.updateInstallerMode(mode) },
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .then(if (idx == 0) leftToTab else Modifier),
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-
-                            val bypassSummary = when (settings.bypassBackend) {
-                                AppSettings.BYPASS_ROOT -> tvUiTr("Root (su) aktif", "Root (su) active")
-                                AppSettings.BYPASS_SHIZUKU -> tvUiTr("Shizuku aktif", "Shizuku active")
-                                else -> tvUiTr("Kapalı · Root veya Shizuku yetkisi ver", "Off · Grant Root or Shizuku access")
-                            }
-                            TvStackActionRow(
-                                pos = SegmentPos.Middle,
-                                title = tvUiTr("Sessiz Kurulum Yetkisi (Root / Shizuku)", "Silent Install Access (Root / Shizuku)"),
-                                subtitle = bypassSummary,
-                                icon = Icons.Filled.Build,
-                                modifier = leftToTab,
-                                onClick = onOpenPrivilegeSheet,
-                            )
-
-                            TvStackActionRow(
-                                pos = SegmentPos.Bottom,
-                                title = stringResource(R.string.settings_permissions),
-                                subtitle = stringResource(
-                                    if (permissionsGranted) R.string.settings_permissions_granted
-                                    else R.string.settings_permissions_missing,
-                                ),
-                                icon = if (permissionsGranted) Icons.Filled.CheckCircle else Icons.Filled.Warning,
-                                modifier = leftToTab,
-                                onClick = { openAppDetails(ctx) },
-                            )
                         }
+                    }
+                }
+            }
+        }
+    }
+}
 
-                        TvSettingsTab.Identity -> {
-                            TvStackActionRow(
-                                pos = SegmentPos.Single,
-                                title = stringResource(R.string.settings_device_name),
-                                subtitle = deviceName,
-                                icon = Icons.Filled.Edit,
-                                modifier = leftToTab,
-                                onClick = onEditName,
-                            )
-                        }
+@Composable
+private fun TvInlineUpdateCard(
+    appVersion: String,
+    state: TvUpdateUiState,
+    downloading: Boolean,
+    progress: Float,
+    leftFocus: FocusRequester,
+    onCheck: () -> Unit,
+    onDownloadInstall: (ReleaseInfo) -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
 
-                        TvSettingsTab.Updates -> {
-                            TvAboutHeroCard(versionName = appVersion, versionCode = appVersionCode)
-                            Spacer(Modifier.height(6.dp))
-                            TvStackActionRow(
-                                pos = SegmentPos.Top,
-                                title = tvUiTr("Güncellemeleri Denetle", "Check for Updates"),
-                                subtitle = if (appVersion.isNotEmpty()) "v$appVersion · GitHub Releases" else "GitHub Releases",
-                                icon = Icons.Filled.Refresh,
-                                modifier = leftToTab,
-                                onClick = onCheckUpdates,
-                            )
-                            TvStackToggleRow(
-                                pos = if (!isRealTv) SegmentPos.Middle else SegmentPos.Bottom,
-                                title = tvUiTr("Otomatik Güncelleme Kontrolü", "Automatic Update Checks"),
-                                subtitle = tvUiTr("Günde bir kez yeni sürüm bildirimi göster", "Check once a day for new releases"),
-                                checked = autoUpdate,
-                                modifier = leftToTab,
-                                onToggle = {
-                                    val next = !autoUpdate
-                                    autoUpdate = next
-                                    UpdatePrefs.setAutoCheckEnabled(ctx, next)
-                                },
-                            )
-                            if (!isRealTv) {
-                                TvFocusableCard(
-                                    onClick = onExitTvPreview,
-                                    shape = RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomStart = 24.dp, bottomEnd = 24.dp),
-                                    containerColor = scheme.primaryContainer,
-                                    focusedContainerColor = scheme.primary,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .then(leftToTab),
-                                ) { focused ->
-                                    val tint = if (focused) scheme.onPrimary else scheme.onPrimaryContainer
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 16.dp, vertical = 13.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                    ) {
-                                        TvPhoneGlyph(22.dp, tint)
-                                        Column {
-                                            Text(
-                                                text = tvUiTr("Telefon Moduna Dön", "Return to Phone Mode"),
-                                                style = MaterialTheme.typography.titleSmall,
-                                                fontWeight = FontWeight.Bold,
-                                                color = tint,
-                                            )
-                                            Text(
-                                                text = tvUiTr("TV arayüzü önizlemesinden çık", "Exit TV UI preview mode"),
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = tint.copy(alpha = 0.85f),
-                                            )
-                                        }
-                                    }
-                                }
+    Surface(
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp, bottomStart = 6.dp, bottomEnd = 6.dp),
+        color = scheme.surfaceContainerLow,
+        modifier = Modifier
+            .fillMaxWidth()
+            .animateContentSize(animationSpec = motion.defaultSpatialSpec()),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "K-Share TV",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = scheme.onSurface,
+                    )
+                    val subtitle = when (state) {
+                        TvUpdateUiState.Idle, TvUpdateUiState.Checking ->
+                            tvUiTr("Güncellemeler denetleniyor…", "Checking for updates…")
+                        is TvUpdateUiState.Error -> state.message
+                        is TvUpdateUiState.Loaded -> {
+                            if (state.hasUpdate) {
+                                val sz = if (state.release.phoneApkSize > 0L) " · ${FileStore.sizeText(state.release.phoneApkSize)}" else ""
+                                "v$appVersion → ${state.release.tag}$sz"
+                            } else {
+                                tvUiTr("v$appVersion · En güncel sürüm yüklü", "v$appVersion · Up to date")
                             }
                         }
                     }
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (state is TvUpdateUiState.Error) scheme.error else scheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                when (state) {
+                    TvUpdateUiState.Idle, TvUpdateUiState.Checking -> {
+                        LoadingIndicator(Modifier.size(34.dp))
+                    }
+                    is TvUpdateUiState.Error -> {
+                        TvActionPill(
+                            label = tvUiTr("Tekrar Dene", "Retry"),
+                            icon = Icons.Filled.Refresh,
+                            containerColor = scheme.errorContainer,
+                            contentColor = scheme.onErrorContainer,
+                            onClick = onCheck,
+                            modifier = Modifier.focusProperties { left = leftFocus },
+                        )
+                    }
+                    is TvUpdateUiState.Loaded -> {
+                        if (state.hasUpdate) {
+                            TvActionPill(
+                                label = if (downloading) "%${(progress * 100).toInt()}" else tvUiTr("Güncelle", "Update"),
+                                icon = if (downloading) null else Icons.Filled.Refresh,
+                                containerColor = scheme.primary,
+                                contentColor = scheme.onPrimary,
+                                onClick = { if (!downloading) onDownloadInstall(state.release) },
+                                modifier = Modifier.focusProperties { left = leftFocus },
+                            )
+                        } else {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Surface(shape = CircleShape, color = scheme.primaryContainer) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Check,
+                                            contentDescription = null,
+                                            tint = scheme.onPrimaryContainer,
+                                            modifier = Modifier.size(15.dp),
+                                        )
+                                        Text(
+                                            text = tvUiTr("Güncel", "Up to date"),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = scheme.onPrimaryContainer,
+                                        )
+                                    }
+                                }
+                                TvActionPill(
+                                    label = tvUiTr("Denetle", "Check"),
+                                    icon = Icons.Filled.Refresh,
+                                    containerColor = scheme.surfaceContainerHigh,
+                                    contentColor = scheme.onSurface,
+                                    onClick = onCheck,
+                                    modifier = Modifier.focusProperties { left = leftFocus },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            AnimatedVisibility(
+                visible = downloading,
+                enter = expandVertically(motion.fastSpatialSpec()) + fadeIn(motion.fastEffectsSpec()),
+                exit = shrinkVertically(motion.fastSpatialSpec()) + fadeOut(motion.fastEffectsSpec()),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    LinearWavyProgressIndicator(
+                        progress = { progress },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        text = tvUiTr(
+                            "K-Share TV indiriliyor… %${(progress * 100).toInt()}",
+                            "Downloading K-Share TV… ${(progress * 100).toInt()}%",
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = scheme.onSurfaceVariant,
+                    )
                 }
             }
         }
@@ -553,7 +857,7 @@ private fun TvAboutHeroCard(versionName: String, versionCode: Long) {
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Text(
-                        text = "K-Share",
+                        text = "K-Share TV",
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold,
                         color = scheme.onSurface,
@@ -590,7 +894,7 @@ private fun TvExpressiveThemePicker(
     onSelect: (Int) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val shapeSpring = spring<Dp>(dampingRatio = 0.65f, stiffness = 420f)
+    val motion = MaterialTheme.motionScheme
 
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -604,7 +908,7 @@ private fun TvExpressiveThemePicker(
                     index == 0 -> 20.dp
                     else -> 8.dp
                 },
-                animationSpec = shapeSpring,
+                animationSpec = motion.fastSpatialSpec(),
                 label = "tvThemeStartR",
             )
             val endR by animateDpAsState(
@@ -613,7 +917,7 @@ private fun TvExpressiveThemePicker(
                     index == labels.lastIndex -> 20.dp
                     else -> 8.dp
                 },
-                animationSpec = shapeSpring,
+                animationSpec = motion.fastSpatialSpec(),
                 label = "tvThemeEndR",
             )
             val segShape = RoundedCornerShape(
@@ -646,8 +950,8 @@ private fun TvExpressiveThemePicker(
                 ) {
                     AnimatedVisibility(
                         visible = selected,
-                        enter = fadeIn(tween(180)) + expandHorizontally(),
-                        exit = fadeOut(tween(120)) + shrinkHorizontally(),
+                        enter = fadeIn(motion.fastEffectsSpec()) + expandHorizontally(motion.fastSpatialSpec()),
+                        exit = fadeOut(motion.fastEffectsSpec()) + shrinkHorizontally(motion.fastSpatialSpec()),
                     ) {
                         Row {
                             Icon(Icons.Filled.Check, contentDescription = null, tint = fg, modifier = Modifier.size(16.dp))
@@ -720,7 +1024,6 @@ private fun TvStackActionRow(
     onClick: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    // Köşeler yalnızca segment konumuna göre belirlenir; odaklanma köşeleri bozmaz
     val topR = if (pos == SegmentPos.Single || pos == SegmentPos.Top) 24.dp else 6.dp
     val botR = if (pos == SegmentPos.Single || pos == SegmentPos.Bottom) 24.dp else 6.dp
     val shape = RoundedCornerShape(
