@@ -768,7 +768,7 @@ private fun WearBadge(phase: WPhase, isWatch: Boolean, isTv: Boolean, progress: 
                 when {
                     d -> Icon(Icons.Filled.Check, contentDescription = null, tint = content, modifier = Modifier.size(64.dp * k))
                     isWatch -> PeerWatchGlyph(86.dp * k, content, container)
-                    isTv -> WearTvGlyph(66.dp * k, content)
+                    isTv -> WearTvGlyph(82.dp * k, content, container)
                     else -> PhoneGlyph(80.dp * k, content, container)
                 }
             }
