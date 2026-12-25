@@ -511,6 +511,7 @@ fun TvApp(
                                             onOpenWebShare = { webQrMode = true },
                                             onTogglePause = { vm.togglePause() },
                                             onCancelTransfer = { vm.cancel() },
+                                            onCancelItem = { vm.cancelItem(it) },
                                             onOpenFile = { uri, name ->
                                                 openFileSmart(uri, name, files.map { it.uri to it.name })
                                             },
@@ -533,6 +534,7 @@ fun TvApp(
                                             onOpenWebShare = { webQrMode = true },
                                             onTogglePause = { vm.togglePause() },
                                             onCancelTransfer = { vm.cancel() },
+                                            onCancelItem = { vm.cancelItem(it) },
                                         )
                                         TvSection.Files -> TvFileExplorerScreen(
                                             selectedUris = selectedUris,
