@@ -7,6 +7,7 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
@@ -36,6 +37,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -55,6 +57,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.CircularWavyProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearWavyProgressIndicator
@@ -122,6 +125,7 @@ internal fun TvReceiveScreen(
     onOpenWebShare: () -> Unit,
     onTogglePause: () -> Unit,
     onCancelTransfer: () -> Unit,
+    onCancelItem: (Long) -> Unit = {},
     onOpenFile: (Uri, String) -> Unit,
     onDeleteFile: (Uri) -> Unit,
 ) {
@@ -207,10 +211,14 @@ internal fun TvReceiveScreen(
             }
 
             if (state.stage == Stage.Transferring) {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
                     TvActionPill(
                         label = if (state.paused) tvUiTr("Devam Et", "Resume") else tvUiTr("Duraklat", "Pause"),
-                        icon = Icons.Filled.PlayArrow,
+                        icon = if (state.paused) Icons.Filled.PlayArrow else null,
+                        customGlyph = if (state.paused) null else { c -> TvPauseGlyph(18.dp, c) },
                         containerColor = scheme.primaryContainer,
                         contentColor = scheme.onPrimaryContainer,
                         onClick = onTogglePause,
@@ -227,13 +235,26 @@ internal fun TvReceiveScreen(
 
             val listState = rememberLazyListState()
             if (state.transfers.isNotEmpty()) {
-                Text(
-                    text = tvUiTr("Aktarım Kuyruğu", "Transfer Queue"),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = scheme.primary,
-                    modifier = Modifier.padding(start = 4.dp),
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = tvUiTr("Aktarım Kuyruğu", "Transfer Queue"),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = scheme.primary,
+                    )
+                    val doneCount = state.transfers.count { it.finished }
+                    Text(
+                        text = "$doneCount / ${state.transfers.size}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
                 SheetScrollFadeBox(
                     listState = listState,
                     fadeColor = scheme.background,
@@ -241,7 +262,7 @@ internal fun TvReceiveScreen(
                 ) {
                     LazyColumn(
                         state = listState,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         items(state.transfers, key = { it.id }) { item ->
@@ -255,6 +276,7 @@ internal fun TvReceiveScreen(
                                     val u = item.uri?.let { runCatching { Uri.parse(it) }.getOrNull() }
                                     if (u != null) onDeleteFile(u)
                                 },
+                                onCancel = { onCancelItem(item.id) },
                             )
                         }
                     }
@@ -265,7 +287,7 @@ internal fun TvReceiveScreen(
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
                     color = scheme.primary,
-                    modifier = Modifier.padding(start = 4.dp),
+                    modifier = Modifier.padding(start = 6.dp),
                 )
                 if (recentFiles.isEmpty()) {
                     Surface(
@@ -295,7 +317,7 @@ internal fun TvReceiveScreen(
                     ) {
                         LazyColumn(
                             state = listState,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             items(recentFiles, key = { it.uri.toString() }) { file ->
@@ -406,6 +428,7 @@ internal fun TvSendScreen(
     onOpenWebShare: () -> Unit,
     onTogglePause: () -> Unit,
     onCancelTransfer: () -> Unit,
+    onCancelItem: (Long) -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
     val motion = MaterialTheme.motionScheme
@@ -417,6 +440,22 @@ internal fun TvSendScreen(
         animationSpec = infiniteRepeatable(tween(durationMillis = 20_000, easing = LinearEasing)),
         label = "spin",
     )
+
+    var chosenPeer by remember { mutableStateOf<Peer?>(null) }
+    LaunchedEffect(state.stage) {
+        if (state.stage == Stage.Discovering || state.stage == Stage.Idle) {
+            chosenPeer = null
+        }
+    }
+
+    fun selectPeer(peer: Peer) {
+        if (selectedUris.isEmpty()) {
+            onPickFromExplorer()
+        } else {
+            chosenPeer = peer
+            onSendToPeer(peer)
+        }
+    }
 
     Row(
         modifier = Modifier.fillMaxSize(),
@@ -465,7 +504,9 @@ internal fun TvSendScreen(
                 }
 
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
@@ -548,7 +589,9 @@ internal fun TvSendScreen(
                     Surface(
                         shape = RoundedCornerShape(16.dp),
                         color = scheme.errorContainer,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 6.dp),
                     ) {
                         Text(
                             text = state.error.orEmpty(),
@@ -560,7 +603,9 @@ internal fun TvSendScreen(
                 }
 
                 val stageKey = when {
-                    state.stage == Stage.Transferring || state.stage == Stage.Connecting -> "transfer"
+                    state.stage == Stage.Transferring && state.transfers.isNotEmpty() -> "transfer"
+                    state.stage == Stage.Connecting ||
+                        (state.stage == Stage.Transferring && state.transfers.isEmpty()) -> "connecting"
                     state.peers.isEmpty() -> "searching"
                     state.peers.size <= 4 -> "grid_${state.peers.size}"
                     else -> "list"
@@ -569,8 +614,8 @@ internal fun TvSendScreen(
                 AnimatedContent(
                     targetState = stageKey,
                     transitionSpec = {
-                        (fadeIn(motion.defaultEffectsSpec()) + scaleIn(spring(dampingRatio = 0.74f, stiffness = 360f), initialScale = 0.86f)) togetherWith
-                            (fadeOut(motion.fastEffectsSpec()) + scaleOut(motion.fastSpatialSpec(), targetScale = 0.88f))
+                        (fadeIn(motion.defaultEffectsSpec()) + scaleIn(spring(dampingRatio = 0.74f, stiffness = 360f), initialScale = 0.88f)) togetherWith
+                            (fadeOut(motion.fastEffectsSpec()) + scaleOut(motion.fastSpatialSpec(), targetScale = 0.90f))
                     },
                     modifier = Modifier.weight(1f),
                     label = "tvSendDynamicStage",
@@ -596,50 +641,176 @@ internal fun TvSendScreen(
                             }
                         }
 
+                        "connecting" -> {
+                            val activePeer = chosenPeer ?: state.peers.firstOrNull()
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .animateContentSize(animationSpec = motion.defaultSpatialSpec()),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center,
+                            ) {
+                                Box(
+                                    modifier = Modifier.size(164.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    CircularWavyProgressIndicator(
+                                        modifier = Modifier.requiredSize(156.dp),
+                                    )
+                                    Box(
+                                        modifier = Modifier.size(116.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Box(
+                                            Modifier
+                                                .fillMaxSize()
+                                                .graphicsLayer {
+                                                    rotationZ = spinState.value
+                                                    shape = badgeShape
+                                                    clip = true
+                                                }
+                                                .background(scheme.primaryContainer),
+                                        )
+                                        when {
+                                            activePeer?.isWatch == true -> TvWatchGlyph(90.dp, scheme.onPrimaryContainer, scheme.primaryContainer)
+                                            activePeer?.isTv == true -> TvGlyph(68.dp, scheme.onPrimaryContainer, scheme.primaryContainer)
+                                            else -> PhoneGlyph(82.dp, scheme.onPrimaryContainer, scheme.primaryContainer)
+                                        }
+                                    }
+                                }
+
+                                Spacer(Modifier.height(14.dp))
+
+                                if (!activePeer?.name.isNullOrBlank()) {
+                                    Text(
+                                        text = activePeer?.name.orEmpty(),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = scheme.onSurface,
+                                        textAlign = TextAlign.Center,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Spacer(Modifier.height(2.dp))
+                                }
+
+                                Text(
+                                    text = tvUiTr("Bağlanılıyor…", "Connecting…"),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = scheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center,
+                                )
+
+                                AnimatedVisibility(
+                                    visible = !state.outgoingCode.isNullOrBlank(),
+                                    enter = fadeIn(motion.defaultEffectsSpec()) +
+                                        expandVertically(
+                                            animationSpec = motion.defaultSpatialSpec(),
+                                            expandFrom = Alignment.Top,
+                                        ),
+                                    exit = fadeOut(motion.fastEffectsSpec()) +
+                                        shrinkVertically(shrinkTowards = Alignment.Top),
+                                ) {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        modifier = Modifier.padding(top = 14.dp, start = 12.dp, end = 12.dp),
+                                    ) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = scheme.secondaryContainer,
+                                        ) {
+                                            Text(
+                                                text = state.outgoingCode.orEmpty(),
+                                                style = MaterialTheme.typography.titleMedium.copy(
+                                                    fontFamily = FontFamily.Monospace,
+                                                    letterSpacing = 3.sp,
+                                                ),
+                                                fontWeight = FontWeight.Bold,
+                                                color = scheme.onSecondaryContainer,
+                                                modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp),
+                                            )
+                                        }
+                                        Spacer(Modifier.height(6.dp))
+                                        Text(
+                                            text = tvUiTr(
+                                                "Karşı cihazdaki kodla eşleştiğini doğrula",
+                                                "Verify this code matches the other device",
+                                            ),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = scheme.onSurfaceVariant,
+                                            textAlign = TextAlign.Center,
+                                        )
+                                    }
+                                }
+
+                                Spacer(Modifier.height(18.dp))
+
+                                TvActionPill(
+                                    label = tvUiTr("İptal", "Cancel"),
+                                    icon = Icons.Filled.Close,
+                                    containerColor = scheme.errorContainer,
+                                    contentColor = scheme.onErrorContainer,
+                                    onClick = {
+                                        chosenPeer = null
+                                        onCancelTransfer()
+                                    },
+                                )
+                            }
+                        }
+
                         "transfer" -> {
                             val listState = rememberLazyListState()
+                            val doneCount = state.transfers.count { it.finished }
                             Column(
                                 modifier = Modifier.fillMaxSize(),
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
                                 ) {
                                     Text(
-                                        text = if (state.stage == Stage.Connecting) tvUiTr("Bağlanılıyor…", "Connecting…") else tvUiTr("Gönderiliyor…", "Sending…"),
+                                        text = if (state.paused) {
+                                            tvUiTr("Aktarım Duraklatıldı", "Transfer Paused")
+                                        } else {
+                                            tvUiTr("Gönderiliyor…", "Sending…")
+                                        },
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.Bold,
                                         color = scheme.onSurface,
                                     )
-                                    if (state.outgoingCode != null) {
-                                        Surface(shape = CircleShape, color = scheme.primaryContainer) {
-                                            Text(
-                                                text = state.outgoingCode.orEmpty(),
-                                                style = MaterialTheme.typography.labelLarge.copy(fontFamily = FontFamily.Monospace),
-                                                fontWeight = FontWeight.Bold,
-                                                color = scheme.onPrimaryContainer,
-                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-                                            )
-                                        }
-                                    }
+                                    Text(
+                                        text = "$doneCount / ${state.transfers.size}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = scheme.onSurfaceVariant,
+                                    )
                                 }
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    if (state.stage == Stage.Transferring) {
-                                        TvActionPill(
-                                            label = if (state.paused) tvUiTr("Devam Et", "Resume") else tvUiTr("Duraklat", "Pause"),
-                                            icon = Icons.Filled.PlayArrow,
-                                            containerColor = scheme.primaryContainer,
-                                            contentColor = scheme.onPrimaryContainer,
-                                            onClick = onTogglePause,
-                                        )
-                                    }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    TvActionPill(
+                                        label = if (state.paused) tvUiTr("Devam Et", "Resume") else tvUiTr("Duraklat", "Pause"),
+                                        icon = if (state.paused) Icons.Filled.PlayArrow else null,
+                                        customGlyph = if (state.paused) null else { c -> TvPauseGlyph(18.dp, c) },
+                                        containerColor = scheme.primaryContainer,
+                                        contentColor = scheme.onPrimaryContainer,
+                                        onClick = onTogglePause,
+                                    )
                                     TvActionPill(
                                         label = tvUiTr("İptal", "Cancel"),
                                         icon = Icons.Filled.Close,
                                         containerColor = scheme.errorContainer,
                                         contentColor = scheme.onErrorContainer,
-                                        onClick = onCancelTransfer,
+                                        onClick = {
+                                            chosenPeer = null
+                                            onCancelTransfer()
+                                        },
                                     )
                                 }
                                 SheetScrollFadeBox(
@@ -653,7 +824,11 @@ internal fun TvSendScreen(
                                         verticalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
                                         items(state.transfers, key = { it.id }) { item ->
-                                            TvTransferCard(item = item, onOpen = {})
+                                            TvTransferCard(
+                                                item = item,
+                                                onOpen = {},
+                                                onCancel = { onCancelItem(item.id) },
+                                            )
                                         }
                                     }
                                 }
@@ -669,7 +844,7 @@ internal fun TvSendScreen(
                                     badgeSize = 112.dp,
                                     badgeShape = badgeShape,
                                     spinState = spinState,
-                                    onClick = { if (selectedUris.isEmpty()) onPickFromExplorer() else onSendToPeer(p) },
+                                    onClick = { selectPeer(p) },
                                     modifier = Modifier.fillMaxSize(),
                                 )
                             }
@@ -687,7 +862,7 @@ internal fun TvSendScreen(
                                         badgeSize = 112.dp,
                                         badgeShape = badgeShape,
                                         spinState = spinState,
-                                        onClick = { if (selectedUris.isEmpty()) onPickFromExplorer() else onSendToPeer(p) },
+                                        onClick = { selectPeer(p) },
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .weight(1f),
@@ -715,7 +890,7 @@ internal fun TvSendScreen(
                                             badgeSize = 62.dp,
                                             badgeShape = badgeShape,
                                             spinState = spinState,
-                                            onClick = { if (selectedUris.isEmpty()) onPickFromExplorer() else onSendToPeer(p) },
+                                            onClick = { selectPeer(p) },
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .fillMaxHeight(),
@@ -729,7 +904,7 @@ internal fun TvSendScreen(
                                         badgeSize = 112.dp,
                                         badgeShape = badgeShape,
                                         spinState = spinState,
-                                        onClick = { if (selectedUris.isEmpty()) onPickFromExplorer() else onSendToPeer(p) },
+                                        onClick = { selectPeer(p) },
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .weight(1f),
@@ -758,7 +933,7 @@ internal fun TvSendScreen(
                                                 badgeSize = 58.dp,
                                                 badgeShape = badgeShape,
                                                 spinState = spinState,
-                                                onClick = { if (selectedUris.isEmpty()) onPickFromExplorer() else onSendToPeer(p) },
+                                                onClick = { selectPeer(p) },
                                                 modifier = Modifier
                                                     .weight(1f)
                                                     .fillMaxHeight(),
@@ -778,7 +953,7 @@ internal fun TvSendScreen(
                             ) {
                                 LazyColumn(
                                     state = listState,
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
                                     verticalArrangement = Arrangement.spacedBy(10.dp),
                                     modifier = Modifier.fillMaxSize(),
                                 ) {
@@ -789,7 +964,7 @@ internal fun TvSendScreen(
                                             badgeSize = 54.dp,
                                             badgeShape = badgeShape,
                                             spinState = spinState,
-                                            onClick = { if (selectedUris.isEmpty()) onPickFromExplorer() else onSendToPeer(p) },
+                                            onClick = { selectPeer(p) },
                                             modifier = Modifier.fillMaxWidth(),
                                         )
                                     }
@@ -800,6 +975,20 @@ internal fun TvSendScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun TvPauseGlyph(size: Dp, color: Color) {
+    Canvas(Modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val barW = w * 0.24f
+        val barH = h * 0.68f
+        val top = (h - barH) / 2f
+        val r = CornerRadius(barW * 0.45f)
+        drawRoundRect(color, Offset(w * 0.20f, top), Size(barW, barH), r)
+        drawRoundRect(color, Offset(w * 0.56f, top), Size(barW, barH), r)
     }
 }
 
@@ -1527,6 +1716,7 @@ internal fun TvTransferCard(
     item: TransferItem,
     onOpen: () -> Unit,
     onDelete: (() -> Unit)? = null,
+    onCancel: (() -> Unit)? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     val rawProgress = if (item.total > 0L) (item.done.toFloat() / item.total.toFloat()).coerceIn(0f, 1f) else 0f
@@ -1571,13 +1761,32 @@ internal fun TvTransferCard(
                         text = if (item.finished) {
                             "${FileStore.sizeText(item.total.coerceAtLeast(item.done))} · ${tvUiTr("Tamamlandı", "Completed")}"
                         } else if (item.total > 0L) {
-                            "${FileStore.sizeText(item.done)} / ${FileStore.sizeText(item.total)} (%${(rawProgress * 100).toInt()})"
+                            "${FileStore.sizeText(item.done)} / ${FileStore.sizeText(item.total)} · %${(rawProgress * 100).toInt()}"
                         } else {
                             tvUiTr("Aktarılıyor…", "Transferring…")
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = scheme.onSurfaceVariant,
                     )
+                }
+
+                if (!item.finished && onCancel != null) {
+                    TvFocusableCard(
+                        onClick = onCancel,
+                        shape = CircleShape,
+                        containerColor = scheme.errorContainer,
+                        focusedContainerColor = scheme.error,
+                        modifier = Modifier.size(34.dp),
+                    ) { focused ->
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = tvUiTr("Dosyayı iptal et", "Cancel file"),
+                                tint = if (focused) scheme.onError else scheme.onErrorContainer,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
                 }
 
                 if (item.finished && !item.sending && item.uri != null) {
