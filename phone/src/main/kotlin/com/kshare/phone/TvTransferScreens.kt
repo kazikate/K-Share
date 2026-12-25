@@ -255,17 +255,16 @@ internal fun TvReceiveScreen(
                         color = scheme.onSurfaceVariant,
                     )
                 }
-                SheetScrollFadeBox(
-                    listState = listState,
-                    fadeColor = scheme.background,
-                    modifier = Modifier.weight(1f),
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    contentPadding = PaddingValues(top = 4.dp, bottom = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    LazyColumn(
-                        state = listState,
-                        contentPadding = PaddingValues(start = 6.dp, end = 6.dp, top = 8.dp, bottom = 18.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        items(state.transfers, key = { it.id }) { item ->
+                    items(state.transfers, key = { it.id }) { item ->
+                        Box(Modifier.padding(horizontal = 6.dp)) {
                             TvTransferCard(
                                 item = item,
                                 onOpen = {
@@ -310,59 +309,58 @@ internal fun TvReceiveScreen(
                         }
                     }
                 } else {
-                    SheetScrollFadeBox(
-                        listState = listState,
-                        fadeColor = scheme.background,
-                        modifier = Modifier.weight(1f),
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        contentPadding = PaddingValues(top = 2.dp, bottom = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(0.dp),
                     ) {
-                        LazyColumn(
-                            state = listState,
-                            contentPadding = PaddingValues(start = 6.dp, end = 6.dp, top = 8.dp, bottom = 18.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            items(recentFiles, key = { it.uri.toString() }) { file ->
-                                val isApk = isInstallablePackage(file.name)
-                                TvFocusableCard(
-                                    onClick = { onOpenFile(file.uri, file.name) },
-                                    shape = RoundedCornerShape(18.dp),
-                                    containerColor = scheme.surfaceContainerLow,
-                                    focusedContainerColor = scheme.primaryContainer.copy(alpha = 0.55f),
-                                    modifier = Modifier.fillMaxWidth(),
+                        items(recentFiles, key = { it.uri.toString() }) { file ->
+                            val isApk = isInstallablePackage(file.name)
+                            TvFocusableCard(
+                                onClick = { onOpenFile(file.uri, file.name) },
+                                shape = RoundedCornerShape(18.dp),
+                                containerColor = scheme.surfaceContainerLow,
+                                focusedContainerColor = scheme.primaryContainer.copy(alpha = 0.55f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            text = file.name,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = scheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = FileStore.sizeText(file.size),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = scheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = if (isApk) scheme.primary else scheme.secondaryContainer,
                                     ) {
-                                        Column(Modifier.weight(1f)) {
-                                            Text(
-                                                text = file.name,
-                                                style = MaterialTheme.typography.titleSmall,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = scheme.onSurface,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                            Text(
-                                                text = FileStore.sizeText(file.size),
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = scheme.onSurfaceVariant,
-                                            )
-                                        }
-                                        Surface(
-                                            shape = CircleShape,
-                                            color = if (isApk) scheme.primary else scheme.secondaryContainer,
-                                        ) {
-                                            Text(
-                                                text = if (isApk) tvUiTr("Kur", "Install") else tvUiTr("Aç", "Open"),
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = if (isApk) scheme.onPrimary else scheme.onSecondaryContainer,
-                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-                                            )
-                                        }
+                                        Text(
+                                            text = if (isApk) tvUiTr("Kur", "Install") else tvUiTr("Aç", "Open"),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (isApk) scheme.onPrimary else scheme.onSecondaryContainer,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                                        )
                                     }
                                 }
                             }
@@ -550,17 +548,16 @@ internal fun TvSendScreen(
                     }
                 } else {
                     val previewListState = rememberLazyListState()
-                    SheetScrollFadeBox(
-                        listState = previewListState,
-                        fadeColor = scheme.surfaceContainerLow,
-                        modifier = Modifier.weight(1f),
+                    LazyColumn(
+                        state = previewListState,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        contentPadding = PaddingValues(top = 4.dp, bottom = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        LazyColumn(
-                            state = previewListState,
-                            contentPadding = PaddingValues(start = 6.dp, end = 6.dp, top = 8.dp, bottom = 18.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            items(selectedUris, key = { it.toString() }) { uri ->
+                        items(selectedUris, key = { it.toString() }) { uri ->
+                            Box(Modifier.padding(horizontal = 6.dp)) {
                                 TvSelectedFilePreviewRow(
                                     uri = uri,
                                     onRemove = { onRemoveSelected(uri) },
@@ -813,17 +810,16 @@ internal fun TvSendScreen(
                                         },
                                     )
                                 }
-                                SheetScrollFadeBox(
-                                    listState = listState,
-                                    fadeColor = scheme.surfaceContainerLow,
-                                    modifier = Modifier.weight(1f),
+                                LazyColumn(
+                                    state = listState,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .weight(1f),
+                                    contentPadding = PaddingValues(top = 4.dp, bottom = 12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    LazyColumn(
-                                        state = listState,
-                                        contentPadding = PaddingValues(start = 6.dp, end = 6.dp, top = 8.dp, bottom = 18.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        items(state.transfers, key = { it.id }) { item ->
+                                    items(state.transfers, key = { it.id }) { item ->
+                                        Box(Modifier.padding(horizontal = 6.dp)) {
                                             TvTransferCard(
                                                 item = item,
                                                 onOpen = {},
@@ -946,28 +942,24 @@ internal fun TvSendScreen(
 
                         else -> {
                             val listState = rememberLazyListState()
-                            SheetScrollFadeBox(
-                                listState = listState,
-                                fadeColor = scheme.surfaceContainerLow,
+                            LazyColumn(
+                                state = listState,
+                                contentPadding = PaddingValues(top = 2.dp, bottom = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
                                 modifier = Modifier.fillMaxSize(),
                             ) {
-                                LazyColumn(
-                                    state = listState,
-                                    contentPadding = PaddingValues(start = 6.dp, end = 6.dp, top = 8.dp, bottom = 18.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                                    modifier = Modifier.fillMaxSize(),
-                                ) {
-                                    items(state.peers, key = { it.id }) { p ->
-                                        TvPeerCard(
-                                            peer = p,
-                                            horizontal = true,
-                                            badgeSize = 54.dp,
-                                            badgeShape = badgeShape,
-                                            spinState = spinState,
-                                            onClick = { selectPeer(p) },
-                                            modifier = Modifier.fillMaxWidth(),
-                                        )
-                                    }
+                                items(state.peers, key = { it.id }) { p ->
+                                    TvPeerCard(
+                                        peer = p,
+                                        horizontal = true,
+                                        badgeSize = 54.dp,
+                                        badgeShape = badgeShape,
+                                        spinState = spinState,
+                                        onClick = { selectPeer(p) },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                                    )
                                 }
                             }
                         }
@@ -1478,58 +1470,53 @@ internal fun TvWebQrScreen(
                     fontWeight = FontWeight.Bold,
                     color = scheme.onSurface,
                 )
-                SheetScrollFadeBox(
-                    scrollState = scrollState,
-                    fadeColor = scheme.surfaceContainerLow,
-                    modifier = Modifier.weight(1f),
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .verticalScroll(scrollState)
+                        .padding(start = 6.dp, end = 6.dp, top = 4.dp, bottom = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .verticalScroll(scrollState)
-                            .padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 18.dp),
-                        verticalArrangement = Arrangement.spacedBy(3.dp),
-                    ) {
-                        TvStackToggleRow(
-                            pos = SegmentPos.Top,
-                            title = tvUiTr("Erişim onayı iste", "Require approval"),
-                            subtitle = tvUiTr("Kabul etmedikçe dosyalar görünmez", "Files stay hidden until accepted"),
-                            checked = state.requireApproval,
-                            onToggle = { server.setRequireApproval(!state.requireApproval) },
-                        )
-                        TvStackToggleRow(
-                            pos = SegmentPos.Middle,
-                            title = tvUiTr("Tarayıcıdan yüklemeye izin ver", "Allow browser uploads"),
-                            subtitle = "Download/K-Share",
-                            checked = state.allowUpload,
-                            onToggle = { server.setAllowUpload(!state.allowUpload) },
-                        )
-                        TvStackToggleRow(
-                            pos = SegmentPos.Middle,
-                            title = tvUiTr("PIN koruması", "PIN protection"),
-                            subtitle = if (state.pinEnabled && state.pinCode != null) {
-                                "PIN: ${state.pinCode}"
-                            } else {
-                                tvUiTr("6 haneli şifre", "6-digit code")
-                            },
-                            checked = state.pinEnabled,
-                            highlightSubtitle = state.pinEnabled && state.pinCode != null,
-                            onToggle = { server.setPinEnabled(!state.pinEnabled) },
-                        )
-                        TvStackToggleRow(
-                            pos = SegmentPos.Middle,
-                            title = tvUiTr("Tek seferlik paylaşım", "One-time share"),
-                            subtitle = tvUiTr("İlk indirmeden sonra kapanır", "Auto-stop after first download"),
-                            checked = state.oneTime,
-                            onToggle = { server.setOneTime(!state.oneTime) },
-                        )
-                        TvStackToggleRow(
-                            pos = SegmentPos.Bottom,
-                            title = tvUiTr("HTTPS şifreleme", "HTTPS encryption"),
-                            subtitle = tvUiTr("Yerel Wi-Fi trafiğini TLS ile şifreler", "Encrypts local Wi-Fi with TLS"),
-                            checked = state.httpsEnabled,
-                            onToggle = { server.setHttpsEnabled(!state.httpsEnabled) },
-                        )
-                    }
+                    TvStackToggleRow(
+                        pos = SegmentPos.Top,
+                        title = tvUiTr("Erişim onayı iste", "Require approval"),
+                        subtitle = tvUiTr("Kabul etmedikçe dosyalar görünmez", "Files stay hidden until accepted"),
+                        checked = state.requireApproval,
+                        onToggle = { server.setRequireApproval(!state.requireApproval) },
+                    )
+                    TvStackToggleRow(
+                        pos = SegmentPos.Middle,
+                        title = tvUiTr("Tarayıcıdan yüklemeye izin ver", "Allow browser uploads"),
+                        subtitle = "Download/K-Share",
+                        checked = state.allowUpload,
+                        onToggle = { server.setAllowUpload(!state.allowUpload) },
+                    )
+                    TvStackToggleRow(
+                        pos = SegmentPos.Middle,
+                        title = tvUiTr("PIN koruması", "PIN protection"),
+                        subtitle = if (state.pinEnabled && state.pinCode != null) {
+                            "PIN: ${state.pinCode}"
+                        } else {
+                            tvUiTr("6 haneli şifre", "6-digit code")
+                        },
+                        checked = state.pinEnabled,
+                        highlightSubtitle = state.pinEnabled && state.pinCode != null,
+                        onToggle = { server.setPinEnabled(!state.pinEnabled) },
+                    )
+                    TvStackToggleRow(
+                        pos = SegmentPos.Middle,
+                        title = tvUiTr("Tek seferlik paylaşım", "One-time share"),
+                        subtitle = tvUiTr("İlk indirmeden sonra kapanır", "Auto-stop after first download"),
+                        checked = state.oneTime,
+                        onToggle = { server.setOneTime(!state.oneTime) },
+                    )
+                    TvStackToggleRow(
+                        pos = SegmentPos.Bottom,
+                        title = tvUiTr("HTTPS şifreleme", "HTTPS encryption"),
+                        subtitle = tvUiTr("Yerel Wi-Fi trafiğini TLS ile şifreler", "Encrypts local Wi-Fi with TLS"),
+                        checked = state.httpsEnabled,
+                        onToggle = { server.setHttpsEnabled(!state.httpsEnabled) },
+                    )
                 }
             }
         }
@@ -1648,40 +1635,37 @@ internal fun TvWebQrScreen(
 
                         state.pendingRequests.isNotEmpty() -> {
                             val reqListState = rememberLazyListState()
-                            SheetScrollFadeBox(
-                                listState = reqListState,
-                                fadeColor = scheme.surfaceContainerLow,
+                            LazyColumn(
+                                state = reqListState,
                                 modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(top = 2.dp, bottom = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(0.dp),
                             ) {
-                                LazyColumn(
-                                    state = reqListState,
-                                    contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 18.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    items(state.pendingRequests, key = { it.id }) { req ->
-                                        TvFocusableCard(
-                                            onClick = { selectedRequestId = req.id },
-                                            shape = RoundedCornerShape(18.dp),
-                                            containerColor = scheme.surfaceContainerHigh,
-                                            focusedContainerColor = scheme.primaryContainer,
-                                            modifier = Modifier.fillMaxWidth(),
-                                        ) { focused ->
-                                            val tint = if (focused) scheme.onPrimaryContainer else scheme.onSurface
-                                            Column(Modifier.padding(14.dp)) {
-                                                Text(
-                                                    text = req.clientLabel,
-                                                    style = MaterialTheme.typography.titleSmall,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = tint,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                )
-                                                Text(
-                                                    text = req.ip,
-                                                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                                                    color = tint.copy(alpha = 0.78f),
-                                                )
-                                            }
+                                items(state.pendingRequests, key = { it.id }) { req ->
+                                    TvFocusableCard(
+                                        onClick = { selectedRequestId = req.id },
+                                        shape = RoundedCornerShape(18.dp),
+                                        containerColor = scheme.surfaceContainerHigh,
+                                        focusedContainerColor = scheme.primaryContainer,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                                    ) { focused ->
+                                        val tint = if (focused) scheme.onPrimaryContainer else scheme.onSurface
+                                        Column(Modifier.padding(14.dp)) {
+                                            Text(
+                                                text = req.clientLabel,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = tint,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            Text(
+                                                text = req.ip,
+                                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                                color = tint.copy(alpha = 0.78f),
+                                            )
                                         }
                                     }
                                 }
