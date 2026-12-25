@@ -203,8 +203,8 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
     }
 
     fun handlePairLanUri(rawUri: String): Boolean {
+        if (!isKSharePairUri(rawUri)) return false
         val uri = runCatching { Uri.parse(rawUri.trim()) }.getOrNull() ?: return false
-        if (uri.scheme != "kshare" || uri.host != "pair") return false
         val ip = uri.getQueryParameter("ip")?.trim().orEmpty()
         val port = uri.getQueryParameter("port")?.toIntOrNull() ?: 0
         val peerId = uri.getQueryParameter("id")?.trim().orEmpty()
@@ -469,9 +469,12 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
                 engineWarm[0] = true
             }
             if (tab == Tab.Send) {
-                val keep = vm.selected.value
-                vm.startSending()
-                if (keep.isNotEmpty()) vm.setSelected(keep)
+                val curStage = vm.state.value.stage
+                if (curStage != Stage.Connecting && curStage != Stage.Transferring && pendingPeer == null) {
+                    val keep = vm.selected.value
+                    vm.startSending()
+                    if (keep.isNotEmpty()) vm.setSelected(keep)
+                }
             } else {
                 vm.startReceiving()
             }
