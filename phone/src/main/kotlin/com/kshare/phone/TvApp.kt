@@ -52,11 +52,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -93,6 +96,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -115,6 +119,7 @@ import com.kshare.core.LocalWebServer
 import com.kshare.core.Stage
 import java.io.File
 import java.util.Locale
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 internal enum class TvSection { Receive, Send, Files, Stats, Settings }
@@ -163,7 +168,7 @@ fun TvApp(
     var viewingMedia by remember { mutableStateOf<Pair<List<TvMediaItem>, Int>?>(null) }
     var lastMedia by remember { mutableStateOf<Pair<List<TvMediaItem>, Int>?>(null) }
     var showUpdateSheet by remember { mutableStateOf(false) }
-    var showNameSheet by remember { mutableStateOf(false) }
+    var showNameDialog by remember { mutableStateOf(false) }
     var showPrivilegeSheet by remember { mutableStateOf(false) }
 
     LaunchedEffect(viewingMedia) {
@@ -178,10 +183,15 @@ fun TvApp(
         if (state.incoming != null) lastIncoming = state.incoming
     }
 
-    val overlayBlocksFocus = showIncomingOverlay || viewingMedia != null
+    val pendingInstall by PackageInstallBus.pending.collectAsStateWithLifecycle()
+    var lastInstallReq by remember { mutableStateOf<InstallRequest?>(null) }
+    LaunchedEffect(pendingInstall) {
+        if (pendingInstall != null) lastInstallReq = pendingInstall
+    }
+
+    val overlayBlocksFocus = showIncomingOverlay || viewingMedia != null || showNameDialog || pendingInstall != null
 
     val permissionsGranted = remember(section) { KSharePermissions.granted(ctx) }
-    val pendingInstall by PackageInstallBus.pending.collectAsStateWithLifecycle()
 
     fun openFileSmart(uri: Uri, name: String, siblings: List<Pair<Uri, String>> = listOf(uri to name)) {
         when {
@@ -218,7 +228,7 @@ fun TvApp(
         }
     }
 
-    BackHandler(enabled = webQrMode && viewingMedia == null) {
+    BackHandler(enabled = webQrMode && !overlayBlocksFocus) {
         webQrMode = false
     }
 
@@ -391,7 +401,7 @@ fun TvApp(
                                     appVersion = appVersion,
                                     appVersionCode = appVersionCode,
                                     onParallelChange = { vm.setParallelEnabled(it) },
-                                    onEditName = { showNameSheet = true },
+                                    onEditName = { showNameDialog = true },
                                     onOpenPrivilegeSheet = { showPrivilegeSheet = true },
                                     onCheckUpdates = { showUpdateSheet = true },
                                     onExitTvPreview = { settings.updateForceTvMode(false) },
@@ -403,6 +413,7 @@ fun TvApp(
             }
         }
 
+        // Gelen Bağlantı Onay Pop-up'ı
         AnimatedVisibility(
             visible = showIncomingOverlay && lastIncoming != null,
             enter = fadeIn(tween(240)),
@@ -435,6 +446,70 @@ fun TvApp(
             }
         }
 
+        // Cihaz Adı Değiştirme Pop-up'ı (TV D-Pad uyumlu)
+        AnimatedVisibility(
+            visible = showNameDialog,
+            enter = fadeIn(tween(220)),
+            exit = fadeOut(tween(160)),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.72f)),
+            )
+        }
+        AnimatedVisibility(
+            visible = showNameDialog,
+            enter = fadeIn(motion.defaultEffectsSpec()) +
+                scaleIn(spring(dampingRatio = 0.74f, stiffness = 380f), initialScale = 0.88f),
+            exit = fadeOut(motion.fastEffectsSpec()) +
+                scaleOut(motion.fastSpatialSpec(), targetScale = 0.92f),
+            modifier = Modifier.align(Alignment.Center),
+        ) {
+            TvNameDialogCard(
+                current = deviceName,
+                onSave = {
+                    vm.setDeviceName(it)
+                    showNameDialog = false
+                },
+                onReset = {
+                    vm.resetDeviceName()
+                    showNameDialog = false
+                },
+                onDismiss = { showNameDialog = false },
+            )
+        }
+
+        // Paket Yükleyici Pop-up'ı (TV D-Pad uyumlu)
+        AnimatedVisibility(
+            visible = pendingInstall != null && lastInstallReq != null,
+            enter = fadeIn(tween(220)),
+            exit = fadeOut(tween(160)),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.72f)),
+            )
+        }
+        AnimatedVisibility(
+            visible = pendingInstall != null && lastInstallReq != null,
+            enter = fadeIn(motion.defaultEffectsSpec()) +
+                scaleIn(spring(dampingRatio = 0.74f, stiffness = 380f), initialScale = 0.88f),
+            exit = fadeOut(motion.fastEffectsSpec()) +
+                scaleOut(motion.fastSpatialSpec(), targetScale = 0.92f),
+            modifier = Modifier.align(Alignment.Center),
+        ) {
+            lastInstallReq?.let { req ->
+                TvPackageInstallCard(
+                    req = req,
+                    settings = settings,
+                    onDismiss = { PackageInstallBus.pending.value = null },
+                )
+            }
+        }
+
+        // Tam Ekran TV Medya Oynatıcı
         AnimatedVisibility(
             visible = viewingMedia != null && lastMedia != null,
             enter = fadeIn(motion.defaultEffectsSpec()) +
@@ -464,33 +539,10 @@ fun TvApp(
         )
     }
 
-    if (showNameSheet) {
-        NameSheet(
-            current = deviceName,
-            onSave = {
-                vm.setDeviceName(it)
-                showNameSheet = false
-            },
-            onReset = {
-                vm.resetDeviceName()
-                showNameSheet = false
-            },
-            onDismiss = { showNameSheet = false },
-        )
-    }
-
     if (showPrivilegeSheet) {
         PrivilegeAccessSheet(
             settings = settings,
             onDismiss = { showPrivilegeSheet = false },
-        )
-    }
-
-    pendingInstall?.let { req ->
-        PackageInstallSheet(
-            req = req,
-            settings = settings,
-            onDismiss = { PackageInstallBus.pending.value = null },
         )
     }
 }
@@ -502,13 +554,25 @@ private fun TvNavRail(
     selectedCount: Int,
     isActive: Boolean,
     onSelect: (TvSection) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
     val firstFocus = remember { FocusRequester() }
-    var railFocused by remember { mutableStateOf(false) }
+    var rawFocused by remember { mutableStateOf(false) }
+    var railExpanded by remember { mutableStateOf(false) }
+
+    // Odak sağa geçtiğinde 80 ms bekleyip daralır; odak hedefi oturmadan layout kayıp geri sekmez
+    LaunchedEffect(rawFocused) {
+        if (rawFocused) {
+            railExpanded = true
+        } else {
+            delay(80)
+            railExpanded = false
+        }
+    }
 
     val railWidth by animateDpAsState(
-        targetValue = if (railFocused) 206.dp else 76.dp,
+        targetValue = if (railExpanded) 206.dp else 76.dp,
         animationSpec = spring(dampingRatio = 0.78f, stiffness = 380f),
         label = "tvRailWidth",
     )
@@ -539,24 +603,24 @@ private fun TvNavRail(
     Surface(
         shape = RoundedCornerShape(28.dp),
         color = scheme.surfaceContainerLow,
-        modifier = Modifier
+        modifier = modifier
             .width(railWidth)
             .fillMaxHeight()
-            .onFocusChanged { railFocused = it.hasFocus },
+            .onFocusChanged { rawFocused = it.hasFocus },
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(horizontal = 10.dp, vertical = 14.dp),
-            horizontalAlignment = if (railFocused) Alignment.Start else Alignment.CenterHorizontally,
+            horizontalAlignment = if (railExpanded) Alignment.Start else Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = if (railFocused) 6.dp else 0.dp, vertical = 4.dp),
+                    .padding(horizontal = if (railExpanded) 6.dp else 0.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = if (railFocused) Arrangement.Start else Arrangement.Center,
+                horizontalArrangement = if (railExpanded) Arrangement.Start else Arrangement.Center,
             ) {
                 Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
                     Box(
@@ -569,7 +633,7 @@ private fun TvNavRail(
                     LogoGlyph(24.dp, logoContentColor)
                 }
                 AnimatedVisibility(
-                    visible = railFocused,
+                    visible = railExpanded,
                     enter = fadeIn(tween(180)) + expandHorizontally(),
                     exit = fadeOut(tween(120)) + shrinkHorizontally(),
                 ) {
@@ -596,7 +660,7 @@ private fun TvNavRail(
 
             TvNavItem(
                 label = tvUiTr("Al", "Receive"),
-                expanded = railFocused,
+                expanded = railExpanded,
                 selected = selected == TvSection.Receive,
                 modifier = Modifier.focusRequester(firstFocus),
                 glyph = { color -> TvReceiveGlyph(20.dp, color) },
@@ -605,7 +669,7 @@ private fun TvNavRail(
 
             TvNavItem(
                 label = if (selectedCount > 0) tvUiTr("Gönder ($selectedCount)", "Send ($selectedCount)") else tvUiTr("Gönder", "Send"),
-                expanded = railFocused,
+                expanded = railExpanded,
                 selected = selected == TvSection.Send,
                 glyph = { color -> TvSendGlyph(20.dp, color) },
                 onClick = { onSelect(TvSection.Send) },
@@ -613,7 +677,7 @@ private fun TvNavRail(
 
             TvNavItem(
                 label = tvUiTr("Dosyalar", "Files"),
-                expanded = railFocused,
+                expanded = railExpanded,
                 selected = selected == TvSection.Files,
                 glyph = { color -> TvFolderGlyph(20.dp, color) },
                 onClick = { onSelect(TvSection.Files) },
@@ -621,7 +685,7 @@ private fun TvNavRail(
 
             TvNavItem(
                 label = tvUiTr("İstatistikler", "Stats"),
-                expanded = railFocused,
+                expanded = railExpanded,
                 selected = selected == TvSection.Stats,
                 glyph = { color -> StatsBarGlyph(20.dp, color) },
                 onClick = { onSelect(TvSection.Stats) },
@@ -629,7 +693,7 @@ private fun TvNavRail(
 
             TvNavItem(
                 label = tvUiTr("Ayarlar", "Settings"),
-                expanded = railFocused,
+                expanded = railExpanded,
                 selected = selected == TvSection.Settings,
                 glyph = { color -> Icon(Icons.Filled.Settings, contentDescription = null, tint = color, modifier = Modifier.size(20.dp)) },
                 onClick = { onSelect(TvSection.Settings) },
@@ -686,6 +750,151 @@ private fun TvNavItem(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(start = 12.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun TvNameDialogCard(
+    current: String,
+    onSave: (String) -> Unit,
+    onReset: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    var text by remember(current) { mutableStateOf(current) }
+    var fieldFocused by remember { mutableStateOf(false) }
+
+    val fieldFocus = remember { FocusRequester() }
+    val resetFocus = remember { FocusRequester() }
+    val cancelFocus = remember { FocusRequester() }
+    val saveFocus = remember { FocusRequester() }
+
+    BackHandler(onBack = onDismiss)
+
+    LaunchedEffect(Unit) {
+        runCatching { saveFocus.requestFocus() }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(30.dp),
+        color = scheme.surfaceContainerHigh,
+        tonalElevation = 8.dp,
+        modifier = Modifier.width(480.dp),
+    ) {
+        Column(
+            modifier = Modifier.padding(26.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(46.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(scheme.primaryContainer),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Edit,
+                        contentDescription = null,
+                        tint = scheme.onPrimaryContainer,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+                Column {
+                    Text(
+                        text = stringResource(R.string.settings_device_name),
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = scheme.onSurface,
+                    )
+                    Text(
+                        text = stringResource(R.string.device_name_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it.take(32) },
+                singleLine = true,
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(fieldFocus)
+                    .onFocusChanged { fieldFocused = it.isFocused }
+                    .animatedTvFocusRing(
+                        shape = RoundedCornerShape(20.dp),
+                        focused = fieldFocused,
+                        ringColor = scheme.primary,
+                        gapColor = scheme.surfaceContainerHigh,
+                    )
+                    .focusProperties {
+                        up = FocusRequester.Cancel
+                        down = saveFocus
+                        left = FocusRequester.Cancel
+                        right = FocusRequester.Cancel
+                    },
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                TvActionPill(
+                    label = stringResource(R.string.action_reset),
+                    icon = Icons.Filled.Refresh,
+                    containerColor = scheme.surfaceContainerHighest,
+                    contentColor = scheme.onSurface,
+                    onClick = onReset,
+                    modifier = Modifier
+                        .weight(1f)
+                        .focusRequester(resetFocus)
+                        .focusProperties {
+                            up = fieldFocus
+                            down = FocusRequester.Cancel
+                            left = FocusRequester.Cancel
+                            right = cancelFocus
+                        },
+                )
+                TvActionPill(
+                    label = stringResource(R.string.action_cancel),
+                    icon = Icons.Filled.Close,
+                    containerColor = scheme.secondaryContainer,
+                    contentColor = scheme.onSecondaryContainer,
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .weight(1f)
+                        .focusRequester(cancelFocus)
+                        .focusProperties {
+                            up = fieldFocus
+                            down = FocusRequester.Cancel
+                            left = resetFocus
+                            right = saveFocus
+                        },
+                )
+                TvActionPill(
+                    label = stringResource(R.string.action_save),
+                    icon = Icons.Filled.Check,
+                    containerColor = scheme.primary,
+                    contentColor = scheme.onPrimary,
+                    onClick = { onSave(text) },
+                    modifier = Modifier
+                        .weight(1.1f)
+                        .focusRequester(saveFocus)
+                        .focusProperties {
+                            up = fieldFocus
+                            down = FocusRequester.Cancel
+                            left = cancelFocus
+                            right = FocusRequester.Cancel
+                        },
                 )
             }
         }
@@ -860,16 +1069,15 @@ internal fun TvStackToggleRow(
 ) {
     val scheme = MaterialTheme.colorScheme
     val morphSpring = spring<Dp>(dampingRatio = 0.72f, stiffness = 460f)
-    var focused by remember { mutableStateOf(false) }
 
-    val detached = checked || focused
+    // Sadece checked durumuna göre şekil değişir; odaklanma köşeli formu bozmaz
     val topR by animateDpAsState(
-        targetValue = if (detached || pos == SegmentPos.Single || pos == SegmentPos.Top) 24.dp else 6.dp,
+        targetValue = if (checked || pos == SegmentPos.Single || pos == SegmentPos.Top) 24.dp else 6.dp,
         animationSpec = morphSpring,
         label = "tvStackTopR",
     )
     val botR by animateDpAsState(
-        targetValue = if (detached || pos == SegmentPos.Single || pos == SegmentPos.Bottom) 24.dp else 6.dp,
+        targetValue = if (checked || pos == SegmentPos.Single || pos == SegmentPos.Bottom) 24.dp else 6.dp,
         animationSpec = morphSpring,
         label = "tvStackBotR",
     )
@@ -885,7 +1093,6 @@ internal fun TvStackToggleRow(
         shape = shape,
         containerColor = scheme.surfaceContainerLow,
         focusedContainerColor = scheme.primaryContainer.copy(alpha = 0.48f),
-        onFocusState = { focused = it },
         modifier = modifier.fillMaxWidth(),
     ) {
         Row(
@@ -928,8 +1135,31 @@ internal fun TvStackToggleRow(
 }
 
 /**
+ * Yumuşak animasyonlu, taşmayan (0 overflow) eşmerkezli çift odak halkası.
+ */
+@Composable
+internal fun Modifier.animatedTvFocusRing(
+    shape: Shape,
+    focused: Boolean,
+    ringColor: Color,
+    gapColor: Color,
+): Modifier {
+    val ringAlpha by animateFloatAsState(
+        targetValue = if (focused) 1f else 0f,
+        animationSpec = tween(150),
+        label = "animatedFocusRingAlpha",
+    )
+    return tvFocusRing(
+        shape = shape,
+        focused = focused,
+        ringColor = ringColor,
+        gapColor = gapColor,
+        ringAlpha = ringAlpha,
+    )
+}
+
+/**
  * Kart sınırlarından taşmadan (0 overflow) eşmerkezli çift odak halkası çizer.
- * Hem TvFocusableCard hem de PackageInstallSheet gibi standart M3 butonlarda kullanılabilir.
  */
 internal fun Modifier.tvFocusRing(
     shape: Shape,
@@ -1012,7 +1242,7 @@ internal fun TvFocusableCard(
     )
     val ringAlpha by animateFloatAsState(
         targetValue = if (focused) 1f else 0f,
-        animationSpec = tween(140),
+        animationSpec = tween(150),
         label = "tvFocusRingAlpha",
     )
     val ringColor = when (focusedContainerColor) {
