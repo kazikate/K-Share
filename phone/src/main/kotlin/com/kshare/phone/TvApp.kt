@@ -9,6 +9,8 @@ import android.os.Build
 import android.os.SystemClock
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -79,6 +81,7 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
@@ -184,6 +187,16 @@ fun TvApp(
     var showPrivilegeSheet by remember { mutableStateOf(false) }
     var restoreFocusTarget by remember { mutableStateOf<FocusRequester?>(null) }
 
+    // Nearby Wi-Fi / Bluetooth / Konum çalışma zamanı izinleri
+    var permissionsGranted by remember { mutableStateOf(KSharePermissions.granted(ctx)) }
+    val permLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { permissionsGranted = KSharePermissions.granted(ctx) }
+
+    LaunchedEffect(section) {
+        permissionsGranted = KSharePermissions.granted(ctx)
+    }
+
     // Tab bar'dan sağa geçerken daralma süresince odağın geri sekmesini engelleyen kilit
     val contentFocus = remember { FocusRequester() }
     var blockRailReentry by remember { mutableStateOf(false) }
@@ -235,8 +248,6 @@ fun TvApp(
         }
     }
 
-    val permissionsGranted = remember(section) { KSharePermissions.granted(ctx) }
-
     fun openFileSmart(uri: Uri, name: String, siblings: List<Pair<Uri, String>> = listOf(uri to name)) {
         when {
             ApkBundleInstaller.isPackage(name) -> {
@@ -287,18 +298,27 @@ fun TvApp(
     LaunchedEffect(Unit) {
         onReady()
         vm.refreshFiles()
+        if (!permissionsGranted) {
+            permLauncher.launch(KSharePermissions.required())
+        }
     }
 
-    LaunchedEffect(section, webQrMode) {
+    LaunchedEffect(section, webQrMode, permissionsGranted) {
         if (webQrMode) return@LaunchedEffect
         when (section) {
             TvSection.Receive -> {
-                if (vm.state.value.stage != Stage.Transferring && vm.state.value.stage != Stage.Advertising) {
+                if (permissionsGranted &&
+                    vm.state.value.stage != Stage.Transferring &&
+                    vm.state.value.stage != Stage.Advertising
+                ) {
                     vm.startReceiving()
                 }
             }
             TvSection.Send -> {
-                if (vm.state.value.stage != Stage.Transferring && vm.state.value.stage != Stage.Connecting) {
+                if (permissionsGranted &&
+                    vm.state.value.stage != Stage.Transferring &&
+                    vm.state.value.stage != Stage.Connecting
+                ) {
                     vm.startSending()
                 }
             }
@@ -425,7 +445,6 @@ fun TvApp(
                                     .focusRequester(contentFocus)
                                     .focusGroup()
                                     .onPreviewKeyEvent { ev ->
-                                        // Kullanıcı sağ panelden bilerek Sola bastığında rail kilidini anında aç
                                         if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionLeft && blockRailReentry) {
                                             blockRailReentry = false
                                         }
@@ -459,7 +478,13 @@ fun TvApp(
                                                 deviceName = deviceName,
                                                 lanEndpoint = lanEndpoint,
                                                 pairUri = remember(lanEndpoint, deviceName) { vm.buildPairUri() },
-                                                onRestartReceive = { vm.startReceiving() },
+                                                onRestartReceive = {
+                                                    if (!permissionsGranted) {
+                                                        permLauncher.launch(KSharePermissions.required())
+                                                    } else {
+                                                        vm.startReceiving()
+                                                    }
+                                                },
                                                 onOpenWebShare = { webQrMode = true },
                                                 onTogglePause = { vm.togglePause() },
                                                 onCancelTransfer = { vm.cancel() },
@@ -470,7 +495,13 @@ fun TvApp(
                                             TvSection.Send -> TvSendScreen(
                                                 state = state,
                                                 selectedUris = selectedUris,
-                                                onRefreshPeers = { vm.startSending() },
+                                                onRefreshPeers = {
+                                                    if (!permissionsGranted) {
+                                                        permLauncher.launch(KSharePermissions.required())
+                                                    } else {
+                                                        vm.startSending()
+                                                    }
+                                                },
                                                 onPickFromExplorer = { section = TvSection.Files },
                                                 onRemoveSelected = { vm.remove(it) },
                                                 onClearSelected = { vm.clearSelected() },
@@ -802,8 +833,9 @@ private fun TvNavRail(
         label = "tvRailLabelAlpha",
     )
 
+    // State doğrudan graphicsLayer içinde okunur -> 0 recomposition (TV performansı)
     val spinTransition = rememberInfiniteTransition(label = "tvRailLogoSpin")
-    val spin by spinTransition.animateFloat(
+    val spinState = spinTransition.animateFloat(
         initialValue = 0f,
         targetValue = 360f,
         animationSpec = infiniteRepeatable(tween(durationMillis = 22_000, easing = LinearEasing)),
@@ -875,8 +907,11 @@ private fun TvNavRail(
                     Box(
                         Modifier
                             .fillMaxSize()
-                            .graphicsLayer { rotationZ = spin }
-                            .clip(badgeShape)
+                            .graphicsLayer {
+                                rotationZ = spinState.value
+                                shape = badgeShape
+                                clip = true
+                            }
                             .background(logoContainerColor),
                     )
                     LogoGlyph(24.dp, logoContentColor)
@@ -1485,11 +1520,6 @@ internal fun TvFocusableCard(
         animationSpec = motion.defaultSpatialSpec(),
         label = "tvFocusScale",
     )
-    val elevation by animateDpAsState(
-        targetValue = if (focused) 6.dp else 0.dp,
-        animationSpec = motion.defaultSpatialSpec(),
-        label = "tvFocusElev",
-    )
     val bg by animateColorAsState(
         targetValue = if (focused) focusedContainerColor else containerColor,
         animationSpec = motion.defaultEffectsSpec(),
@@ -1509,7 +1539,7 @@ internal fun TvFocusableCard(
     Surface(
         shape = shape,
         color = bg,
-        tonalElevation = elevation.coerceAtLeast(0.dp),
+        tonalElevation = 0.dp,
         modifier = modifier
             .graphicsLayer {
                 scaleX = focusScale
@@ -1666,54 +1696,80 @@ internal fun TvQrCode(
     modifier: Modifier = Modifier,
 ) {
     val matrix = remember(content) { encodeTvQrMatrix(content) }
-    Canvas(modifier = modifier.size(size)) {
-        val m = matrix ?: return@Canvas
-        val n = m.width
-        val cell = this.size.minDimension / n.toFloat()
+    // QR çizimi tek seferde Path olarak önbelleğe alınır -> NavRail animasyonunda 0 ekstra maliyet
+    Spacer(
+        modifier = modifier
+            .size(size)
+            .drawWithCache {
+                val m = matrix
+                if (m == null) {
+                    onDrawBehind {}
+                } else {
+                    val n = m.width
+                    val cell = this.size.minDimension / n.toFloat()
 
-        fun isFinder(x: Int, y: Int): Boolean =
-            (x < 7 && y < 7) || (x >= n - 7 && y < 7) || (x < 7 && y >= n - 7)
+                    fun isFinder(x: Int, y: Int): Boolean =
+                        (x < 7 && y < 7) || (x >= n - 7 && y < 7) || (x < 7 && y >= n - 7)
 
-        val dotSize = cell * 0.84f
-        val dotOffset = (cell - dotSize) / 2f
-        val dotRadius = CornerRadius(cell * 0.36f, cell * 0.36f)
+                    val dotSize = cell * 0.84f
+                    val dotOffset = (cell - dotSize) / 2f
+                    val dotR = CornerRadius(cell * 0.36f, cell * 0.36f)
 
-        for (y in 0 until n) {
-            for (x in 0 until n) {
-                if (isFinder(x, y)) continue
-                if (m.get(x, y)) {
-                    drawRoundRect(
-                        color = dotColor,
-                        topLeft = Offset(x * cell + dotOffset, y * cell + dotOffset),
-                        size = Size(dotSize, dotSize),
-                        cornerRadius = dotRadius,
-                    )
+                    val dotsPath = Path()
+                    for (y in 0 until n) {
+                        for (x in 0 until n) {
+                            if (isFinder(x, y)) continue
+                            if (m.get(x, y)) {
+                                val left = x * cell + dotOffset
+                                val top = y * cell + dotOffset
+                                dotsPath.addRoundRect(
+                                    RoundRect(left, top, left + dotSize, top + dotSize, dotR),
+                                )
+                            }
+                        }
+                    }
+
+                    val finderStrokePath = Path()
+                    val finderFillPath = Path()
+                    val outerR = CornerRadius(cell * 1.85f, cell * 1.85f)
+                    val innerR = CornerRadius(cell * 1.0f, cell * 1.0f)
+
+                    fun addFinder(fx: Int, fy: Int) {
+                        val left = fx * cell
+                        val top = fy * cell
+                        finderStrokePath.addRoundRect(
+                            RoundRect(
+                                left + cell * 0.5f,
+                                top + cell * 0.5f,
+                                left + cell * 6.5f,
+                                top + cell * 6.5f,
+                                outerR,
+                            ),
+                        )
+                        finderFillPath.addRoundRect(
+                            RoundRect(
+                                left + cell * 2f,
+                                top + cell * 2f,
+                                left + cell * 5f,
+                                top + cell * 5f,
+                                innerR,
+                            ),
+                        )
+                    }
+
+                    addFinder(0, 0)
+                    addFinder(n - 7, 0)
+                    addFinder(0, n - 7)
+
+                    val finderStroke = Stroke(width = cell)
+                    onDrawBehind {
+                        drawPath(dotsPath, color = dotColor)
+                        drawPath(finderStrokePath, color = finderColor, style = finderStroke)
+                        drawPath(finderFillPath, color = dotColor)
+                    }
                 }
-            }
-        }
-
-        fun drawFinder(fx: Int, fy: Int) {
-            val left = fx * cell
-            val top = fy * cell
-            drawRoundRect(
-                color = finderColor,
-                topLeft = Offset(left + cell * 0.5f, top + cell * 0.5f),
-                size = Size(cell * 6f, cell * 6f),
-                cornerRadius = CornerRadius(cell * 1.85f, cell * 1.85f),
-                style = Stroke(width = cell),
-            )
-            drawRoundRect(
-                color = dotColor,
-                topLeft = Offset(left + cell * 2f, top + cell * 2f),
-                size = Size(cell * 3f, cell * 3f),
-                cornerRadius = CornerRadius(cell * 1.0f, cell * 1.0f),
-            )
-        }
-
-        drawFinder(0, 0)
-        drawFinder(n - 7, 0)
-        drawFinder(0, n - 7)
-    }
+            },
+    )
 }
 
 private fun encodeTvQrMatrix(text: String): BitMatrix? = runCatching {
