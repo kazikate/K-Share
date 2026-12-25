@@ -5,6 +5,13 @@ package com.kshare.phone
 import android.net.Uri
 import android.os.Build
 import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,6 +48,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -80,6 +88,7 @@ fun SettingsScreen(
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val scheme = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val hazeState = remember { HazeState() }
     var dialog by remember { mutableStateOf<InfoDialog?>(null) }
@@ -89,6 +98,11 @@ fun SettingsScreen(
     var showUpdateSheet by remember { mutableStateOf(false) }
     var showStatsSheet by remember { mutableStateOf(false) }
     var autoUpdateCheck by remember { mutableStateOf(UpdatePrefs.isAutoCheckEnabled(ctx)) }
+
+    // Gizli TV önizleme kilidi: Hakkında logosuna efekt olmadan 7 kez basınca açılır
+    var logoTapCount by remember { mutableIntStateOf(0) }
+    var lastLogoTapMs by remember { mutableLongStateOf(0L) }
+    var tvPreviewUnlocked by remember { mutableStateOf(settings.forceTvMode) }
 
     var cacheBytes by remember { mutableLongStateOf(-1L) }
     LaunchedEffect(Unit) {
@@ -185,7 +199,7 @@ fun SettingsScreen(
                 }
                 item {
                     SwitchRow(
-                        pos = SegmentPos.Middle,
+                        pos = SegmentPos.Bottom,
                         iconContainer = scheme.tertiaryContainer,
                         iconContent = scheme.onTertiaryContainer,
                         customGlyph = { color -> ContrastGlyph(20.dp, color) },
@@ -193,21 +207,6 @@ fun SettingsScreen(
                         summary = stringResource(R.string.settings_amoled_black_summary),
                         checked = settings.amoledBlack,
                         onChange = settings::updateAmoledBlack,
-                    )
-                }
-                item {
-                    SwitchRow(
-                        pos = SegmentPos.Bottom,
-                        icon = Icons.Filled.Build,
-                        iconContainer = scheme.primaryContainer,
-                        iconContent = scheme.onPrimaryContainer,
-                        title = setTr("TV Arayüzü Önizleme", "TV UI Preview"),
-                        summary = setTr(
-                            "Android TV arayüzünü telefonda test et",
-                            "Preview Android TV interface on phone",
-                        ),
-                        checked = settings.forceTvMode,
-                        onChange = settings::updateForceTvMode,
                     )
                 }
 
@@ -420,8 +419,53 @@ fun SettingsScreen(
                 // ---------- 5. Güncelleme ve Hakkında ----------
                 item { SectionTitle(setTr("Güncelleme ve Hakkında", "Updates & About")) }
                 item {
-                    AboutHeroCard(versionName = versionName, versionCode = versionCode)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                            ) {
+                                val now = System.currentTimeMillis()
+                                if (now - lastLogoTapMs > 2500L) {
+                                    logoTapCount = 1
+                                } else {
+                                    logoTapCount++
+                                }
+                                lastLogoTapMs = now
+                                if (logoTapCount >= 7) {
+                                    logoTapCount = 0
+                                    tvPreviewUnlocked = true
+                                }
+                            },
+                    ) {
+                        AboutHeroCard(versionName = versionName, versionCode = versionCode)
+                    }
                     Spacer(Modifier.height(10.dp))
+                }
+                item {
+                    AnimatedVisibility(
+                        visible = tvPreviewUnlocked || settings.forceTvMode,
+                        enter = expandVertically(motion.defaultSpatialSpec()) + fadeIn(motion.defaultEffectsSpec()),
+                        exit = shrinkVertically(motion.fastSpatialSpec()) + fadeOut(motion.fastEffectsSpec()),
+                    ) {
+                        Column {
+                            SwitchRow(
+                                pos = SegmentPos.Single,
+                                icon = Icons.Filled.Build,
+                                iconContainer = scheme.primaryContainer,
+                                iconContent = scheme.onPrimaryContainer,
+                                title = setTr("TV Arayüzü Önizleme", "TV UI Preview"),
+                                summary = setTr(
+                                    "Android TV arayüzünü telefonda test et",
+                                    "Preview Android TV interface on phone",
+                                ),
+                                checked = settings.forceTvMode,
+                                onChange = settings::updateForceTvMode,
+                            )
+                            Spacer(Modifier.height(10.dp))
+                        }
+                    }
                 }
                 item {
                     SettingRow(
