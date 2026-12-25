@@ -2,6 +2,7 @@
 
 package com.kshare.phone
 
+import android.app.Activity
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -54,6 +55,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -98,6 +100,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -118,6 +121,7 @@ import com.kshare.core.LocalWebServer
 import com.kshare.core.Stage
 import java.io.File
 import java.util.Locale
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 internal enum class TvSection { Receive, Send, Files, Stats, Settings }
@@ -166,7 +170,9 @@ fun TvApp(
     var viewingMedia by remember { mutableStateOf<Pair<List<TvMediaItem>, Int>?>(null) }
     var lastMedia by remember { mutableStateOf<Pair<List<TvMediaItem>, Int>?>(null) }
     var showNameDialog by remember { mutableStateOf(false) }
+    var showExitDialog by remember { mutableStateOf(false) }
     var showPrivilegeSheet by remember { mutableStateOf(false) }
+    var restoreFocusTarget by remember { mutableStateOf<FocusRequester?>(null) }
 
     LaunchedEffect(viewingMedia) {
         if (viewingMedia != null) lastMedia = viewingMedia
@@ -186,7 +192,27 @@ fun TvApp(
         if (pendingInstall != null) lastInstallReq = pendingInstall
     }
 
-    val overlayBlocksFocus = showIncomingOverlay || viewingMedia != null || showNameDialog || pendingInstall != null
+    val overlayBlocksFocus = showIncomingOverlay ||
+        viewingMedia != null ||
+        showNameDialog ||
+        pendingInstall != null ||
+        showExitDialog
+
+    // Herhangi bir overlay (APK yükleyici, medya oynatıcı, pop-up) kapandığında odağı açıldığı butona geri döndürür
+    var hadOverlay by remember { mutableStateOf(false) }
+    LaunchedEffect(overlayBlocksFocus) {
+        if (overlayBlocksFocus) {
+            hadOverlay = true
+        } else if (hadOverlay) {
+            hadOverlay = false
+            val target = restoreFocusTarget
+            if (target != null) {
+                delay(50)
+                runCatching { target.requestFocus() }
+                restoreFocusTarget = null
+            }
+        }
+    }
 
     val permissionsGranted = remember(section) { KSharePermissions.granted(ctx) }
 
@@ -227,6 +253,15 @@ fun TvApp(
 
     BackHandler(enabled = webQrMode && !overlayBlocksFocus) {
         webQrMode = false
+    }
+
+    // Receive dışındaki sekmelerde Geri -> Receive sekmesine döner; Receive'de iken Çıkış Onayı açılır
+    BackHandler(enabled = !webQrMode && !overlayBlocksFocus) {
+        if (section != TvSection.Receive) {
+            section = TvSection.Receive
+        } else {
+            showExitDialog = true
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -360,7 +395,6 @@ fun TvApp(
                                     modifier = Modifier.fillMaxSize(),
                                     label = "tvSectionSwitch",
                                 ) { activeSection ->
-                                    // Çıkmakta olan sekme odak kabul etmez -> sağa basınca asla tab bar'a geri sekmez
                                     Box(
                                         modifier = Modifier
                                             .fillMaxSize()
@@ -403,6 +437,7 @@ fun TvApp(
                                                     vm.setSelected(uris)
                                                     section = TvSection.Send
                                                 },
+                                                onRememberFocus = { restoreFocusTarget = it },
                                                 onOpenFile = ::openFileSmart,
                                             )
                                             TvSection.Stats -> TvStatsScreen(
@@ -419,6 +454,7 @@ fun TvApp(
                                                 appVersion = appVersion,
                                                 appVersionCode = appVersionCode,
                                                 onParallelChange = { vm.setParallelEnabled(it) },
+                                                onRememberFocus = { restoreFocusTarget = it },
                                                 onEditName = { showNameDialog = true },
                                                 onOpenPrivilegeSheet = { showPrivilegeSheet = true },
                                                 onExitTvPreview = { settings.updateForceTvMode(false) },
@@ -529,6 +565,35 @@ fun TvApp(
             }
         }
 
+        // Uygulamadan Çıkış Onay Pop-up'ı
+        AnimatedVisibility(
+            visible = showExitDialog,
+            enter = fadeIn(motion.defaultEffectsSpec()),
+            exit = fadeOut(motion.fastEffectsSpec()),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.72f)),
+            )
+        }
+        AnimatedVisibility(
+            visible = showExitDialog,
+            enter = fadeIn(motion.defaultEffectsSpec()) +
+                scaleIn(motion.defaultSpatialSpec(), initialScale = 0.88f),
+            exit = fadeOut(motion.fastEffectsSpec()) +
+                scaleOut(motion.fastSpatialSpec(), targetScale = 0.92f),
+            modifier = Modifier.align(Alignment.Center),
+        ) {
+            TvExitDialogCard(
+                onCancel = { showExitDialog = false },
+                onConfirmExit = {
+                    showExitDialog = false
+                    (ctx as? Activity)?.finish()
+                },
+            )
+        }
+
         // Tam Ekran TV Medya Oynatıcı
         AnimatedVisibility(
             visible = viewingMedia != null && lastMedia != null,
@@ -561,6 +626,106 @@ fun TvApp(
 }
 
 @Composable
+private fun TvExitDialogCard(
+    onCancel: () -> Unit,
+    onConfirmExit: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val cancelFocus = remember { FocusRequester() }
+    val exitFocus = remember { FocusRequester() }
+
+    BackHandler(onBack = onCancel)
+
+    LaunchedEffect(Unit) {
+        runCatching { cancelFocus.requestFocus() }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(30.dp),
+        color = scheme.surfaceContainerHigh,
+        tonalElevation = 8.dp,
+        modifier = Modifier.width(440.dp),
+    ) {
+        Column(
+            modifier = Modifier.padding(26.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(52.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(scheme.errorContainer),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Warning,
+                    contentDescription = null,
+                    tint = scheme.onErrorContainer,
+                    modifier = Modifier.size(26.dp),
+                )
+            }
+            Text(
+                text = tvUiTr("K-Share'den Çıkılsın mı?", "Exit K-Share?"),
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                color = scheme.onSurface,
+                textAlign = TextAlign.Center,
+            )
+            Text(
+                text = tvUiTr(
+                    "Uygulamadan çıkmak istediğinize emin misiniz?",
+                    "Are you sure you want to exit the app?",
+                ),
+                style = MaterialTheme.typography.bodyMedium,
+                color = scheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+
+            Spacer(Modifier.height(2.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                TvActionPill(
+                    label = tvUiTr("İptal", "Cancel"),
+                    icon = Icons.Filled.Close,
+                    containerColor = scheme.secondaryContainer,
+                    contentColor = scheme.onSecondaryContainer,
+                    onClick = onCancel,
+                    modifier = Modifier
+                        .weight(1f)
+                        .focusRequester(cancelFocus)
+                        .focusProperties {
+                            up = FocusRequester.Cancel
+                            down = FocusRequester.Cancel
+                            left = FocusRequester.Cancel
+                            right = exitFocus
+                        },
+                )
+                TvActionPill(
+                    label = tvUiTr("Çık", "Exit"),
+                    icon = Icons.Filled.Check,
+                    containerColor = scheme.error,
+                    contentColor = scheme.onError,
+                    onClick = onConfirmExit,
+                    modifier = Modifier
+                        .weight(1f)
+                        .focusRequester(exitFocus)
+                        .focusProperties {
+                            up = FocusRequester.Cancel
+                            down = FocusRequester.Cancel
+                            left = cancelFocus
+                            right = FocusRequester.Cancel
+                        },
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun TvNavRail(
     selected: TvSection,
     deviceName: String,
@@ -571,7 +736,7 @@ private fun TvNavRail(
 ) {
     val scheme = MaterialTheme.colorScheme
     val motion = MaterialTheme.motionScheme
-    val firstFocus = remember { FocusRequester() }
+    val navFocuses = remember { List(5) { FocusRequester() } }
     var railFocused by remember { mutableStateOf(false) }
 
     val railWidth by animateDpAsState(
@@ -605,8 +770,16 @@ private fun TvNavRail(
     )
 
     LaunchedEffect(Unit) {
-        runCatching { firstFocus.requestFocus() }
+        runCatching { navFocuses[0].requestFocus() }
     }
+
+    fun navEdgeMod(index: Int): Modifier = Modifier
+        .focusRequester(navFocuses[index])
+        .focusProperties {
+            left = FocusRequester.Cancel
+            up = if (index == 0) FocusRequester.Cancel else navFocuses[index - 1]
+            down = if (index == navFocuses.lastIndex) FocusRequester.Cancel else navFocuses[index + 1]
+        }
 
     Surface(
         shape = RoundedCornerShape(28.dp),
@@ -673,7 +846,7 @@ private fun TvNavRail(
                 label = tvUiTr("Al", "Receive"),
                 labelAlpha = labelAlpha,
                 selected = selected == TvSection.Receive,
-                modifier = Modifier.focusRequester(firstFocus),
+                modifier = navEdgeMod(0),
                 glyph = { color -> TvReceiveGlyph(20.dp, color) },
                 onClick = { onSelect(TvSection.Receive) },
             )
@@ -682,6 +855,7 @@ private fun TvNavRail(
                 label = if (selectedCount > 0) tvUiTr("Gönder ($selectedCount)", "Send ($selectedCount)") else tvUiTr("Gönder", "Send"),
                 labelAlpha = labelAlpha,
                 selected = selected == TvSection.Send,
+                modifier = navEdgeMod(1),
                 glyph = { color -> TvSendGlyph(20.dp, color) },
                 onClick = { onSelect(TvSection.Send) },
             )
@@ -690,6 +864,7 @@ private fun TvNavRail(
                 label = tvUiTr("Dosyalar", "Files"),
                 labelAlpha = labelAlpha,
                 selected = selected == TvSection.Files,
+                modifier = navEdgeMod(2),
                 glyph = { color -> TvFolderGlyph(20.dp, color) },
                 onClick = { onSelect(TvSection.Files) },
             )
@@ -698,6 +873,7 @@ private fun TvNavRail(
                 label = tvUiTr("İstatistikler", "Stats"),
                 labelAlpha = labelAlpha,
                 selected = selected == TvSection.Stats,
+                modifier = navEdgeMod(3),
                 glyph = { color -> StatsBarGlyph(20.dp, color) },
                 onClick = { onSelect(TvSection.Stats) },
             )
@@ -706,6 +882,7 @@ private fun TvNavRail(
                 label = tvUiTr("Ayarlar", "Settings"),
                 labelAlpha = labelAlpha,
                 selected = selected == TvSection.Settings,
+                modifier = navEdgeMod(4),
                 glyph = { color -> Icon(Icons.Filled.Settings, contentDescription = null, tint = color, modifier = Modifier.size(20.dp)) },
                 onClick = { onSelect(TvSection.Settings) },
             )
@@ -1237,19 +1414,25 @@ internal fun TvFocusableCard(
     val motion = MaterialTheme.motionScheme
     var focused by remember { mutableStateOf(false) }
 
+    // Yumuşak M3 Expressive öne çıkma ve yükseklik animasyonu
     val focusScale by animateFloatAsState(
-        targetValue = if (focused) 1.012f else 1f,
-        animationSpec = motion.fastSpatialSpec(),
+        targetValue = if (focused) 1.016f else 1f,
+        animationSpec = motion.defaultSpatialSpec(),
         label = "tvFocusScale",
+    )
+    val elevation by animateDpAsState(
+        targetValue = if (focused) 6.dp else 0.dp,
+        animationSpec = motion.defaultSpatialSpec(),
+        label = "tvFocusElev",
     )
     val bg by animateColorAsState(
         targetValue = if (focused) focusedContainerColor else containerColor,
-        animationSpec = motion.fastEffectsSpec(),
+        animationSpec = motion.defaultEffectsSpec(),
         label = "tvFocusBg",
     )
     val ringAlpha by animateFloatAsState(
         targetValue = if (focused) 1f else 0f,
-        animationSpec = motion.fastEffectsSpec(),
+        animationSpec = motion.defaultEffectsSpec(),
         label = "tvFocusRingAlpha",
     )
     val ringColor = when (focusedContainerColor) {
@@ -1261,7 +1444,7 @@ internal fun TvFocusableCard(
     Surface(
         shape = shape,
         color = bg,
-        tonalElevation = if (focused) 6.dp else 0.dp,
+        tonalElevation = elevation.coerceAtLeast(0.dp),
         modifier = modifier
             .graphicsLayer {
                 scaleX = focusScale
