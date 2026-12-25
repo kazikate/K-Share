@@ -126,12 +126,17 @@ Built with **Material 3 Expressive**, it brings dynamic colors, progressive fros
 ## 📥 Installation
 
 <p align="center">
-  <a href="https://github.com/kazikate/K-Share/releases/latest"><img src="https://raw.githubusercontent.com/machiav3lli/oandbackupx/034b226cea5c1b30eb4f6a6f313e4dadcbb0ece4/badge_github.png" alt="Get it on GitHub" height="68"></a>
+  <a href="https://rookieenough.github.io/Orion-Data/app/?id=k-share"><img src="https://raw.githubusercontent.com/RookieEnough/Orion-Store/main/assets/orion-badge.png" alt="Get it on Orion Store" height="66"></a>
+  <br>
+  <a href="https://fdroid.link/#https://kazikate.github.io/K-Share/fdroid/repo?fingerprint=6A54411F4CDE015EE79A38605B632ECF51588ABA279B1F03261ABB36CB43E783"><img src="https://fdroid.gitlab.io/artwork/badge/get-it-on.png" alt="Get it on F-Droid" height="68" align="middle"></a>
   &nbsp;&nbsp;
-  <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/kazikate/K-Share"><img src="https://raw.githubusercontent.com/ImranR98/Obtainium/main/assets/graphics/badge_obtainium.png" alt="Get it on Obtainium" height="68"></a>
-  &nbsp;&nbsp;
-  <a href="https://fdroid.link/#https://kazikate.github.io/K-Share/fdroid/repo?fingerprint=6A54411F4CDE015EE79A38605B632ECF51588ABA279B1F03261ABB36CB43E783"><img src="https://fdroid.gitlab.io/artwork/badge/get-it-on.png" alt="Get it on F-Droid" height="68"></a>
+  <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/kazikate/K-Share"><img src="https://raw.githubusercontent.com/ImranR98/Obtainium/main/assets/graphics/badge_obtainium.png" alt="Get it on Obtainium" height="68" align="middle"></a>
 </p>
+
+<p align="center">
+  Or download the APKs directly from <a href="https://github.com/kazikate/K-Share/releases/latest">GitHub Releases</a>.
+</p>
+
 
 
 > [!IMPORTANT]
