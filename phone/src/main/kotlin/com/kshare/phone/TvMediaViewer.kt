@@ -18,7 +18,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
@@ -60,6 +62,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -91,6 +94,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import java.util.Locale
@@ -152,6 +156,7 @@ internal fun TvMediaViewerOverlay(
         } else {
             TvImageViewerContent(
                 item = item,
+                currentIndex = currentIndex,
                 indexLabel = "${currentIndex + 1} / ${items.size}",
                 hasPrev = hasPrev,
                 hasNext = hasNext,
@@ -329,7 +334,6 @@ private fun TvVideoPlayerContent(
             modifier = Modifier.fillMaxSize(),
         )
 
-        // Sabit alt siyah gradient: Zıplama yok, altta asla boşluk kalmaz
         AnimatedVisibility(
             visible = controlsVisible,
             enter = fadeIn(tween(240)),
@@ -348,7 +352,6 @@ private fun TvVideoPlayerContent(
             )
         }
 
-        // Kontroller: DampingRatioNoBouncy ile yumuşakça aşağı/yukarı kayar
         AnimatedVisibility(
             visible = controlsVisible,
             enter = slideInVertically(
@@ -594,7 +597,6 @@ private fun TvVideoPlayerContent(
             }
         }
 
-        // 3 Nokta Menüsü
         AnimatedVisibility(
             visible = showMoreMenu && controlsVisible,
             enter = fadeIn(motion.defaultEffectsSpec()) + scaleIn(spring(dampingRatio = 0.76f, stiffness = 380f), initialScale = 0.9f),
@@ -790,6 +792,7 @@ private fun TvM3SeekBarPill(
 @Composable
 private fun TvImageViewerContent(
     item: TvMediaItem,
+    currentIndex: Int,
     indexLabel: String,
     hasPrev: Boolean,
     hasNext: Boolean,
@@ -801,8 +804,7 @@ private fun TvImageViewerContent(
     val ctx = LocalContext.current
     val scheme = MaterialTheme.colorScheme
 
-    var bitmap by remember(item.uri) { mutableStateOf<ImageBitmap?>(null) }
-    var failed by remember(item.uri) { mutableStateOf(false) }
+    var resText by remember(item.uri) { mutableStateOf("") }
     var rotationDeg by remember(item.uri) { mutableFloatStateOf(0f) }
     var zoomed by remember(item.uri) { mutableStateOf(false) }
     var showInfo by remember { mutableStateOf(false) }
@@ -848,18 +850,6 @@ private fun TvImageViewerContent(
         }
     }
 
-    LaunchedEffect(item.uri) {
-        val loaded = withContext(Dispatchers.IO) {
-            runCatching {
-                ctx.contentResolver.openInputStream(item.uri)?.use { ins ->
-                    BitmapFactory.decodeStream(ins)?.asImageBitmap()
-                }
-            }.getOrNull()
-        }
-        bitmap = loaded
-        failed = loaded == null
-    }
-
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -877,32 +867,75 @@ private fun TvImageViewerContent(
             .focusable(enabled = !dockVisible),
         contentAlignment = Alignment.Center,
     ) {
-        when {
-            bitmap != null -> {
-                Image(
-                    bitmap = bitmap!!,
-                    contentDescription = item.name,
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            rotationZ = animRotation
-                            scaleX = animScale
-                            scaleY = animScale
-                        },
-                )
+        // Resimler arası yönlü yatay kayma animasyonu
+        AnimatedContent(
+            targetState = currentIndex to item,
+            transitionSpec = {
+                val forward = targetState.first >= initialState.first
+                val slideSpec = spring<IntOffset>(dampingRatio = 0.84f, stiffness = 360f)
+                if (forward) {
+                    (slideInHorizontally(slideSpec) { it / 2 } + fadeIn(tween(220))) togetherWith
+                        (slideOutHorizontally(slideSpec) { -it / 2 } + fadeOut(tween(180)))
+                } else {
+                    (slideInHorizontally(slideSpec) { -it / 2 } + fadeIn(tween(220))) togetherWith
+                        (slideOutHorizontally(slideSpec) { it / 2 } + fadeOut(tween(180)))
+                }
+            },
+            modifier = Modifier.fillMaxSize(),
+            label = "tvImageSlide",
+        ) { (_, pageItem) ->
+            val pageState by produceState<Pair<ImageBitmap?, Boolean>>(
+                initialValue = null to false,
+                pageItem.uri,
+            ) {
+                val loaded = withContext(Dispatchers.IO) {
+                    runCatching {
+                        ctx.contentResolver.openInputStream(pageItem.uri)?.use { ins ->
+                            BitmapFactory.decodeStream(ins)?.asImageBitmap()
+                        }
+                    }.getOrNull()
+                }
+                value = loaded to (loaded == null)
             }
-            failed -> {
-                Surface(shape = RoundedCornerShape(24.dp), color = scheme.errorContainer) {
-                    Text(
-                        text = tvUiTr("Görsel açılamadı.", "Could not load image."),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = scheme.onErrorContainer,
-                        modifier = Modifier.padding(20.dp),
-                    )
+
+            val (pageBmp, pageFailed) = pageState
+            LaunchedEffect(pageBmp, pageItem.uri, item.uri) {
+                if (pageItem.uri == item.uri && pageBmp != null) {
+                    resText = "${pageBmp.width}×${pageBmp.height}"
                 }
             }
-            else -> LoadingIndicator(Modifier.size(64.dp))
+
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                when {
+                    pageBmp != null -> {
+                        val isActivePage = pageItem.uri == item.uri
+                        Image(
+                            bitmap = pageBmp,
+                            contentDescription = pageItem.name,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    rotationZ = if (isActivePage) animRotation else 0f
+                                    val sc = if (isActivePage) animScale else 1f
+                                    scaleX = sc
+                                    scaleY = sc
+                                },
+                        )
+                    }
+                    pageFailed -> {
+                        Surface(shape = RoundedCornerShape(24.dp), color = scheme.errorContainer) {
+                            Text(
+                                text = tvUiTr("Görsel açılamadı.", "Could not load image."),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = scheme.onErrorContainer,
+                                modifier = Modifier.padding(20.dp),
+                            )
+                        }
+                    }
+                    else -> LoadingIndicator(Modifier.size(64.dp))
+                }
+            }
         }
 
         AnimatedVisibility(
@@ -917,7 +950,6 @@ private fun TvImageViewerContent(
                 shape = CircleShape,
                 color = scheme.surfaceContainerHigh.copy(alpha = 0.9f),
             ) {
-                val resText = bitmap?.let { "${it.width}×${it.height}" }.orEmpty()
                 Text(
                     text = "${item.name} · $indexLabel" + if (resText.isNotEmpty()) " · $resText" else "",
                     style = MaterialTheme.typography.labelLarge,
