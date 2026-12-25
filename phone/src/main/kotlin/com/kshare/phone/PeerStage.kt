@@ -34,7 +34,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -70,13 +69,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
@@ -96,7 +96,6 @@ enum class Phase { Searching, NotFound, Found, Connecting, Sending, Done }
 
 private enum class BadgeMode { Idle, Connecting, Sending, Done }
 
-// Rozet ve ızgara ölçüleri
 private val BadgeSize = 176.dp
 private val MultiBadgeSize = 100.dp
 private val PeerLabelHeight = 28.dp
@@ -107,7 +106,6 @@ private val TileGapY = 8.dp
 private fun peerTr(trText: String, enText: String): String =
     if (Locale.getDefault().language == "tr") trText else enText
 
-/** Tarama → cihaz bulundu → gönderiliyor → tamamlandı akışını tek bir sahnede gösterir. */
 @Composable
 fun PeerStage(
     phase: Phase,
@@ -137,7 +135,6 @@ fun PeerStage(
         else -> BadgeMode.Idle
     }
 
-    // Aktarım sırasında motor peers listesini boşaltır; diğer cihazların yumuşakça sönmesi için son listeyi koruyoruz
     var lastPeers by remember { mutableStateOf(peers) }
     if (peers.isNotEmpty()) lastPeers = peers
 
@@ -150,7 +147,6 @@ fun PeerStage(
         }
     }
 
-    // Önce yükleme animasyonu ortaya küçülür, sonra cihaz ikonu zıplayarak gelir
     val badgesNeeded = phase == Phase.Found || inTransfer
     var showBadges by remember { mutableStateOf(false) }
     LaunchedEffect(badgesNeeded) {
@@ -172,7 +168,6 @@ fun PeerStage(
         }
     }
 
-    // Hedef sahne yüksekliği: odaklı/tek cihazda 250dp, çoklu ızgarada satır sayısına göre uzar
     val targetBoxHeight = when {
         phase == Phase.Searching -> 250.dp
         phase == Phase.NotFound -> 190.dp
@@ -248,10 +243,7 @@ fun PeerStage(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier.padding(top = 12.dp, start = 16.dp, end = 16.dp),
             ) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                ) {
+                Surface(shape = CircleShape, color = MaterialTheme.colorScheme.secondaryContainer) {
                     Text(
                         text = stringResource(R.string.incoming_code, verificationCode.orEmpty()),
                         style = MaterialTheme.typography.titleMedium,
@@ -293,11 +285,6 @@ fun PeerStage(
     }
 }
 
-/**
- * Tek cihaz, çoklu ızgara ve seçili cihaz (bağlanma/aktarım/hata) durumlarını tek bir sahnede yönetir.
- * Bir cihaz seçildiğinde bulunduğu konumdan M3 Expressive yaylı animasyonla merkeze büyürken diğerleri
- * yumuşakça sönüp küçülür; odak kalktığında tam tersi animasyonla yerine oturur.
- */
 @Composable
 private fun PeerGrid(
     peers: List<Peer>,
@@ -435,6 +422,7 @@ private fun PeerGridItem(
             progress = progress,
             size = animatedBadge,
             isWatch = peer.isWatch,
+            isTv = peer.isTv,
             clickable = !dimmedOut && mode == BadgeMode.Idle,
             onClick = onClick,
         )
@@ -487,12 +475,12 @@ private fun PeerBadge(
     progress: Float,
     size: Dp,
     isWatch: Boolean,
+    isTv: Boolean,
     clickable: Boolean = mode == BadgeMode.Idle,
     onClick: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     val dark = isSystemInDarkTheme()
-    // M3 tonal paletine uyumlu yeşil
     val greenContainer = if (dark) Color(0xFF0B5128) else Color(0xFFBDF0C4)
     val onGreen = if (dark) Color(0xFFB7F5C0) else Color(0xFF00210B)
     val done = mode == BadgeMode.Done
@@ -515,7 +503,6 @@ private fun PeerBadge(
         }
     }
 
-    // Şekil yavaşça döner; içindeki ikon dik kalır
     val spinTransition = rememberInfiniteTransition(label = "badgeSpin")
     val spin by spinTransition.animateFloat(
         initialValue = 0f,
@@ -525,7 +512,6 @@ private fun PeerBadge(
     )
     val cookie = MaterialShapes.Cookie9Sided.toShape()
 
-    // Dış kutu her zaman rozet boyutundadır; dalgalı halka requiredSize ile taşarak ortalanır (zıplama yapmaz)
     Box(Modifier.size(size), contentAlignment = Alignment.Center) {
         AnimatedVisibility(
             visible = mode == BadgeMode.Connecting || mode == BadgeMode.Sending,
@@ -565,19 +551,17 @@ private fun PeerBadge(
                 },
                 label = "badgeGlyph",
             ) { d ->
-                if (d) {
-                    Icon(Icons.Filled.Check, contentDescription = null, tint = onContainer, modifier = Modifier.size(size * 0.5f))
-                } else if (isWatch) {
-                    WatchGlyph(size * 0.78f, onContainer, container)
-                } else {
-                    PhoneGlyph(size * 0.62f, onContainer, container)
+                when {
+                    d -> Icon(Icons.Filled.Check, contentDescription = null, tint = onContainer, modifier = Modifier.size(size * 0.5f))
+                    isWatch -> WatchGlyph(size * 0.78f, onContainer, container)
+                    isTv -> TvGlyph(size * 0.62f, onContainer)
+                    else -> PhoneGlyph(size * 0.60f, onContainer)
                 }
             }
         }
     }
 }
 
-/** Cihaz bulunamadı: kırmızı çarpı (rozet ve çarpı, yükleme animasyonuyla aynı oranda büyük). */
 @Composable
 private fun ErrorBadge() {
     val scheme = MaterialTheme.colorScheme
@@ -671,53 +655,44 @@ private fun WatchGlyph(glyphSize: Dp, color: Color, bg: Color) {
 }
 
 @Composable
-private fun PhoneGlyph(glyphSize: Dp, color: Color, bg: Color) {
+internal fun PhoneGlyph(glyphSize: Dp, color: Color) {
     Canvas(Modifier.size(glyphSize)) {
         val w = size.width
         val h = size.height
-        val bodyH = h * 0.94f
-        val bodyW = bodyH * 0.465f
-        val left = (w - bodyW) / 2f
-        val top = (h - bodyH) / 2f
-        val r = bodyW * 0.13f
+        val sw = w * 0.095f
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(w * 0.24f, h * 0.08f),
+            size = Size(w * 0.52f, h * 0.84f),
+            cornerRadius = CornerRadius(w * 0.14f, w * 0.14f),
+            style = Stroke(width = sw),
+        )
+        drawLine(
+            color = color,
+            start = Offset(w * 0.42f, h * 0.80f),
+            end = Offset(w * 0.58f, h * 0.80f),
+            strokeWidth = sw,
+            cap = StrokeCap.Round,
+        )
+    }
+}
 
-        val bw = bodyW * 0.05f
-        val bx = left + bodyW - bw * 0.45f
-        val br = CornerRadius(bw / 2f)
-        drawRoundRect(color.copy(alpha = 0.85f), Offset(bx, top + bodyH * 0.19f), Size(bw, bodyH * 0.13f), br)
-        drawRoundRect(color.copy(alpha = 0.85f), Offset(bx, top + bodyH * 0.37f), Size(bw, bodyH * 0.07f), br)
-
-        drawRoundRect(color, Offset(left, top), Size(bodyW, bodyH), CornerRadius(r))
-
-        val inset = bodyW * 0.05f
-        val sl = left + inset
-        val st = top + inset
-        val sw = bodyW - inset * 2f
-        val sh = bodyH - inset * 2f
-        val sr = CornerRadius(r - inset * 0.7f)
-        drawRoundRect(bg, Offset(sl, st), Size(sw, sh), sr)
-        clipPath(Path().apply { addRoundRect(RoundRect(sl, st, sl + sw, st + sh, sr)) }) {
-            val wave = Path().apply {
-                moveTo(sl, st + sh * 0.40f)
-                cubicTo(sl + sw * 0.30f, st + sh * 0.20f, sl + sw * 0.62f, st + sh * 0.58f, sl + sw, st + sh * 0.34f)
-                lineTo(sl + sw, st + sh)
-                lineTo(sl, st + sh)
-                close()
-            }
-            drawPath(wave, color.copy(alpha = 0.22f))
-            val cell = sw * 0.17f
-            val gap = (sw - cell * 4f) / 5f
-            for (i in 0 until 4) {
-                val cx = sl + gap + i * (cell + gap)
-                drawRoundRect(
-                    color.copy(alpha = 0.55f), Offset(cx, st + sh * 0.72f), Size(cell, cell), CornerRadius(cell * 0.3f),
-                )
-                drawRoundRect(
-                    color.copy(alpha = 0.40f), Offset(cx, st + sh * 0.86f), Size(cell, cell), CornerRadius(cell * 0.3f),
-                )
-            }
-        }
-        drawCircle(color, radius = bodyW * 0.032f, center = Offset(left + bodyW / 2f, st + bodyW * 0.07f))
+@Composable
+internal fun TvGlyph(glyphSize: Dp, color: Color) {
+    Canvas(Modifier.size(glyphSize)) {
+        val w = size.width
+        val h = size.height
+        val sw = w * 0.095f
+        val st = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(w * 0.08f, h * 0.16f),
+            size = Size(w * 0.84f, h * 0.54f),
+            cornerRadius = CornerRadius(w * 0.12f, w * 0.12f),
+            style = st,
+        )
+        drawLine(color, Offset(w * 0.34f, h * 0.84f), Offset(w * 0.66f, h * 0.84f), strokeWidth = sw, cap = StrokeCap.Round)
+        drawLine(color, Offset(w * 0.50f, h * 0.70f), Offset(w * 0.50f, h * 0.84f), strokeWidth = sw, cap = StrokeCap.Round)
     }
 }
 
