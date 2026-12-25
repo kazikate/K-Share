@@ -75,6 +75,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -969,7 +972,14 @@ fun PackageInstallSheet(
                             },
                             label = "installActionsSwitch",
                         ) { done ->
+                            val primaryFocus = remember { FocusRequester() }
+                            LaunchedEffect(done) {
+                                runCatching { primaryFocus.requestFocus() }
+                            }
+
                             if (done) {
+                                var okFocused by remember { mutableStateOf(false) }
+                                var openFocused by remember { mutableStateOf(false) }
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -977,7 +987,12 @@ fun PackageInstallSheet(
                                     FilledTonalButton(
                                         onClick = onDismiss,
                                         shape = CircleShape,
-                                        modifier = Modifier.weight(1f).height(52.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(52.dp)
+                                            .then(if (info.packageName == null) Modifier.focusRequester(primaryFocus) else Modifier)
+                                            .onFocusChanged { okFocused = it.isFocused }
+                                            .tvFocusRing(CircleShape, okFocused, scheme.primary, scheme.surfaceContainerLow),
                                     ) {
                                         Text(stringResource(R.string.action_ok), fontWeight = FontWeight.SemiBold)
                                     }
@@ -991,13 +1006,20 @@ fun PackageInstallSheet(
                                                 onDismiss()
                                             },
                                             shape = CircleShape,
-                                            modifier = Modifier.weight(1.2f).height(52.dp),
+                                            modifier = Modifier
+                                                .weight(1.2f)
+                                                .height(52.dp)
+                                                .focusRequester(primaryFocus)
+                                                .onFocusChanged { openFocused = it.isFocused }
+                                                .tvFocusRing(CircleShape, openFocused, scheme.primary, scheme.surfaceContainerLow),
                                         ) {
                                             Text(stringResource(R.string.action_open), fontWeight = FontWeight.SemiBold)
                                         }
                                     }
                                 }
                             } else {
+                                var cancelFocused by remember { mutableStateOf(false) }
+                                var installFocused by remember { mutableStateOf(false) }
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1006,7 +1028,11 @@ fun PackageInstallSheet(
                                         onClick = onDismiss,
                                         enabled = !installing,
                                         shape = CircleShape,
-                                        modifier = Modifier.weight(1f).height(52.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(52.dp)
+                                            .onFocusChanged { cancelFocused = it.isFocused }
+                                            .tvFocusRing(CircleShape, cancelFocused, scheme.primary, scheme.surfaceContainerLow),
                                     ) {
                                         Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(18.dp))
                                         Spacer(Modifier.width(6.dp))
@@ -1016,7 +1042,12 @@ fun PackageInstallSheet(
                                         onClick = { startInstall(isDowngrade) },
                                         enabled = !installing,
                                         shape = CircleShape,
-                                        modifier = Modifier.weight(1.3f).height(52.dp),
+                                        modifier = Modifier
+                                            .weight(1.3f)
+                                            .height(52.dp)
+                                            .focusRequester(primaryFocus)
+                                            .onFocusChanged { installFocused = it.isFocused }
+                                            .tvFocusRing(CircleShape, installFocused, scheme.primary, scheme.surfaceContainerLow),
                                     ) {
                                         Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(18.dp))
                                         Spacer(Modifier.width(6.dp))
