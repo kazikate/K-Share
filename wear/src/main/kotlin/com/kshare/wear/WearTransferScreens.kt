@@ -1,8 +1,5 @@
 package com.kshare.wear
 
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
@@ -26,6 +23,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -68,8 +66,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.rotary.onRotaryScrollEvent
@@ -80,6 +86,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumnItemScope
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
@@ -331,10 +338,10 @@ private fun PeerPagerTile(
                         .clip(PolygonShape(badgePolygon))
                         .background(scheme.primaryContainer),
                 )
-                if (peer.isWatch) {
-                    PeerWatchGlyph(74.dp, scheme.onPrimaryContainer, scheme.primaryContainer)
-                } else {
-                    PeerPhoneGlyph(60.dp, scheme.onPrimaryContainer, scheme.primaryContainer)
+                when {
+                    peer.isWatch -> PeerWatchGlyph(74.dp, scheme.onPrimaryContainer, scheme.primaryContainer)
+                    peer.isTv -> WearTvGlyph(56.dp, scheme.onPrimaryContainer)
+                    else -> WearPixelPhoneGlyph(68.dp, scheme.onPrimaryContainer, scheme.primaryContainer)
                 }
             }
             Spacer(Modifier.height(8.dp))
@@ -347,6 +354,63 @@ private fun PeerPagerTile(
                 overflow = TextOverflow.Ellipsis,
             )
         }
+    }
+}
+
+@Composable
+internal fun WearPixelPhoneGlyph(glyphSize: Dp, color: Color, bg: Color) {
+    Canvas(Modifier.size(glyphSize)) {
+        val s = size.minDimension
+        val bodyH = s * 0.90f
+        val bodyW = bodyH * 0.52f
+        val left = (size.width - bodyW) / 2f
+        val top = (size.height - bodyH) / 2f
+        val bodyRadius = CornerRadius(bodyW * 0.20f)
+
+        val bodyBrush = Brush.verticalGradient(
+            0f to color,
+            0.48f to color.copy(alpha = 0.86f).compositeOver(bg),
+            1f to color.copy(alpha = 0.42f).compositeOver(bg),
+            startY = top,
+            endY = top + bodyH,
+        )
+        drawRoundRect(
+            brush = bodyBrush,
+            topLeft = Offset(left, top),
+            size = Size(bodyW, bodyH),
+            cornerRadius = bodyRadius,
+        )
+
+        val visorW = bodyW * 0.80f
+        val visorH = bodyH * 0.165f
+        val visorLeft = left + (bodyW - visorW) / 2f
+        val visorTop = top + bodyH * 0.105f
+        val visorColor = color.copy(alpha = 0.18f).compositeOver(bg)
+        drawRoundRect(
+            color = visorColor,
+            topLeft = Offset(visorLeft, visorTop),
+            size = Size(visorW, visorH),
+            cornerRadius = CornerRadius(visorH / 2f),
+        )
+    }
+}
+
+@Composable
+internal fun WearTvGlyph(glyphSize: Dp, color: Color) {
+    Canvas(Modifier.size(glyphSize)) {
+        val w = size.width
+        val h = size.height
+        val sw = w * 0.095f
+        val st = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(w * 0.08f, h * 0.16f),
+            size = Size(w * 0.84f, h * 0.54f),
+            cornerRadius = CornerRadius(w * 0.12f, w * 0.12f),
+            style = st,
+        )
+        drawLine(color, Offset(w * 0.34f, h * 0.84f), Offset(w * 0.66f, h * 0.84f), strokeWidth = sw, cap = StrokeCap.Round)
+        drawLine(color, Offset(w * 0.50f, h * 0.70f), Offset(w * 0.50f, h * 0.84f), strokeWidth = sw, cap = StrokeCap.Round)
     }
 }
 
