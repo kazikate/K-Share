@@ -80,6 +80,7 @@ import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -122,6 +123,10 @@ fun PeerStage(
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val ctx = LocalContext.current
+    val prefs = remember(ctx) { ctx.applicationContext.getSharedPreferences("kshare", 0) }
+    var seenTapHint by remember { mutableStateOf(prefs.getBoolean("seen_tap_to_send_hint", false)) }
+
     val spatialFloat = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
     val spatialDp = MaterialTheme.motionScheme.defaultSpatialSpec<Dp>()
     val spatialOffset = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
@@ -217,7 +222,13 @@ fun PeerStage(
                     progress = progress,
                     containerHeight = boxHeight,
                     targetContainerHeight = targetBoxHeight,
-                    onPeer = onPeer,
+                    onPeer = { peer ->
+                        if (!seenTapHint) {
+                            seenTapHint = true
+                            prefs.edit().putBoolean("seen_tap_to_send_hint", true).apply()
+                        }
+                        onPeer(peer)
+                    },
                 )
             }
         }
@@ -234,6 +245,25 @@ fun PeerStage(
                 style = MaterialTheme.typography.titleMedium,
                 textAlign = TextAlign.Center,
             )
+        }
+        AnimatedVisibility(
+            visible = showBadges && phase == Phase.Found && !holdingError && !seenTapHint && peers.isNotEmpty(),
+            enter = fadeIn(effectsFloat) + expandVertically(expandFrom = Alignment.Top),
+            exit = fadeOut(effectsFloat) + shrinkVertically(shrinkTowards = Alignment.Top),
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                modifier = Modifier.padding(top = 10.dp),
+            ) {
+                Text(
+                    text = peerTr("↑ Göndermek için cihaza dokun", "↑ Tap the device to send"),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                )
+            }
         }
         AnimatedVisibility(
             visible = phase == Phase.Connecting && !verificationCode.isNullOrBlank(),
