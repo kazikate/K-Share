@@ -1,0 +1,142 @@
+name: Publish F-Droid Repo
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: fdroid-pages
+  cancel-in-progress: true
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install fdroidserver
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y fdroidserver
+
+      - name: Decode signing keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.KSHARE_KEYSTORE_B64 }}
+        run: |
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/kshare.jks"
+
+      - name: Download latest K-Share APK from GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/release_apks" pages/fdroid/repo pages/fdroid/metadata/com.kshare.app
+          gh release download --repo "${{ github.repository }}" \
+            --pattern "*.apk" \
+            --dir "$RUNNER_TEMP/release_apks"
+
+          shopt -s nullglob nocaseglob
+          for f in "$RUNNER_TEMP/release_apks"/*.apk; do
+            base=$(basename "$f")
+            if [[ "$base" == *wear* || "$base" == *watch* ]]; then
+              continue
+            fi
+            cp "$f" pages/fdroid/repo/
+          done
+
+          if [ -z "$(ls -A pages/fdroid/repo/*.apk 2>/dev/null)" ]; then
+            echo "Hata: Son sürümde K-Share APK dosyası bulunamadı!"
+            exit 1
+          fi
+
+      - name: Copy Fastlane metadata and icon
+        run: |
+          if [ -d fastlane/metadata/android/en-US ]; then
+            cp -r fastlane/metadata/android/en-US pages/fdroid/metadata/com.kshare.app/
+          fi
+          if [ -f docs/icon.png ]; then
+            cp docs/icon.png pages/fdroid/repo/icon.png
+            mkdir -p pages/fdroid/metadata/com.kshare.app/en-US/images
+            cp docs/icon.png pages/fdroid/metadata/com.kshare.app/en-US/images/icon.png
+          fi
+
+      - name: Build F-Droid repository index
+        env:
+          KEY_ALIAS: ${{ secrets.KSHARE_KEY_ALIAS }}
+          STORE_PASS: ${{ secrets.KSHARE_KEYSTORE_PASSWORD }}
+          KEY_PASS: ${{ secrets.KSHARE_KEY_PASSWORD }}
+        run: |
+          EFFECTIVE_KEY_PASS="${KEY_PASS:-$STORE_PASS}"
+
+          cat > pages/fdroid/config.yml <<EOF
+          repo_url: "https://kazikate.github.io/K-Share/fdroid/repo"
+          repo_name: "K-Share F-Droid Repo"
+          repo_icon: "icon.png"
+          repo_description: "Fast, offline, encrypted file transfer for Android phones and Android TV."
+          archive_older: 0
+          keystore: "$RUNNER_TEMP/kshare.jks"
+          repo_keyalias: "$KEY_ALIAS"
+          keystorepass: "$STORE_PASS"
+          keypass: "$EFFECTIVE_KEY_PASS"
+          make_current_version_link: false
+          EOF
+
+          cd pages/fdroid
+          fdroid update --create-metadata --pretty --rename-apks
+
+          # Güvenlik: Keystore yolu içeren config.yml Pages'a yüklenmesin
+          rm -f config.yml
+
+          # Kök adrese (https://kazikate.github.io/K-Share/) gelenleri repoya yönlendir
+          cat > ../index.html <<'HTML'
+          <!doctype html>
+          <html>
+            <head>
+              <meta charset="utf-8">
+              <meta http-equiv="refresh" content="0; url=fdroid/repo/">
+              <title>K-Share F-Droid Repo</title>
+            </head>
+            <body>
+              <p>Redirecting to <a href="fdroid/repo/">K-Share F-Droid Repo</a>…</p>
+            </body>
+          </html>
+          HTML
+
+      - name: Print Repo SHA-256 Fingerprint
+        env:
+          KEY_ALIAS: ${{ secrets.KSHARE_KEY_ALIAS }}
+          STORE_PASS: ${{ secrets.KSHARE_KEYSTORE_PASSWORD }}
+        run: |
+          FP=$(keytool -list -v \
+            -keystore "$RUNNER_TEMP/kshare.jks" \
+            -alias "$KEY_ALIAS" \
+            -storepass "$STORE_PASS" \
+            | grep -m1 "SHA256:" \
+            | sed 's/.*SHA256: //; s/://g' \
+            | tr '[:lower:]' '[:upper:]')
+          echo "========================================================"
+          echo "F-DROID REPO FINGERPRINT: $FP"
+          echo "README LINK: https://kazikate.github.io/K-Share/fdroid/repo?fingerprint=$FP"
+          echo "========================================================"
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: pages
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
