@@ -11,6 +11,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -18,12 +19,10 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
@@ -76,6 +75,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
@@ -119,7 +119,6 @@ import com.kshare.core.LocalWebServer
 import com.kshare.core.Stage
 import java.io.File
 import java.util.Locale
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 internal enum class TvSection { Receive, Send, Files, Stats, Settings }
@@ -558,23 +557,17 @@ private fun TvNavRail(
 ) {
     val scheme = MaterialTheme.colorScheme
     val firstFocus = remember { FocusRequester() }
-    var rawFocused by remember { mutableStateOf(false) }
-    var railExpanded by remember { mutableStateOf(false) }
-
-    // Odak sağa geçtiğinde 80 ms bekleyip daralır; odak hedefi oturmadan layout kayıp geri sekmez
-    LaunchedEffect(rawFocused) {
-        if (rawFocused) {
-            railExpanded = true
-        } else {
-            delay(80)
-            railExpanded = false
-        }
-    }
+    var railFocused by remember { mutableStateOf(false) }
 
     val railWidth by animateDpAsState(
-        targetValue = if (railExpanded) 206.dp else 76.dp,
-        animationSpec = spring(dampingRatio = 0.78f, stiffness = 380f),
+        targetValue = if (railFocused) 206.dp else 76.dp,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 420f),
         label = "tvRailWidth",
+    )
+    val labelAlpha by animateFloatAsState(
+        targetValue = if (railFocused) 1f else 0f,
+        animationSpec = tween(durationMillis = if (railFocused) 180 else 110),
+        label = "tvRailLabelAlpha",
     )
 
     val spinTransition = rememberInfiniteTransition(label = "tvRailLogoSpin")
@@ -606,21 +599,23 @@ private fun TvNavRail(
         modifier = modifier
             .width(railWidth)
             .fillMaxHeight()
-            .onFocusChanged { rawFocused = it.hasFocus },
+            .clipToBounds()
+            .onFocusChanged { railFocused = it.hasFocus },
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(horizontal = 10.dp, vertical = 14.dp),
-            horizontalAlignment = if (railExpanded) Alignment.Start else Alignment.CenterHorizontally,
+            horizontalAlignment = Alignment.Start,
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            // 76dp dar genişlikte: 10dp dış padding + 6dp sol padding + 44dp logo + 6dp + 10dp = 76dp (tam merkezli, hiç kaymaz)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = if (railExpanded) 6.dp else 0.dp, vertical = 4.dp),
+                    .padding(start = 6.dp, top = 4.dp, bottom = 4.dp, end = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = if (railExpanded) Arrangement.Start else Arrangement.Center,
+                horizontalArrangement = Arrangement.Start,
             ) {
                 Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
                     Box(
@@ -632,27 +627,28 @@ private fun TvNavRail(
                     )
                     LogoGlyph(24.dp, logoContentColor)
                 }
-                AnimatedVisibility(
-                    visible = railExpanded,
-                    enter = fadeIn(tween(180)) + expandHorizontally(),
-                    exit = fadeOut(tween(120)) + shrinkHorizontally(),
+                Column(
+                    modifier = Modifier
+                        .padding(start = 10.dp)
+                        .graphicsLayer { alpha = labelAlpha },
                 ) {
-                    Column(Modifier.padding(start = 10.dp)) {
-                        Text(
-                            text = "K-Share",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = scheme.onSurface,
-                            maxLines = 1,
-                        )
-                        Text(
-                            text = deviceName,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (isActive) scheme.primary else scheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
+                    Text(
+                        text = "K-Share",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = scheme.onSurface,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Clip,
+                    )
+                    Text(
+                        text = deviceName,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (isActive) scheme.primary else scheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
 
@@ -660,7 +656,7 @@ private fun TvNavRail(
 
             TvNavItem(
                 label = tvUiTr("Al", "Receive"),
-                expanded = railExpanded,
+                labelAlpha = labelAlpha,
                 selected = selected == TvSection.Receive,
                 modifier = Modifier.focusRequester(firstFocus),
                 glyph = { color -> TvReceiveGlyph(20.dp, color) },
@@ -669,7 +665,7 @@ private fun TvNavRail(
 
             TvNavItem(
                 label = if (selectedCount > 0) tvUiTr("Gönder ($selectedCount)", "Send ($selectedCount)") else tvUiTr("Gönder", "Send"),
-                expanded = railExpanded,
+                labelAlpha = labelAlpha,
                 selected = selected == TvSection.Send,
                 glyph = { color -> TvSendGlyph(20.dp, color) },
                 onClick = { onSelect(TvSection.Send) },
@@ -677,7 +673,7 @@ private fun TvNavRail(
 
             TvNavItem(
                 label = tvUiTr("Dosyalar", "Files"),
-                expanded = railExpanded,
+                labelAlpha = labelAlpha,
                 selected = selected == TvSection.Files,
                 glyph = { color -> TvFolderGlyph(20.dp, color) },
                 onClick = { onSelect(TvSection.Files) },
@@ -685,7 +681,7 @@ private fun TvNavRail(
 
             TvNavItem(
                 label = tvUiTr("İstatistikler", "Stats"),
-                expanded = railExpanded,
+                labelAlpha = labelAlpha,
                 selected = selected == TvSection.Stats,
                 glyph = { color -> StatsBarGlyph(20.dp, color) },
                 onClick = { onSelect(TvSection.Stats) },
@@ -693,7 +689,7 @@ private fun TvNavRail(
 
             TvNavItem(
                 label = tvUiTr("Ayarlar", "Settings"),
-                expanded = railExpanded,
+                labelAlpha = labelAlpha,
                 selected = selected == TvSection.Settings,
                 glyph = { color -> Icon(Icons.Filled.Settings, contentDescription = null, tint = color, modifier = Modifier.size(20.dp)) },
                 onClick = { onSelect(TvSection.Settings) },
@@ -705,7 +701,7 @@ private fun TvNavRail(
 @Composable
 private fun TvNavItem(
     label: String,
-    expanded: Boolean,
+    labelAlpha: Float,
     selected: Boolean,
     glyph: @Composable (Color) -> Unit,
     onClick: () -> Unit,
@@ -729,29 +725,27 @@ private fun TvNavItem(
             animationSpec = tween(180),
             label = "navTint",
         )
+        // 76dp dar genişlikte: 10dp dış + 18dp sol + 20dp ikon + 18dp + 10dp = 76dp (ikon asla yerinden oynamaz)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = if (expanded) 14.dp else 0.dp, vertical = 12.dp),
+                .padding(start = 18.dp, top = 12.dp, bottom = 12.dp, end = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = if (expanded) Arrangement.Start else Arrangement.Center,
+            horizontalArrangement = Arrangement.Start,
         ) {
             glyph(tint)
-            AnimatedVisibility(
-                visible = expanded,
-                enter = fadeIn(tween(160)) + expandHorizontally(),
-                exit = fadeOut(tween(100)) + shrinkHorizontally(),
-            ) {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = if (selected || focused) FontWeight.SemiBold else FontWeight.Medium,
-                    color = tint,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(start = 12.dp),
-                )
-            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = if (selected || focused) FontWeight.SemiBold else FontWeight.Medium,
+                color = tint,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Clip,
+                modifier = Modifier
+                    .padding(start = 14.dp)
+                    .graphicsLayer { alpha = labelAlpha },
+            )
         }
     }
 }
@@ -1070,7 +1064,6 @@ internal fun TvStackToggleRow(
     val scheme = MaterialTheme.colorScheme
     val morphSpring = spring<Dp>(dampingRatio = 0.72f, stiffness = 460f)
 
-    // Sadece checked durumuna göre şekil değişir; odaklanma köşeli formu bozmaz
     val topR by animateDpAsState(
         targetValue = if (checked || pos == SegmentPos.Single || pos == SegmentPos.Top) 24.dp else 6.dp,
         animationSpec = morphSpring,
@@ -1134,9 +1127,6 @@ internal fun TvStackToggleRow(
     }
 }
 
-/**
- * Yumuşak animasyonlu, taşmayan (0 overflow) eşmerkezli çift odak halkası.
- */
 @Composable
 internal fun Modifier.animatedTvFocusRing(
     shape: Shape,
@@ -1158,9 +1148,6 @@ internal fun Modifier.animatedTvFocusRing(
     )
 }
 
-/**
- * Kart sınırlarından taşmadan (0 overflow) eşmerkezli çift odak halkası çizer.
- */
 internal fun Modifier.tvFocusRing(
     shape: Shape,
     focused: Boolean,
@@ -1220,9 +1207,6 @@ internal fun Modifier.tvFocusRing(
         }
     }
 
-/**
- * Taşmayan eşmerkezli çift odak halkalı M3 Expressive D-Pad kartı.
- */
 @Composable
 internal fun TvFocusableCard(
     onClick: () -> Unit,
