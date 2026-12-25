@@ -191,14 +191,10 @@ fun TvApp(
     var pkgInstalling by remember { mutableStateOf(false) }
     var restoreFocusTarget by remember { mutableStateOf<FocusRequester?>(null) }
 
-    // Ana NavRail odak takibi (kademeli Geri tuşu için)
     val navFocuses = remember { List(TvSection.entries.size) { FocusRequester() } }
     var railFocused by remember { mutableStateOf(false) }
-
-    // Gelen onay pop-up'ı kapandığında Al ekranında Yenile butonuna dönmek için
     val receiveRefreshFocus = remember { FocusRequester() }
 
-    // Nearby Wi-Fi / Bluetooth / Konum çalışma zamanı izinleri
     var permissionsGranted by remember { mutableStateOf(KSharePermissions.granted(ctx)) }
     val permLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
@@ -208,7 +204,6 @@ fun TvApp(
         permissionsGranted = KSharePermissions.granted(ctx)
     }
 
-    // Tab bar'dan sağa geçerken daralma süresince odağın geri sekmesini engelleyen kilit
     val contentFocus = remember { FocusRequester() }
     var blockRailReentry by remember { mutableStateOf(false) }
     var lastRightFromRailMs by remember { mutableLongStateOf(0L) }
@@ -231,7 +226,6 @@ fun TvApp(
 
     val pendingInstall by PackageInstallBus.pending.collectAsStateWithLifecycle()
 
-    // Tam ekran medya kapatıldığında açan öğeye dön
     var hadMedia by remember { mutableStateOf(false) }
     LaunchedEffect(viewingMedia) {
         if (viewingMedia != null) {
@@ -320,11 +314,6 @@ fun TvApp(
         webQrMode = false
     }
 
-    // Kademeli Geri Tuşu:
-    // 1) Alt ekran (Settings iç seçenekler / Files alt klasör) kendi BackHandler'ıyla önce üstüne döner.
-    // 2) İçerideyken Geri -> Ana NavRail genişler ve aktif sekmeye odaklanır.
-    // 3) Ana NavRail'deyken Receive dışında bir sekmedeysek -> Receive sekmesine geçer.
-    // 4) Ana NavRail'de ve zaten Receive'deysek -> Çıkış onayı açılır.
     BackHandler(enabled = !webQrMode && viewingMedia == null) {
         when {
             !railFocused -> focusActiveRailTab(section)
@@ -510,7 +499,7 @@ fun TvApp(
                                             recentFiles = files.take(6),
                                             deviceName = deviceName,
                                             lanEndpoint = lanEndpoint,
-                                            pairUri = remember(lanEndpoint, deviceName) { vm.buildPairUri() },
+                                            pairUri = null,
                                             refreshFocusRequester = receiveRefreshFocus,
                                             onRestartReceive = {
                                                 if (!permissionsGranted) {
@@ -583,7 +572,6 @@ fun TvApp(
             }
         }
 
-        // Tam Ekran TV Medya Oynatıcı
         AnimatedVisibility(
             visible = viewingMedia != null && lastMedia != null,
             enter = fadeIn(motion.defaultEffectsSpec()) +
@@ -606,7 +594,6 @@ fun TvApp(
         }
     }
 
-    // 1. Gelen Bağlantı Onay Pop-up'ı (Ayrı Dialog Penceresi -> Odak kesinlikle arkaya düşmez)
     if (showIncomingDialog && incomingReq != null) {
         Dialog(
             onDismissRequest = {
@@ -638,7 +625,6 @@ fun TvApp(
         }
     }
 
-    // 2. Cihaz Adı Değiştirme Pop-up'ı (Kapandığında otomatik olarak açan tuşa döner)
     if (showNameDialog) {
         Dialog(
             onDismissRequest = { showNameDialog = false },
@@ -663,7 +649,6 @@ fun TvApp(
         }
     }
 
-    // 3. Paket Yükleyici Pop-up'ı (Kapandığında otomatik olarak açan APK kartına döner)
     pendingInstall?.let { req ->
         Dialog(
             onDismissRequest = {
@@ -684,7 +669,6 @@ fun TvApp(
         }
     }
 
-    // 4. Uygulamadan Çıkış Onay Pop-up'ı
     if (showExitDialog) {
         Dialog(
             onDismissRequest = { showExitDialog = false },
@@ -1645,35 +1629,6 @@ internal fun TvFolderGlyph(size: Dp, color: Color) {
             close()
         }
         drawPath(p, color, style = Stroke(width = sw, join = StrokeJoin.Round))
-    }
-}
-
-@Composable
-internal fun TvWatchGlyph(size: Dp, color: Color) {
-    Canvas(Modifier.size(size)) {
-        val w = this.size.width
-        val h = this.size.height
-        val sw = w * 0.095f
-        drawRoundRect(
-            color = color.copy(alpha = 0.65f),
-            topLeft = Offset(w * 0.34f, h * 0.05f),
-            size = Size(w * 0.32f, h * 0.16f),
-            cornerRadius = CornerRadius(w * 0.08f, w * 0.08f),
-        )
-        drawRoundRect(
-            color = color.copy(alpha = 0.65f),
-            topLeft = Offset(w * 0.34f, h * 0.79f),
-            size = Size(w * 0.32f, h * 0.16f),
-            cornerRadius = CornerRadius(w * 0.08f, w * 0.08f),
-        )
-        drawCircle(
-            color = color,
-            radius = w * 0.31f,
-            center = Offset(w * 0.5f, h * 0.5f),
-            style = Stroke(width = sw),
-        )
-        drawLine(color, Offset(w * 0.5f, h * 0.5f), Offset(w * 0.5f, h * 0.35f), strokeWidth = sw * 0.85f, cap = StrokeCap.Round)
-        drawLine(color, Offset(w * 0.5f, h * 0.5f), Offset(w * 0.63f, h * 0.55f), strokeWidth = sw * 0.85f, cap = StrokeCap.Round)
     }
 }
 
