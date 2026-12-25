@@ -84,10 +84,8 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.compositeOver
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -352,7 +350,6 @@ internal fun TvReceiveScreen(
             }
         }
 
-        // Sağ Sütun: Dolgun Cihaz Rozeti + Görünür Adın
         Surface(
             shape = RoundedCornerShape(28.dp),
             color = scheme.surfaceContainerLow,
@@ -378,7 +375,7 @@ internal fun TvReceiveScreen(
                             }
                             .background(scheme.primaryContainer),
                     )
-                    TvTvGlyph(106.dp, scheme.onPrimaryContainer)
+                    TvGlyph(136.dp, scheme.onPrimaryContainer, scheme.primaryContainer)
                 }
 
                 Spacer(Modifier.height(20.dp))
@@ -832,7 +829,7 @@ private fun TvPeerCard(
         fun PeerGlyph() {
             when {
                 peer.isWatch -> TvWatchGlyph(badgeSize * 0.78f, glyphTint, badgeBg)
-                peer.isTv -> TvTvGlyph(badgeSize * 0.56f, glyphTint)
+                peer.isTv -> TvGlyph(badgeSize * 0.74f, glyphTint, badgeBg)
                 else -> PhoneGlyph(badgeSize * 0.70f, glyphTint, badgeBg)
             }
         }
@@ -999,25 +996,6 @@ internal fun TvWatchGlyph(glyphSize: Dp, color: Color, bg: Color) {
             radius = x(20f),
             center = m,
         )
-    }
-}
-
-@Composable
-internal fun TvTvGlyph(glyphSize: Dp, color: Color) {
-    Canvas(Modifier.size(glyphSize)) {
-        val w = size.width
-        val h = size.height
-        val sw = w * 0.095f
-        val st = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        drawRoundRect(
-            color = color,
-            topLeft = Offset(w * 0.08f, h * 0.16f),
-            size = Size(w * 0.84f, h * 0.54f),
-            cornerRadius = CornerRadius(w * 0.12f, w * 0.12f),
-            style = st,
-        )
-        drawLine(color, Offset(w * 0.34f, h * 0.84f), Offset(w * 0.66f, h * 0.84f), strokeWidth = sw, cap = StrokeCap.Round)
-        drawLine(color, Offset(w * 0.50f, h * 0.70f), Offset(w * 0.50f, h * 0.84f), strokeWidth = sw, cap = StrokeCap.Round)
     }
 }
 
