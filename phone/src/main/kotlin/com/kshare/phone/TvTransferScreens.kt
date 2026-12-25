@@ -10,6 +10,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
@@ -49,6 +50,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -69,6 +71,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shape
@@ -103,11 +107,13 @@ internal fun TvReceiveScreen(
     deviceName: String,
     lanEndpoint: LanListenEndpoint?,
     pairUri: String?,
+    refreshFocusRequester: FocusRequester,
     onRestartReceive: () -> Unit,
     onOpenWebShare: () -> Unit,
     onTogglePause: () -> Unit,
     onCancelTransfer: () -> Unit,
     onOpenFile: (Uri, String) -> Unit,
+    onDeleteFile: (Uri) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
 
@@ -166,6 +172,7 @@ internal fun TvReceiveScreen(
                             containerColor = scheme.secondaryContainer,
                             contentColor = scheme.onSecondaryContainer,
                             onClick = onRestartReceive,
+                            modifier = Modifier.focusRequester(refreshFocusRequester),
                         )
                         TvActionPill(
                             label = tvUiTr("Web / Tarayıcı QR", "Web / Browser QR"),
@@ -237,6 +244,10 @@ internal fun TvReceiveScreen(
                                 onOpen = {
                                     val u = item.uri?.let { runCatching { Uri.parse(it) }.getOrNull() }
                                     if (u != null) onOpenFile(u, item.name)
+                                },
+                                onDelete = {
+                                    val u = item.uri?.let { runCatching { Uri.parse(it) }.getOrNull() }
+                                    if (u != null) onDeleteFile(u)
                                 },
                             )
                         }
@@ -443,7 +454,6 @@ internal fun TvSendScreen(
     val scheme = MaterialTheme.colorScheme
     val motion = MaterialTheme.motionScheme
     val badgeShape = remember { SettingsPolygonShape(settingsBadgePolygon) }
-    // State doğrudan graphicsLayer içinde okunur -> 0 recomposition (TV performansı)
     val spinTransition = rememberInfiniteTransition(label = "tvPeerBadgeSpin")
     val spinState = spinTransition.animateFloat(
         initialValue = 0f,
@@ -720,7 +730,7 @@ internal fun TvSendScreen(
                                     TvPeerCard(
                                         peer = p,
                                         horizontal = true,
-                                        badgeSize = 148.dp,
+                                        badgeSize = 112.dp,
                                         badgeShape = badgeShape,
                                         spinState = spinState,
                                         onClick = { if (selectedUris.isEmpty()) onPickFromExplorer() else onSendToPeer(p) },
@@ -850,7 +860,6 @@ private fun TvPeerCard(
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val largeHorizontal = badgeSize >= 120.dp
     TvFocusableCard(
         onClick = onClick,
         shape = RoundedCornerShape(24.dp),
@@ -866,9 +875,9 @@ private fun TvPeerCard(
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = if (largeHorizontal) 22.dp else 18.dp, vertical = 14.dp),
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(if (largeHorizontal) 22.dp else 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 Box(Modifier.size(badgeSize), contentAlignment = Alignment.Center) {
                     Box(
@@ -887,7 +896,7 @@ private fun TvPeerCard(
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
                         text = peer.name,
-                        style = if (largeHorizontal) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = tint,
                         maxLines = 1,
@@ -895,8 +904,10 @@ private fun TvPeerCard(
                     )
                     Text(
                         text = if (peer.isWatch) "Wear OS" else tvUiTr("Göndermek için tıkla", "Click to send"),
-                        style = if (largeHorizontal) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.bodySmall,
                         color = tint.copy(alpha = 0.78f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
@@ -1470,9 +1481,15 @@ internal fun TvWebQrScreen(
 internal fun TvTransferCard(
     item: TransferItem,
     onOpen: () -> Unit,
+    onDelete: (() -> Unit)? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val progress = if (item.total > 0L) (item.done.toFloat() / item.total.toFloat()).coerceIn(0f, 1f) else 0f
+    val rawProgress = if (item.total > 0L) (item.done.toFloat() / item.total.toFloat()).coerceIn(0f, 1f) else 0f
+    val smoothProgress by animateFloatAsState(
+        targetValue = rawProgress,
+        animationSpec = tween(durationMillis = 240, easing = LinearEasing),
+        label = "tvTransferSmoothProgress",
+    )
     val isApk = isInstallablePackage(item.name)
 
     Surface(
@@ -1486,7 +1503,7 @@ internal fun TvTransferCard(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 if (item.finished) {
                     Icon(
@@ -1509,7 +1526,7 @@ internal fun TvTransferCard(
                         text = if (item.finished) {
                             "${FileStore.sizeText(item.total.coerceAtLeast(item.done))} · ${tvUiTr("Tamamlandı", "Completed")}"
                         } else if (item.total > 0L) {
-                            "${FileStore.sizeText(item.done)} / ${FileStore.sizeText(item.total)} (%${(progress * 100).toInt()})"
+                            "${FileStore.sizeText(item.done)} / ${FileStore.sizeText(item.total)} (%${(rawProgress * 100).toInt()})"
                         } else {
                             tvUiTr("Aktarılıyor…", "Transferring…")
                         },
@@ -1526,12 +1543,21 @@ internal fun TvTransferCard(
                         contentColor = scheme.onPrimary,
                         onClick = onOpen,
                     )
+                    if (onDelete != null) {
+                        TvActionPill(
+                            label = tvUiTr("Sil", "Delete"),
+                            icon = Icons.Filled.Delete,
+                            containerColor = scheme.errorContainer,
+                            contentColor = scheme.onErrorContainer,
+                            onClick = onDelete,
+                        )
+                    }
                 }
             }
 
             if (!item.finished) {
                 LinearWavyProgressIndicator(
-                    progress = { progress },
+                    progress = { smoothProgress },
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
