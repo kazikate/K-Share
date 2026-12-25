@@ -2,6 +2,7 @@ package com.kshare.phone
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -63,6 +64,16 @@ import com.google.zxing.PlanarYUVLuminanceSource
 import com.google.zxing.common.HybridBinarizer
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+
+internal fun isKSharePairUri(raw: String): Boolean {
+    val uri = runCatching { Uri.parse(raw.trim()) }.getOrNull() ?: return false
+    val isCustom = uri.scheme.equals("kshare", ignoreCase = true) &&
+        uri.host.equals("pair", ignoreCase = true)
+    val isWeb = (uri.scheme.equals("https", ignoreCase = true) || uri.scheme.equals("http", ignoreCase = true)) &&
+        uri.host.equals("kazikate.github.io", ignoreCase = true) &&
+        uri.path?.startsWith("/K-Share/pair") == true
+    return isCustom || isWeb
+}
 
 @Composable
 fun QrScannerOverlay(
@@ -157,7 +168,11 @@ fun QrScannerOverlay(
                                     }.getOrNull()
                                     val text = result?.text?.trim()
                                     if (!text.isNullOrEmpty()) {
-                                        val resolved = extractKShareSessionUrl(text)
+                                        val resolved = if (isKSharePairUri(text)) {
+                                            text
+                                        } else {
+                                            extractKShareSessionUrl(text)
+                                        }
                                         if (resolved != null && handled.compareAndSet(false, true)) {
                                             previewView.post {
                                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
