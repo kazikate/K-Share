@@ -184,7 +184,6 @@ internal fun TvFileExplorerScreen(
         }
     }
 
-    // Tüm disk I/O işlemleri arka planda yapılır (kasma sıfır)
     LaunchedEffect(activeDirPath, sortMode, filterMode, reloadTick) {
         val dir = currentDir
         val loaded = withContext(Dispatchers.IO) {
@@ -247,7 +246,7 @@ internal fun TvFileExplorerScreen(
         modifier = Modifier.fillMaxSize(),
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        // Sol Sütun: Konumlar + Bağımsız Gönder Kutusu (sadece lockLeftPanel == true iken kilitlenir)
+        // Sol Sütun: Konumlar + Bağımsız Gönder Kutusu
         Column(
             modifier = Modifier
                 .width(205.dp)
@@ -268,7 +267,7 @@ internal fun TvFileExplorerScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
                         text = tvUiTr("Konumlar", "Locations"),
@@ -428,7 +427,6 @@ internal fun TvFileExplorerScreen(
                         )
                     }
 
-                    // Kapanırken içeriği lastOpenPanel ile korur -> asla tak diye kapanmaz
                     AnimatedVisibility(
                         visible = openPanel != TvExplorerPanel.None,
                         enter = expandVertically(
@@ -479,7 +477,6 @@ internal fun TvFileExplorerScreen(
                 }
             }
 
-            // Klasör ve Konum geçişleri M3 Expressive animasyonlu
             AnimatedContent(
                 targetState = activeDirPath,
                 transitionSpec = {
@@ -506,14 +503,12 @@ internal fun TvFileExplorerScreen(
                 val dirListFocus = remember(dirPath) { dirFocusMap.getOrPut(dirPath) { FocusRequester() } }
                 val dirRestoreFocus = remember(dirPath) { dirRestoreFocusMap.getOrPut(dirPath) { FocusRequester() } }
 
-                // Sırala veya Filtrele değişince her zaman listenin en başına sar
                 LaunchedEffect(sortMode, filterMode) {
                     if (dirPath == activeDirPath) {
                         listState.scrollToItem(0)
                     }
                 }
 
-                // Klasör yüklendiğinde odak yönetimi (boşsa Up'a, geri dönüldüyse eski öğeye, girildiyse başa)
                 LaunchedEffect(dirPath, loadedDirPath, entries) {
                     if (dirPath != activeDirPath || loadedDirPath != dirPath) return@LaunchedEffect
                     if (entries.isEmpty()) {
@@ -611,10 +606,9 @@ internal fun TvFileExplorerScreen(
                                 }
 
                                 val isRestoreTarget = pendingFocusPath != null && item.path == pendingFocusPath
-                                val itemFocusMod = Modifier
+                                val itemRequestersMod = Modifier
                                     .then(if (idx == firstVisIdx) Modifier.focusRequester(dirListFocus) else Modifier)
                                     .then(if (isRestoreTarget) Modifier.focusRequester(dirRestoreFocus) else Modifier)
-                                    .focusProperties { left = nearestLeftFocus }
 
                                 val itemAnimMod = Modifier
                                     .animateItem(
@@ -626,13 +620,14 @@ internal fun TvFileExplorerScreen(
                                     .padding(bottom = bottomGap.coerceAtLeast(0.dp))
 
                                 if (item.isDirectory) {
-                                    // Klasör: Tek parça simetrik kart
                                     TvFocusableCard(
                                         onClick = { navigateInto(item.file, listState.firstVisibleItemIndex) },
                                         shape = cardShape,
                                         containerColor = scheme.surfaceContainerLow,
                                         focusedContainerColor = scheme.primaryContainer,
-                                        modifier = itemAnimMod.then(itemFocusMod),
+                                        modifier = itemAnimMod
+                                            .then(itemRequestersMod)
+                                            .focusProperties { left = nearestLeftFocus },
                                     ) { focused ->
                                         val tint = if (focused) scheme.onPrimaryContainer else scheme.onSurface
                                         Row(
@@ -661,67 +656,82 @@ internal fun TvFileExplorerScreen(
                                         }
                                     }
                                 } else {
-                                    // Dosya: Tek pill içinde dosya alanı + yuvarlak yazısız Aç/Kur ve Sil butonları
-                                    Surface(
-                                        shape = cardShape,
-                                        color = if (isSelected) scheme.primaryContainer.copy(alpha = 0.62f) else scheme.surfaceContainerLow,
-                                        modifier = itemAnimMod,
-                                    ) {
-                                        Row(
+                                    // Dosya: Odak halkası tüm dış dikdörtgeni sarar; sağa basınca Aç/Kur ve Sil butonlarına geçer
+                                    val rowFocus = remember(item.path) { FocusRequester() }
+                                    val openBtnFocus = remember(item.path) { FocusRequester() }
+                                    val deleteBtnFocus = remember(item.path) { FocusRequester() }
+
+                                    Box(modifier = itemAnimMod) {
+                                        TvFocusableCard(
+                                            onClick = { onToggleSelect(item.uri) },
+                                            shape = cardShape,
+                                            containerColor = if (isSelected) scheme.primaryContainer.copy(alpha = 0.62f) else scheme.surfaceContainerLow,
+                                            focusedContainerColor = scheme.primaryContainer,
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                                                .focusRequester(rowFocus)
+                                                .then(itemRequestersMod)
+                                                .focusProperties {
+                                                    left = nearestLeftFocus
+                                                    right = openBtnFocus
+                                                },
+                                        ) { focused ->
+                                            val tint = if (focused || isSelected) scheme.onPrimaryContainer else scheme.onSurface
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 108.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                            ) {
+                                                if (isSelected) {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.Check,
+                                                        contentDescription = null,
+                                                        tint = scheme.primary,
+                                                        modifier = Modifier.size(20.dp),
+                                                    )
+                                                } else {
+                                                    TvFolderGlyph(20.dp, tint)
+                                                }
+                                                Column(Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = item.name,
+                                                        style = MaterialTheme.typography.titleSmall,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = tint,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                    Text(
+                                                        text = item.sizeText +
+                                                            if (isSelected) tvUiTr(" · Seçildi", " · Selected") else "",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = tint.copy(alpha = 0.76f),
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        Row(
+                                            modifier = Modifier
+                                                .align(Alignment.CenterEnd)
+                                                .padding(end = 10.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         ) {
-                                            TvFocusableCard(
-                                                onClick = { onToggleSelect(item.uri) },
-                                                shape = RoundedCornerShape(14.dp),
-                                                containerColor = Color.Transparent,
-                                                focusedContainerColor = scheme.primaryContainer,
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .then(itemFocusMod),
-                                            ) { focused ->
-                                                val tint = if (focused || isSelected) scheme.onPrimaryContainer else scheme.onSurface
-                                                Row(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                                ) {
-                                                    if (isSelected) {
-                                                        Icon(Icons.Filled.Check, contentDescription = null, tint = scheme.primary, modifier = Modifier.size(20.dp))
-                                                    } else {
-                                                        TvFolderGlyph(20.dp, tint)
-                                                    }
-                                                    Column(Modifier.weight(1f)) {
-                                                        Text(
-                                                            text = item.name,
-                                                            style = MaterialTheme.typography.titleSmall,
-                                                            fontWeight = FontWeight.SemiBold,
-                                                            color = tint,
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis,
-                                                        )
-                                                        Text(
-                                                            text = item.sizeText +
-                                                                if (isSelected) tvUiTr(" · Seçildi", " · Selected") else "",
-                                                            style = MaterialTheme.typography.bodySmall,
-                                                            color = tint.copy(alpha = 0.76f),
-                                                        )
-                                                    }
-                                                }
-                                            }
-
-                                            // Yuvarlak yazısız Aç / Kur butonu
                                             TvFocusableCard(
                                                 onClick = { onOpenFile(item.uri, item.name, siblingFiles) },
                                                 shape = CircleShape,
                                                 containerColor = scheme.primaryContainer,
                                                 focusedContainerColor = scheme.primary,
-                                                modifier = Modifier.size(40.dp),
+                                                modifier = Modifier
+                                                    .size(40.dp)
+                                                    .focusRequester(openBtnFocus)
+                                                    .focusProperties {
+                                                        left = rowFocus
+                                                        right = deleteBtnFocus
+                                                    },
                                             ) { focused ->
                                                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                                     Icon(
@@ -733,7 +743,6 @@ internal fun TvFileExplorerScreen(
                                                 }
                                             }
 
-                                            // Yuvarlak yazısız Sil butonu
                                             TvFocusableCard(
                                                 onClick = {
                                                     if (runCatching { item.file.delete() }.getOrDefault(false)) {
@@ -747,7 +756,11 @@ internal fun TvFileExplorerScreen(
                                                 focusedContainerColor = scheme.error,
                                                 modifier = Modifier
                                                     .size(40.dp)
-                                                    .focusProperties { right = FocusRequester.Cancel },
+                                                    .focusRequester(deleteBtnFocus)
+                                                    .focusProperties {
+                                                        left = openBtnFocus
+                                                        right = FocusRequester.Cancel
+                                                    },
                                             ) { focused ->
                                                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                                     Icon(
@@ -784,7 +797,7 @@ private fun TvExpressiveSegmentBar(
 
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         labels.forEachIndexed { index, label ->
             val selected = selectedIndex == index
