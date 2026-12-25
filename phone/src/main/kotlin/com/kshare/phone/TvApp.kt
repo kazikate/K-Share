@@ -76,6 +76,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -118,6 +119,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.google.zxing.BarcodeFormat
@@ -185,9 +188,14 @@ fun TvApp(
     var showNameDialog by remember { mutableStateOf(false) }
     var showExitDialog by remember { mutableStateOf(false) }
     var showPrivilegeSheet by remember { mutableStateOf(false) }
+    var pkgInstalling by remember { mutableStateOf(false) }
     var restoreFocusTarget by remember { mutableStateOf<FocusRequester?>(null) }
 
-    // Onay pop-up'ı kapandığında sol menüyü açmadan Yenile butonuna dönmek için
+    // Ana NavRail odak takibi (kademeli Geri tuşu için)
+    val navFocuses = remember { List(TvSection.entries.size) { FocusRequester() } }
+    var railFocused by remember { mutableStateOf(false) }
+
+    // Gelen onay pop-up'ı kapandığında Al ekranında Yenile butonuna dönmek için
     val receiveRefreshFocus = remember { FocusRequester() }
 
     // Nearby Wi-Fi / Bluetooth / Konum çalışma zamanı izinleri
@@ -216,38 +224,44 @@ fun TvApp(
         if (viewingMedia != null) lastMedia = viewingMedia
     }
 
-    var lastIncoming by remember { mutableStateOf<IncomingRequest?>(null) }
-    val showIncomingOverlay = state.incoming != null &&
+    val incomingReq = state.incoming
+    val showIncomingDialog = incomingReq != null &&
         !settings.autoAccept &&
-        !settings.isTrusted(state.incoming!!.deviceId)
-    LaunchedEffect(state.incoming) {
-        if (state.incoming != null) lastIncoming = state.incoming
-    }
+        !settings.isTrusted(incomingReq.deviceId)
 
     val pendingInstall by PackageInstallBus.pending.collectAsStateWithLifecycle()
-    var lastInstallReq by remember { mutableStateOf<InstallRequest?>(null) }
-    LaunchedEffect(pendingInstall) {
-        if (pendingInstall != null) lastInstallReq = pendingInstall
-    }
 
-    val overlayBlocksFocus = showIncomingOverlay ||
-        viewingMedia != null ||
-        showNameDialog ||
-        pendingInstall != null ||
-        showExitDialog
-
-    var hadOverlay by remember { mutableStateOf(false) }
-    LaunchedEffect(overlayBlocksFocus) {
-        if (overlayBlocksFocus) {
-            hadOverlay = true
-        } else if (hadOverlay) {
-            hadOverlay = false
+    // Tam ekran medya kapatıldığında açan öğeye dön
+    var hadMedia by remember { mutableStateOf(false) }
+    LaunchedEffect(viewingMedia) {
+        if (viewingMedia != null) {
+            hadMedia = true
+        } else if (hadMedia) {
+            hadMedia = false
             val target = restoreFocusTarget
             if (target != null) {
                 delay(50)
                 runCatching { target.requestFocus() }
                 restoreFocusTarget = null
             }
+        }
+    }
+
+    fun focusRefreshOnReceive() {
+        if (section == TvSection.Receive) {
+            scope.launch {
+                delay(60)
+                runCatching { receiveRefreshFocus.requestFocus() }
+            }
+        }
+    }
+
+    fun focusActiveRailTab(targetSection: TvSection = section) {
+        blockRailReentry = false
+        scope.launch {
+            withFrameNanos { }
+            withFrameNanos { }
+            runCatching { navFocuses[targetSection.ordinal].requestFocus() }
         }
     }
 
@@ -302,15 +316,23 @@ fun TvApp(
         }
     }
 
-    BackHandler(enabled = webQrMode && !overlayBlocksFocus) {
+    BackHandler(enabled = webQrMode && viewingMedia == null) {
         webQrMode = false
     }
 
-    BackHandler(enabled = !webQrMode && !overlayBlocksFocus) {
-        if (section != TvSection.Receive) {
-            section = TvSection.Receive
-        } else {
-            showExitDialog = true
+    // Kademeli Geri Tuşu:
+    // 1) Alt ekran (Settings iç seçenekler / Files alt klasör) kendi BackHandler'ıyla önce üstüne döner.
+    // 2) İçerideyken Geri -> Ana NavRail genişler ve aktif sekmeye odaklanır.
+    // 3) Ana NavRail'deyken Receive dışında bir sekmedeysek -> Receive sekmesine geçer.
+    // 4) Ana NavRail'de ve zaten Receive'deysek -> Çıkış onayı açılır.
+    BackHandler(enabled = !webQrMode && viewingMedia == null) {
+        when {
+            !railFocused -> focusActiveRailTab(section)
+            section != TvSection.Receive -> {
+                section = TvSection.Receive
+                focusActiveRailTab(TvSection.Receive)
+            }
+            else -> showExitDialog = true
         }
     }
 
@@ -382,185 +404,176 @@ fun TvApp(
             .background(scheme.background)
             .safeDrawingPadding(),
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .then(
-                    if (overlayBlocksFocus) {
-                        Modifier.focusProperties { canFocus = false }
-                    } else {
-                        Modifier
-                    },
-                ),
-        ) {
-            AnimatedContent(
-                targetState = webQrMode,
-                transitionSpec = {
-                    val slideSpec = motion.defaultSpatialSpec<IntOffset>()
-                    val transform = if (targetState) {
-                        (slideInHorizontally(slideSpec) { it / 3 } + fadeIn(motion.defaultEffectsSpec())) togetherWith
-                            (slideOutHorizontally(slideSpec) { -it / 3 } + fadeOut(motion.fastEffectsSpec()))
-                    } else {
-                        (slideInHorizontally(slideSpec) { -it / 3 } + fadeIn(motion.defaultEffectsSpec())) togetherWith
-                            (slideOutHorizontally(slideSpec) { it / 3 } + fadeOut(motion.fastEffectsSpec()))
-                    }
-                    transform.using(null)
-                },
-                label = "tvWebQrModeSwitch",
-            ) { isWebQr ->
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .then(
-                            if (isWebQr != webQrMode) Modifier.focusProperties { canFocus = false }
-                            else Modifier,
-                        ),
-                ) {
-                    if (isWebQr) {
-                        TvWebQrScreen(
-                            server = webServer,
-                            uris = selectedUris,
-                            onBack = { webQrMode = false },
+        AnimatedContent(
+            targetState = webQrMode,
+            transitionSpec = {
+                val slideSpec = motion.defaultSpatialSpec<IntOffset>()
+                val transform = if (targetState) {
+                    (slideInHorizontally(slideSpec) { it / 3 } + fadeIn(motion.defaultEffectsSpec())) togetherWith
+                        (slideOutHorizontally(slideSpec) { -it / 3 } + fadeOut(motion.fastEffectsSpec()))
+                } else {
+                    (slideInHorizontally(slideSpec) { -it / 3 } + fadeIn(motion.defaultEffectsSpec())) togetherWith
+                        (slideOutHorizontally(slideSpec) { it / 3 } + fadeOut(motion.fastEffectsSpec()))
+                }
+                transform.using(null)
+            },
+            label = "tvWebQrModeSwitch",
+        ) { isWebQr ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(
+                        if (isWebQr != webQrMode) Modifier.focusProperties { canFocus = false }
+                        else Modifier,
+                    ),
+            ) {
+                if (isWebQr) {
+                    TvWebQrScreen(
+                        server = webServer,
+                        uris = selectedUris,
+                        onBack = { webQrMode = false },
+                    )
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 18.dp, vertical = 14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        TvNavRail(
+                            selected = section,
+                            deviceName = deviceName,
+                            selectedCount = selectedUris.size,
+                            isActive = state.stage == Stage.Advertising ||
+                                state.stage == Stage.Discovering ||
+                                state.stage == Stage.Transferring,
+                            navFocuses = navFocuses,
+                            railFocused = railFocused,
+                            onRailFocusChanged = { railFocused = it },
+                            blockReentry = blockRailReentry,
+                            onNavigateRight = {
+                                lastRightFromRailMs = SystemClock.uptimeMillis()
+                                val moved = focusManager.moveFocus(FocusDirection.Right) ||
+                                    runCatching {
+                                        contentFocus.requestFocus()
+                                        true
+                                    }.getOrDefault(false)
+                                if (moved) {
+                                    blockRailReentry = true
+                                }
+                                moved
+                            },
+                            onRailFocusLost = {
+                                if (SystemClock.uptimeMillis() - lastRightFromRailMs < 250L) {
+                                    blockRailReentry = true
+                                }
+                            },
+                            onSelect = { section = it },
                         )
-                    } else {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 18.dp, vertical = 14.dp),
-                            horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        ) {
-                            TvNavRail(
-                                selected = section,
-                                deviceName = deviceName,
-                                selectedCount = selectedUris.size,
-                                isActive = state.stage == Stage.Advertising ||
-                                    state.stage == Stage.Discovering ||
-                                    state.stage == Stage.Transferring,
-                                blockReentry = blockRailReentry,
-                                onNavigateRight = {
-                                    lastRightFromRailMs = SystemClock.uptimeMillis()
-                                    val moved = focusManager.moveFocus(FocusDirection.Right) ||
-                                        runCatching {
-                                            contentFocus.requestFocus()
-                                            true
-                                        }.getOrDefault(false)
-                                    if (moved) {
-                                        blockRailReentry = true
-                                    }
-                                    moved
-                                },
-                                onRailFocusLost = {
-                                    if (SystemClock.uptimeMillis() - lastRightFromRailMs < 250L) {
-                                        blockRailReentry = true
-                                    }
-                                },
-                                onSelect = { section = it },
-                            )
 
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight()
-                                    .focusRequester(contentFocus)
-                                    .focusGroup()
-                                    .onPreviewKeyEvent { ev ->
-                                        if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionLeft && blockRailReentry) {
-                                            blockRailReentry = false
-                                        }
-                                        false
-                                    },
-                            ) {
-                                AnimatedContent(
-                                    targetState = section,
-                                    transitionSpec = {
-                                        val slideSpec = motion.defaultSpatialSpec<IntOffset>()
-                                        ((slideInVertically(slideSpec) { it / 10 } + fadeIn(motion.defaultEffectsSpec())) togetherWith
-                                            (slideOutVertically(slideSpec) { -it / 10 } + fadeOut(motion.fastEffectsSpec())))
-                                            .using(null)
-                                    },
-                                    contentAlignment = Alignment.TopEnd,
-                                    modifier = Modifier.fillMaxSize(),
-                                    label = "tvSectionSwitch",
-                                ) { activeSection ->
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .then(
-                                                if (activeSection != section) Modifier.focusProperties { canFocus = false }
-                                                else Modifier,
-                                            ),
-                                    ) {
-                                        when (activeSection) {
-                                            TvSection.Receive -> TvReceiveScreen(
-                                                state = state,
-                                                recentFiles = files.take(6),
-                                                deviceName = deviceName,
-                                                lanEndpoint = lanEndpoint,
-                                                pairUri = remember(lanEndpoint, deviceName) { vm.buildPairUri() },
-                                                refreshFocusRequester = receiveRefreshFocus,
-                                                onRestartReceive = {
-                                                    if (!permissionsGranted) {
-                                                        permLauncher.launch(KSharePermissions.required())
-                                                    } else {
-                                                        vm.startReceiving()
-                                                    }
-                                                },
-                                                onOpenWebShare = { webQrMode = true },
-                                                onTogglePause = { vm.togglePause() },
-                                                onCancelTransfer = { vm.cancel() },
-                                                onOpenFile = { uri, name ->
-                                                    openFileSmart(uri, name, files.map { it.uri to it.name })
-                                                },
-                                                onDeleteFile = ::deleteFileSmart,
-                                            )
-                                            TvSection.Send -> TvSendScreen(
-                                                state = state,
-                                                selectedUris = selectedUris,
-                                                onRefreshPeers = {
-                                                    if (!permissionsGranted) {
-                                                        permLauncher.launch(KSharePermissions.required())
-                                                    } else {
-                                                        vm.startSending()
-                                                    }
-                                                },
-                                                onPickFromExplorer = { section = TvSection.Files },
-                                                onRemoveSelected = { vm.remove(it) },
-                                                onClearSelected = { vm.clearSelected() },
-                                                onSendToPeer = { peer -> vm.sendTo(peer) },
-                                                onOpenWebShare = { webQrMode = true },
-                                                onTogglePause = { vm.togglePause() },
-                                                onCancelTransfer = { vm.cancel() },
-                                            )
-                                            TvSection.Files -> TvFileExplorerScreen(
-                                                selectedUris = selectedUris,
-                                                onToggleSelect = { vm.toggle(it) },
-                                                onSendSelected = { uris ->
-                                                    vm.setSelected(uris)
-                                                    section = TvSection.Send
-                                                },
-                                                onRememberFocus = { restoreFocusTarget = it },
-                                                onOpenFile = ::openFileSmart,
-                                            )
-                                            TvSection.Stats -> TvStatsScreen(
-                                                store = statsStore,
-                                                statsEnabled = settings.statsEnabled,
-                                                onEnableStats = { settings.updateStatsEnabled(true) },
-                                            )
-                                            TvSection.Settings -> TvSettingsScreen(
-                                                settings = settings,
-                                                deviceName = deviceName,
-                                                parallelEnabled = parallelEnabled,
-                                                permissionsGranted = permissionsGranted,
-                                                isRealTv = isRealTv,
-                                                appVersion = appVersion,
-                                                appVersionCode = appVersionCode,
-                                                onParallelChange = { vm.setParallelEnabled(it) },
-                                                onRememberFocus = { restoreFocusTarget = it },
-                                                onEditName = { showNameDialog = true },
-                                                onOpenPrivilegeSheet = { showPrivilegeSheet = true },
-                                                onExitTvPreview = { settings.updateForceTvMode(false) },
-                                            )
-                                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .focusRequester(contentFocus)
+                                .focusGroup()
+                                .onPreviewKeyEvent { ev ->
+                                    if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionLeft && blockRailReentry) {
+                                        blockRailReentry = false
+                                    }
+                                    false
+                                },
+                        ) {
+                            AnimatedContent(
+                                targetState = section,
+                                transitionSpec = {
+                                    val slideSpec = motion.defaultSpatialSpec<IntOffset>()
+                                    ((slideInVertically(slideSpec) { it / 10 } + fadeIn(motion.defaultEffectsSpec())) togetherWith
+                                        (slideOutVertically(slideSpec) { -it / 10 } + fadeOut(motion.fastEffectsSpec())))
+                                        .using(null)
+                                },
+                                contentAlignment = Alignment.TopEnd,
+                                modifier = Modifier.fillMaxSize(),
+                                label = "tvSectionSwitch",
+                            ) { activeSection ->
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .then(
+                                            if (activeSection != section) Modifier.focusProperties { canFocus = false }
+                                            else Modifier,
+                                        ),
+                                ) {
+                                    when (activeSection) {
+                                        TvSection.Receive -> TvReceiveScreen(
+                                            state = state,
+                                            recentFiles = files.take(6),
+                                            deviceName = deviceName,
+                                            lanEndpoint = lanEndpoint,
+                                            pairUri = remember(lanEndpoint, deviceName) { vm.buildPairUri() },
+                                            refreshFocusRequester = receiveRefreshFocus,
+                                            onRestartReceive = {
+                                                if (!permissionsGranted) {
+                                                    permLauncher.launch(KSharePermissions.required())
+                                                } else {
+                                                    vm.startReceiving()
+                                                }
+                                            },
+                                            onOpenWebShare = { webQrMode = true },
+                                            onTogglePause = { vm.togglePause() },
+                                            onCancelTransfer = { vm.cancel() },
+                                            onOpenFile = { uri, name ->
+                                                openFileSmart(uri, name, files.map { it.uri to it.name })
+                                            },
+                                            onDeleteFile = ::deleteFileSmart,
+                                        )
+                                        TvSection.Send -> TvSendScreen(
+                                            state = state,
+                                            selectedUris = selectedUris,
+                                            onRefreshPeers = {
+                                                if (!permissionsGranted) {
+                                                    permLauncher.launch(KSharePermissions.required())
+                                                } else {
+                                                    vm.startSending()
+                                                }
+                                            },
+                                            onPickFromExplorer = { section = TvSection.Files },
+                                            onRemoveSelected = { vm.remove(it) },
+                                            onClearSelected = { vm.clearSelected() },
+                                            onSendToPeer = { peer -> vm.sendTo(peer) },
+                                            onOpenWebShare = { webQrMode = true },
+                                            onTogglePause = { vm.togglePause() },
+                                            onCancelTransfer = { vm.cancel() },
+                                        )
+                                        TvSection.Files -> TvFileExplorerScreen(
+                                            selectedUris = selectedUris,
+                                            onToggleSelect = { vm.toggle(it) },
+                                            onSendSelected = { uris ->
+                                                vm.setSelected(uris)
+                                                section = TvSection.Send
+                                            },
+                                            onRememberFocus = { restoreFocusTarget = it },
+                                            onOpenFile = ::openFileSmart,
+                                        )
+                                        TvSection.Stats -> TvStatsScreen(
+                                            store = statsStore,
+                                            statsEnabled = settings.statsEnabled,
+                                            onEnableStats = { settings.updateStatsEnabled(true) },
+                                        )
+                                        TvSection.Settings -> TvSettingsScreen(
+                                            settings = settings,
+                                            deviceName = deviceName,
+                                            parallelEnabled = parallelEnabled,
+                                            permissionsGranted = permissionsGranted,
+                                            isRealTv = isRealTv,
+                                            appVersion = appVersion,
+                                            appVersionCode = appVersionCode,
+                                            onParallelChange = { vm.setParallelEnabled(it) },
+                                            onRememberFocus = { restoreFocusTarget = it },
+                                            onEditName = { showNameDialog = true },
+                                            onOpenPrivilegeSheet = { showPrivilegeSheet = true },
+                                            onExitTvPreview = { settings.updateForceTvMode(false) },
+                                        )
                                     }
                                 }
                             }
@@ -568,138 +581,6 @@ fun TvApp(
                     }
                 }
             }
-        }
-
-        // Gelen Bağlantı Onay Pop-up'ı
-        AnimatedVisibility(
-            visible = showIncomingOverlay && lastIncoming != null,
-            enter = fadeIn(motion.defaultEffectsSpec()),
-            exit = fadeOut(motion.fastEffectsSpec()),
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.72f)),
-            )
-        }
-        AnimatedVisibility(
-            visible = showIncomingOverlay && lastIncoming != null,
-            enter = fadeIn(motion.defaultEffectsSpec()) +
-                scaleIn(motion.defaultSpatialSpec(), initialScale = 0.88f),
-            exit = fadeOut(motion.fastEffectsSpec()) +
-                scaleOut(motion.fastSpatialSpec(), targetScale = 0.92f),
-            modifier = Modifier.align(Alignment.Center),
-        ) {
-            lastIncoming?.let { req ->
-                TvIncomingCard(
-                    request = req,
-                    onAccept = {
-                        if (section == TvSection.Receive) restoreFocusTarget = receiveRefreshFocus
-                        vm.accept()
-                    },
-                    onTrustAndAccept = {
-                        if (section == TvSection.Receive) restoreFocusTarget = receiveRefreshFocus
-                        settings.addTrustedDevice(req.deviceId, req.name)
-                        vm.accept()
-                    },
-                    onDecline = {
-                        if (section == TvSection.Receive) restoreFocusTarget = receiveRefreshFocus
-                        vm.decline()
-                    },
-                )
-            }
-        }
-
-        // Cihaz Adı Değiştirme Pop-up'ı
-        AnimatedVisibility(
-            visible = showNameDialog,
-            enter = fadeIn(motion.defaultEffectsSpec()),
-            exit = fadeOut(motion.fastEffectsSpec()),
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.72f)),
-            )
-        }
-        AnimatedVisibility(
-            visible = showNameDialog,
-            enter = fadeIn(motion.defaultEffectsSpec()) +
-                scaleIn(motion.defaultSpatialSpec(), initialScale = 0.88f),
-            exit = fadeOut(motion.fastEffectsSpec()) +
-                scaleOut(motion.fastSpatialSpec(), targetScale = 0.92f),
-            modifier = Modifier.align(Alignment.Center),
-        ) {
-            TvNameDialogCard(
-                current = deviceName,
-                onSave = {
-                    vm.setDeviceName(it)
-                    showNameDialog = false
-                },
-                onReset = {
-                    vm.resetDeviceName()
-                    showNameDialog = false
-                },
-                onDismiss = { showNameDialog = false },
-            )
-        }
-
-        // Paket Yükleyici Pop-up'ı
-        AnimatedVisibility(
-            visible = pendingInstall != null && lastInstallReq != null,
-            enter = fadeIn(motion.defaultEffectsSpec()),
-            exit = fadeOut(motion.fastEffectsSpec()),
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.72f)),
-            )
-        }
-        AnimatedVisibility(
-            visible = pendingInstall != null && lastInstallReq != null,
-            enter = fadeIn(motion.defaultEffectsSpec()) +
-                scaleIn(motion.defaultSpatialSpec(), initialScale = 0.88f),
-            exit = fadeOut(motion.fastEffectsSpec()) +
-                scaleOut(motion.fastSpatialSpec(), targetScale = 0.92f),
-            modifier = Modifier.align(Alignment.Center),
-        ) {
-            lastInstallReq?.let { req ->
-                TvPackageInstallCard(
-                    req = req,
-                    settings = settings,
-                    onDismiss = { PackageInstallBus.pending.value = null },
-                )
-            }
-        }
-
-        // Uygulamadan Çıkış Onay Pop-up'ı
-        AnimatedVisibility(
-            visible = showExitDialog,
-            enter = fadeIn(motion.defaultEffectsSpec()),
-            exit = fadeOut(motion.fastEffectsSpec()),
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.72f)),
-            )
-        }
-        AnimatedVisibility(
-            visible = showExitDialog,
-            enter = fadeIn(motion.defaultEffectsSpec()) +
-                scaleIn(motion.defaultSpatialSpec(), initialScale = 0.88f),
-            exit = fadeOut(motion.fastEffectsSpec()) +
-                scaleOut(motion.fastSpatialSpec(), targetScale = 0.92f),
-            modifier = Modifier.align(Alignment.Center),
-        ) {
-            TvExitDialogCard(
-                onCancel = { showExitDialog = false },
-                onConfirmExit = {
-                    showExitDialog = false
-                    (ctx as? Activity)?.finish()
-                },
-            )
         }
 
         // Tam Ekran TV Medya Oynatıcı
@@ -725,6 +606,104 @@ fun TvApp(
         }
     }
 
+    // 1. Gelen Bağlantı Onay Pop-up'ı (Ayrı Dialog Penceresi -> Odak kesinlikle arkaya düşmez)
+    if (showIncomingDialog && incomingReq != null) {
+        Dialog(
+            onDismissRequest = {
+                vm.decline()
+                focusRefreshOnReceive()
+            },
+            properties = DialogProperties(
+                dismissOnBackPress = true,
+                dismissOnClickOutside = false,
+                usePlatformDefaultWidth = false,
+            ),
+        ) {
+            TvIncomingCard(
+                request = incomingReq,
+                onAccept = {
+                    vm.accept()
+                    focusRefreshOnReceive()
+                },
+                onTrustAndAccept = {
+                    settings.addTrustedDevice(incomingReq.deviceId, incomingReq.name)
+                    vm.accept()
+                    focusRefreshOnReceive()
+                },
+                onDecline = {
+                    vm.decline()
+                    focusRefreshOnReceive()
+                },
+            )
+        }
+    }
+
+    // 2. Cihaz Adı Değiştirme Pop-up'ı (Kapandığında otomatik olarak açan tuşa döner)
+    if (showNameDialog) {
+        Dialog(
+            onDismissRequest = { showNameDialog = false },
+            properties = DialogProperties(
+                dismissOnBackPress = true,
+                dismissOnClickOutside = false,
+                usePlatformDefaultWidth = false,
+            ),
+        ) {
+            TvNameDialogCard(
+                current = deviceName,
+                onSave = {
+                    vm.setDeviceName(it)
+                    showNameDialog = false
+                },
+                onReset = {
+                    vm.resetDeviceName()
+                    showNameDialog = false
+                },
+                onDismiss = { showNameDialog = false },
+            )
+        }
+    }
+
+    // 3. Paket Yükleyici Pop-up'ı (Kapandığında otomatik olarak açan APK kartına döner)
+    pendingInstall?.let { req ->
+        Dialog(
+            onDismissRequest = {
+                if (!pkgInstalling) PackageInstallBus.pending.value = null
+            },
+            properties = DialogProperties(
+                dismissOnBackPress = !pkgInstalling,
+                dismissOnClickOutside = false,
+                usePlatformDefaultWidth = false,
+            ),
+        ) {
+            TvPackageInstallCard(
+                req = req,
+                settings = settings,
+                onInstallingChange = { pkgInstalling = it },
+                onDismiss = { PackageInstallBus.pending.value = null },
+            )
+        }
+    }
+
+    // 4. Uygulamadan Çıkış Onay Pop-up'ı
+    if (showExitDialog) {
+        Dialog(
+            onDismissRequest = { showExitDialog = false },
+            properties = DialogProperties(
+                dismissOnBackPress = true,
+                dismissOnClickOutside = false,
+                usePlatformDefaultWidth = false,
+            ),
+        ) {
+            TvExitDialogCard(
+                onCancel = { showExitDialog = false },
+                onConfirmExit = {
+                    showExitDialog = false
+                    (ctx as? Activity)?.finish()
+                },
+            )
+        }
+    }
+
     if (showPrivilegeSheet) {
         PrivilegeAccessSheet(
             settings = settings,
@@ -742,9 +721,10 @@ private fun TvExitDialogCard(
     val cancelFocus = remember { FocusRequester() }
     val exitFocus = remember { FocusRequester() }
 
-    BackHandler(onBack = onCancel)
-
     LaunchedEffect(Unit) {
+        withFrameNanos { }
+        runCatching { cancelFocus.requestFocus() }
+        delay(60)
         runCatching { cancelFocus.requestFocus() }
     }
 
@@ -839,6 +819,9 @@ private fun TvNavRail(
     deviceName: String,
     selectedCount: Int,
     isActive: Boolean,
+    navFocuses: List<FocusRequester>,
+    railFocused: Boolean,
+    onRailFocusChanged: (Boolean) -> Unit,
     blockReentry: Boolean,
     onNavigateRight: () -> Boolean,
     onRailFocusLost: () -> Unit,
@@ -847,8 +830,6 @@ private fun TvNavRail(
 ) {
     val scheme = MaterialTheme.colorScheme
     val motion = MaterialTheme.motionScheme
-    val navFocuses = remember { List(5) { FocusRequester() } }
-    var railFocused by remember { mutableStateOf(false) }
 
     val railWidth by animateDpAsState(
         targetValue = if (railFocused) 206.dp else 76.dp,
@@ -881,6 +862,7 @@ private fun TvNavRail(
     )
 
     LaunchedEffect(Unit) {
+        withFrameNanos { }
         runCatching { navFocuses[0].requestFocus() }
     }
 
@@ -909,7 +891,7 @@ private fun TvNavRail(
             }
             .onFocusChanged { st ->
                 val hadFocus = railFocused
-                railFocused = st.hasFocus
+                onRailFocusChanged(st.hasFocus)
                 if (hadFocus && !st.hasFocus) {
                     onRailFocusLost()
                 }
@@ -1086,9 +1068,10 @@ internal fun TvNameDialogCard(
     val cancelFocus = remember { FocusRequester() }
     val saveFocus = remember { FocusRequester() }
 
-    BackHandler(onBack = onDismiss)
-
     LaunchedEffect(Unit) {
+        withFrameNanos { }
+        runCatching { saveFocus.requestFocus() }
+        delay(60)
         runCatching { saveFocus.requestFocus() }
     }
 
@@ -1228,6 +1211,9 @@ internal fun TvIncomingCard(
     val trustFocus = remember { FocusRequester() }
 
     LaunchedEffect(request.endpointId) {
+        withFrameNanos { }
+        runCatching { acceptFocus.requestFocus() }
+        delay(60)
         runCatching { acceptFocus.requestFocus() }
     }
 
