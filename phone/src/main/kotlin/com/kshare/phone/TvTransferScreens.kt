@@ -833,7 +833,7 @@ private fun TvPeerCard(
             when {
                 peer.isWatch -> TvWatchGlyph(badgeSize * 0.78f, glyphTint, badgeBg)
                 peer.isTv -> TvTvGlyph(badgeSize * 0.56f, glyphTint)
-                else -> TvPhoneGlyph(badgeSize * 0.56f, glyphTint)
+                else -> PhoneGlyph(badgeSize * 0.70f, glyphTint, badgeBg)
             }
         }
 
