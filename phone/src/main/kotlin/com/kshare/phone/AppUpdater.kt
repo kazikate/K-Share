@@ -1,4 +1,8 @@
-@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@file:OptIn(
+    ExperimentalMaterial3Api::class,
+    ExperimentalMaterial3ExpressiveApi::class,
+    ExperimentalComposeUiApi::class,
+)
 
 package com.kshare.phone
 
@@ -8,6 +12,12 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,6 +36,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -49,12 +61,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.google.android.gms.tasks.Tasks
 import com.google.android.gms.wearable.DataMapItem
 import com.google.android.gms.wearable.MessageClient
@@ -137,7 +156,7 @@ data class ReleaseInfo(
     val checksumsUrl: String?,
 )
 
-private sealed interface DownloadOutcome {
+internal sealed interface DownloadOutcome {
     data class Success(val file: File) : DownloadOutcome
     data object MissingManifest : DownloadOutcome
     data object IntegrityFailed : DownloadOutcome
@@ -163,24 +182,25 @@ private sealed interface UpdateState {
 
 /**
  * Ana ekranda (ör. MainActivity içeriğinde) tek satır olarak çağrılır.
- * 24 saatte bir sessizce kontrol eder; telefon veya bağlı saatte yeni sürüm varsa pop-up açar.
+ * 24 saatte bir sessizce kontrol eder; telefonda BottomSheet, TV'de D-Pad uyumlu pop-up açar.
  */
 @Composable
 fun AutoUpdateCheckHost(
     currentVersion: String,
+    isTv: Boolean = false,
     onSendWearApk: (Uri) -> Unit = {},
 ) {
     val ctx = LocalContext.current
     var pending by remember { mutableStateOf<Pair<ReleaseInfo, WatchQueryResult>?>(null) }
 
-    LaunchedEffect(currentVersion) {
+    LaunchedEffect(currentVersion, isTv) {
         if (!UpdatePrefs.shouldAutoCheckNow(ctx)) return@LaunchedEffect
 
         val result = coroutineScope {
             val releaseDef = async { fetchLatestRelease() }
-            val watchDef = async { queryWatchVersion(ctx) }
+            val watchDef = if (isTv) null else async { queryWatchVersion(ctx) }
             val rel = releaseDef.await().getOrNull() ?: return@coroutineScope null
-            val watch = watchDef.await()
+            val watch = watchDef?.await() ?: WatchQueryResult.Disconnected
             rel to watch
         } ?: return@LaunchedEffect
 
@@ -190,7 +210,7 @@ fun AutoUpdateCheckHost(
         if (UpdatePrefs.getSkippedTag(ctx) == rel.tag) return@LaunchedEffect
 
         val appHasUpdate = UpdateVerifier.isNewerVersion(rel.tag, currentVersion)
-        val watchHasUpdate = watch is WatchQueryResult.Installed &&
+        val watchHasUpdate = !isTv && watch is WatchQueryResult.Installed &&
             UpdateVerifier.isNewerVersion(rel.tag, watch.versionName)
 
         if (appHasUpdate || watchHasUpdate) {
@@ -199,18 +219,283 @@ fun AutoUpdateCheckHost(
     }
 
     pending?.let { (rel, watch) ->
-        UpdateSheetInternal(
-            currentVersion = currentVersion,
-            preloadedRelease = rel,
-            preloadedWatch = watch,
-            isAutoPrompt = true,
-            onSendWearApk = onSendWearApk,
-            onSkipVersion = { tag ->
-                UpdatePrefs.setSkippedTag(ctx, tag)
-                pending = null
-            },
-            onDismiss = { pending = null },
-        )
+        if (isTv) {
+            TvAutoUpdateDialog(
+                currentVersion = currentVersion,
+                release = rel,
+                onSkipVersion = { tag ->
+                    UpdatePrefs.setSkippedTag(ctx, tag)
+                    pending = null
+                },
+                onDismiss = { pending = null },
+            )
+        } else {
+            UpdateSheetInternal(
+                currentVersion = currentVersion,
+                preloadedRelease = rel,
+                preloadedWatch = watch,
+                isAutoPrompt = true,
+                onSendWearApk = onSendWearApk,
+                onSkipVersion = { tag ->
+                    UpdatePrefs.setSkippedTag(ctx, tag)
+                    pending = null
+                },
+                onDismiss = { pending = null },
+            )
+        }
+    }
+}
+
+@Composable
+private fun TvAutoUpdateDialog(
+    currentVersion: String,
+    release: ReleaseInfo,
+    onSkipVersion: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val scheme = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
+
+    var downloading by remember { mutableStateOf(false) }
+    var dlProgress by remember { mutableFloatStateOf(0f) }
+
+    val skipFocus = remember { FocusRequester() }
+    val laterFocus = remember { FocusRequester() }
+    val updateFocus = remember { FocusRequester() }
+
+    val enterScale = remember { Animatable(0.90f) }
+    val enterAlpha = remember { Animatable(0f) }
+
+    LaunchedEffect(Unit) {
+        launch { enterScale.animateTo(1f, motion.defaultSpatialSpec()) }
+        launch { enterAlpha.animateTo(1f, motion.defaultEffectsSpec()) }
+        runCatching { updateFocus.requestFocus() }
+    }
+
+    Dialog(
+        onDismissRequest = { if (!downloading) onDismiss() },
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnBackPress = !downloading,
+            dismissOnClickOutside = !downloading,
+        ),
+    ) {
+        Surface(
+            shape = RoundedCornerShape(30.dp),
+            color = scheme.surfaceContainerHigh,
+            tonalElevation = 8.dp,
+            modifier = Modifier
+                .width(500.dp)
+                .graphicsLayer {
+                    scaleX = enterScale.value
+                    scaleY = enterScale.value
+                    alpha = enterAlpha.value
+                },
+        ) {
+            Column(
+                modifier = Modifier.padding(26.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = updTr("Yeni Güncelleme Mevcut", "Update Available"),
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = scheme.onSurface,
+                        )
+                        val sz = if (release.phoneApkSize > 0L) " · ${FileStore.sizeText(release.phoneApkSize)}" else ""
+                        Text(
+                            text = "K-Share TV · v$currentVersion → ${release.tag}$sz",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = scheme.primary,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+
+                if (release.notes.isNotBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = scheme.surfaceContainerHighest,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 180.dp)
+                                .verticalScroll(rememberScrollState())
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = "${release.tag} · ${updTr("Yenilikler", "Changelog")}",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = scheme.primary,
+                            )
+                            Text(
+                                text = release.notes.trim(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = scheme.onSurface,
+                            )
+                        }
+                    }
+                }
+
+                AnimatedVisibility(
+                    visible = downloading,
+                    enter = expandVertically(motion.fastSpatialSpec()) + fadeIn(motion.fastEffectsSpec()),
+                    exit = shrinkVertically(motion.fastSpatialSpec()) + fadeOut(motion.fastEffectsSpec()),
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        LinearWavyProgressIndicator(
+                            progress = { dlProgress },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Text(
+                            text = updTr(
+                                "K-Share TV indiriliyor… %${(dlProgress * 100).toInt()}",
+                                "Downloading K-Share TV… ${(dlProgress * 100).toInt()}%",
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onSurfaceVariant,
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    TvActionPill(
+                        label = updTr("Atla", "Skip"),
+                        containerColor = scheme.surfaceContainerHighest,
+                        contentColor = scheme.onSurface,
+                        onClick = { if (!downloading) onSkipVersion(release.tag) },
+                        modifier = Modifier
+                            .weight(0.9f)
+                            .focusRequester(skipFocus)
+                            .focusProperties {
+                                up = FocusRequester.Cancel
+                                down = FocusRequester.Cancel
+                                left = FocusRequester.Cancel
+                                right = laterFocus
+                            },
+                    )
+                    TvActionPill(
+                        label = updTr("Daha Sonra", "Later"),
+                        icon = Icons.Filled.Close,
+                        containerColor = scheme.secondaryContainer,
+                        contentColor = scheme.onSecondaryContainer,
+                        onClick = { if (!downloading) onDismiss() },
+                        modifier = Modifier
+                            .weight(1f)
+                            .focusRequester(laterFocus)
+                            .focusProperties {
+                                up = FocusRequester.Cancel
+                                down = FocusRequester.Cancel
+                                left = skipFocus
+                                right = updateFocus
+                            },
+                    )
+                    TvActionPill(
+                        label = if (downloading) "%${(dlProgress * 100).toInt()}" else updTr("Güncelle", "Update"),
+                        icon = if (downloading) null else Icons.Filled.Refresh,
+                        containerColor = scheme.primary,
+                        contentColor = scheme.onPrimary,
+                        onClick = {
+                            if (downloading) return@TvActionPill
+                            val url = release.phoneApkUrl
+                            if (url == null) {
+                                runCatching {
+                                    ctx.startActivity(
+                                        Intent(Intent.ACTION_VIEW, Uri.parse(release.htmlUrl))
+                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                    )
+                                }
+                                onDismiss()
+                                return@TvActionPill
+                            }
+                            downloading = true
+                            dlProgress = 0f
+                            scope.launch {
+                                val outcome = downloadVerifiedApk(
+                                    ctx = ctx,
+                                    url = url,
+                                    tag = release.tag,
+                                    assetName = release.phoneApkName,
+                                    directSha256 = release.phoneApkSha256,
+                                    checksumsUrl = release.checksumsUrl,
+                                    onProgress = { dlProgress = it },
+                                )
+                                downloading = false
+                                when (outcome) {
+                                    is DownloadOutcome.Success -> {
+                                        onDismiss()
+                                        ApkBundleInstaller.installFile(ctx, outcome.file)?.let { err ->
+                                            Toast.makeText(ctx, err, Toast.LENGTH_LONG).show()
+                                        }
+                                    }
+                                    DownloadOutcome.MissingManifest -> {
+                                        Toast.makeText(
+                                            ctx,
+                                            updTr(
+                                                "Sürümde SHA-256 doğrulama özeti bulunamadı. Kurulum engellendi.",
+                                                "Missing SHA-256 manifest for this release. Installation blocked.",
+                                            ),
+                                            Toast.LENGTH_LONG,
+                                        ).show()
+                                    }
+                                    DownloadOutcome.IntegrityFailed -> {
+                                        Toast.makeText(
+                                            ctx,
+                                            updTr(
+                                                "SHA-256 bütünlük doğrulaması başarısız. Kurulum iptal edildi.",
+                                                "SHA-256 integrity verification failed. Installation aborted.",
+                                            ),
+                                            Toast.LENGTH_LONG,
+                                        ).show()
+                                    }
+                                    DownloadOutcome.SignatureFailed -> {
+                                        Toast.makeText(
+                                            ctx,
+                                            updTr(
+                                                "APK geliştirici imzası eşleşmiyor. Kurulum engellendi.",
+                                                "APK signing certificate mismatch. Installation blocked.",
+                                            ),
+                                            Toast.LENGTH_LONG,
+                                        ).show()
+                                    }
+                                    DownloadOutcome.NetworkFailed -> {
+                                        Toast.makeText(
+                                            ctx,
+                                            updTr("Güncelleme indirilemedi.", "Failed to download update."),
+                                            Toast.LENGTH_LONG,
+                                        ).show()
+                                    }
+                                }
+                            }
+                        },
+                        modifier = Modifier
+                            .weight(1.15f)
+                            .focusRequester(updateFocus)
+                            .focusProperties {
+                                up = FocusRequester.Cancel
+                                down = FocusRequester.Cancel
+                                left = laterFocus
+                                right = FocusRequester.Cancel
+                            },
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -774,7 +1059,7 @@ private suspend fun queryWatchVersion(ctx: Context): WatchQueryResult = withCont
     }.getOrDefault(WatchQueryResult.Disconnected)
 }
 
-private suspend fun fetchLatestRelease(): Result<ReleaseInfo> = withContext(Dispatchers.IO) {
+internal suspend fun fetchLatestRelease(): Result<ReleaseInfo> = withContext(Dispatchers.IO) {
     runCatching {
         val conn = (URL(LATEST_RELEASE_API).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
@@ -941,7 +1226,7 @@ private fun verifyApkSignatureMatchesCurrentApp(ctx: Context, apkFile: File): Bo
     UpdateVerifier.signersMatch(expectedSigners, downloadedSigners)
 }.getOrDefault(false)
 
-private suspend fun downloadVerifiedApk(
+internal suspend fun downloadVerifiedApk(
     ctx: Context,
     url: String,
     tag: String,
