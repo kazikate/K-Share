@@ -35,6 +35,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
@@ -55,56 +56,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-@Composable
-internal fun PickScreen(
-    selected: List<Uri>,
-    onToggle: (Uri) -> Unit,
-    onNext: () -> Unit,
-) {
-    val ctx = LocalContext.current
-    val files = remember { loadRecentFiles(ctx) }
-    Box(Modifier.fillMaxSize()) {
-        ListScreen { spec ->
-            item {
-                KHeader(
-                    spec,
-                    when (selected.size) {
-                        0 -> stringResource(R.string.pick_files)
-                        1 -> stringResource(R.string.selected_count_one)
-                        else -> stringResource(R.string.selected_count_many, selected.size)
-                    },
-                )
-            }
-            if (files.isEmpty()) {
-                item {
-                    Text(
-                        stringResource(R.string.pick_empty),
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            }
-            for (f in files) {
-                item {
-                    val sel = f.uri in selected
-                    KButton(
-                        spec, onClick = { onToggle(f.uri) }, tonal = !sel,
-                        icon = { if (sel) Icon(Icons.Filled.Check, contentDescription = null) },
-                        secondary = { Text(formatSize(f.size)) },
-                        label = { Text(f.name, maxLines = 1) },
-                    )
-                }
-            }
-        }
-        Pop(
-            visible = selected.isNotEmpty(),
-            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp),
-            enter = fadeIn() + scaleIn(animationSpec = spring(dampingRatio = 0.5f, stiffness = 400f), initialScale = 0.3f),
-            exit = fadeOut() + scaleOut(targetScale = 0.3f),
-        ) { SendFab(onClick = onNext) }
-    }
-}
-
 private data class FNav(
     val stack: List<File>,
     val detail: File? = null,
@@ -115,6 +66,7 @@ private data class FNav(
 
 @Composable
 internal fun FilesScreen(
+    pickMode: Boolean = false,
     onSendUris: (List<Uri>) -> Unit,
     onInstall: (InstallSource) -> Unit,
     onPreviewText: (WearTextSource) -> Unit,
@@ -147,21 +99,36 @@ internal fun FilesScreen(
             else -> FNav(nav.stack.dropLast(1))
         }
     }
-    BackHandler(enabled = selection.isNotEmpty() && !nav.actions) { selection = emptySet() }
+    BackHandler(enabled = !pickMode && selection.isNotEmpty() && !nav.actions) {
+        selection = emptySet()
+    }
 
     val entries by produceState<List<FileEntry>?>(initialValue = null, nav.dir, tick) {
         value = withContext(Dispatchers.IO) { FileBrowser.list(nav.dir) }
     }
+    val currentFiles = remember(entries) { entries.orEmpty().filter { !it.isDir } }
     val picked = entries.orEmpty().filter { it.file.path in selection }
-    val sendable = picked.filter { !it.isDir }
+    val sendableInDir = picked.filter { !it.isDir }
+    val pickedFilesAllDirs = remember(selection) {
+        selection.map(::File).filter { it.exists() && it.isFile }
+    }
 
     fun toggle(path: String) {
         selection = if (path in selection) selection - path else selection + path
     }
 
     fun selectAllOrNone() {
-        val all = entries.orEmpty().map { it.file.path }.toSet()
-        selection = if (all.isNotEmpty() && selection.containsAll(all)) emptySet() else all
+        val targetPaths = if (pickMode) {
+            currentFiles.map { it.file.path }.toSet()
+        } else {
+            entries.orEmpty().map { it.file.path }.toSet()
+        }
+        if (targetPaths.isEmpty()) return
+        selection = if (selection.containsAll(targetPaths)) {
+            selection - targetPaths
+        } else {
+            selection + targetPaths
+        }
     }
 
     fun deleteSelected() {
@@ -193,21 +160,21 @@ internal fun FilesScreen(
                         KButton(
                             spec,
                             onClick = {
-                                if (sendable.isEmpty()) {
+                                if (sendableInDir.isEmpty()) {
                                     Toast.makeText(
                                         ctx,
                                         ctx.getString(R.string.error_cannot_send_folder),
                                         Toast.LENGTH_SHORT,
                                     ).show()
                                 } else {
-                                    onSendUris(sendable.map { Uri.fromFile(it.file) })
+                                    onSendUris(sendableInDir.map { Uri.fromFile(it.file) })
                                 }
                             },
                             icon = { Icon(Icons.Filled.Share, contentDescription = null) },
                             secondary = {
                                 Text(
-                                    if (sendable.size == 1) stringResource(R.string.file_count_one)
-                                    else stringResource(R.string.file_count_many, sendable.size),
+                                    if (sendableInDir.size == 1) stringResource(R.string.file_count_one)
+                                    else stringResource(R.string.file_count_many, sendableInDir.size),
                                 )
                             },
                             label = { Text(stringResource(R.string.action_send_to_phone)) },
@@ -314,7 +281,14 @@ internal fun FilesScreen(
                 }
                 else -> ListScreen { spec ->
                     item {
-                        KHeader(spec, if (n.dir == root) stringResource(R.string.header_storage) else n.dir.name)
+                        val headerText = when {
+                            pickMode && pickedFilesAllDirs.isNotEmpty() ->
+                                stringResource(R.string.files_selected_count, pickedFilesAllDirs.size)
+                            pickMode && n.dir == root -> stringResource(R.string.pick_files)
+                            n.dir == root -> stringResource(R.string.header_storage)
+                            else -> n.dir.name
+                        }
+                        KHeader(spec, headerText)
                     }
                     if (!access) {
                         item {
@@ -371,15 +345,32 @@ internal fun FilesScreen(
                                 KButton(
                                     spec,
                                     onClick = {
-                                        if (selection.isNotEmpty()) {
-                                            toggle(e.file.path)
-                                        } else {
-                                            nav = if (e.isDir) FNav(n.stack + e.file) else n.copy(detail = e.file)
+                                        when {
+                                            pickMode -> {
+                                                if (e.isDir) {
+                                                    nav = FNav(n.stack + e.file)
+                                                } else {
+                                                    toggle(e.file.path)
+                                                }
+                                            }
+                                            selection.isNotEmpty() -> toggle(e.file.path)
+                                            else -> nav = if (e.isDir) FNav(n.stack + e.file) else n.copy(detail = e.file)
                                         }
                                     },
-                                    onLongClick = { toggle(e.file.path) },
+                                    onLongClick = {
+                                        if (pickMode) {
+                                            if (!e.isDir) toggle(e.file.path)
+                                        } else {
+                                            toggle(e.file.path)
+                                        }
+                                    },
                                     tonal = !sel,
-                                    icon = { if (sel) Icon(Icons.Filled.Check, contentDescription = null) },
+                                    icon = {
+                                        when {
+                                            sel -> Icon(Icons.Filled.Check, contentDescription = null)
+                                            e.isDir -> FolderGlyph()
+                                        }
+                                    },
                                     secondary = {
                                         Text(
                                             if (e.isDir) stringResource(R.string.file_folder) else FileStore.sizeText(e.size),
@@ -395,29 +386,69 @@ internal fun FilesScreen(
             }
         }
 
-        Pop(
-            visible = selection.isNotEmpty() && nav.detail == null && !nav.actions,
-            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp),
-            enter = fadeIn() + scaleIn(animationSpec = spring(dampingRatio = 0.5f, stiffness = 400f), initialScale = 0.3f),
-            exit = fadeOut() + scaleOut(targetScale = 0.3f),
-        ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                RoundIconButton(
-                    Icons.Filled.MoreVert,
-                    stringResource(R.string.cd_options),
-                    scheme.primary,
-                    scheme.onPrimary,
-                    onClick = { nav = nav.copy(actions = true) },
-                    size = 52.dp,
-                )
-                RoundIconButton(
-                    Icons.Filled.CheckCircle,
-                    stringResource(R.string.cd_select_all),
-                    scheme.secondaryContainer,
-                    scheme.onSecondaryContainer,
-                    onClick = { selectAllOrNone() },
-                    size = 52.dp,
-                )
+        if (pickMode) {
+            val allCurrentSelected = currentFiles.isNotEmpty() &&
+                currentFiles.all { it.file.path in selection }
+            val canSend = pickedFilesAllDirs.isNotEmpty()
+            Pop(
+                visible = nav.detail == null && !nav.actions && (currentFiles.isNotEmpty() || canSend),
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp),
+                enter = fadeIn() + scaleIn(animationSpec = spring(dampingRatio = 0.5f, stiffness = 400f), initialScale = 0.3f),
+                exit = fadeOut() + scaleOut(targetScale = 0.3f),
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    // Sol: Tümünü Seç
+                    RoundIconButton(
+                        Icons.Filled.CheckCircle,
+                        stringResource(R.string.cd_select_all),
+                        if (allCurrentSelected) scheme.primaryContainer else scheme.secondaryContainer,
+                        if (allCurrentSelected) scheme.onPrimaryContainer else scheme.onSecondaryContainer,
+                        onClick = { selectAllOrNone() },
+                        size = 52.dp,
+                    )
+                    // Sağ: Direkt Gönder
+                    Box(modifier = Modifier.graphicsLayer { alpha = if (canSend) 1f else 0.38f }) {
+                        SendFab(
+                            onClick = {
+                                if (canSend) {
+                                    onSendUris(pickedFilesAllDirs.map { Uri.fromFile(it) })
+                                } else {
+                                    Toast.makeText(
+                                        ctx,
+                                        wearTr("Göndermek için dosya seç", "Select files to send"),
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                }
+                            },
+                        )
+                    }
+                }
+            }
+        } else {
+            Pop(
+                visible = selection.isNotEmpty() && nav.detail == null && !nav.actions,
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp),
+                enter = fadeIn() + scaleIn(animationSpec = spring(dampingRatio = 0.5f, stiffness = 400f), initialScale = 0.3f),
+                exit = fadeOut() + scaleOut(targetScale = 0.3f),
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    RoundIconButton(
+                        Icons.Filled.MoreVert,
+                        stringResource(R.string.cd_options),
+                        scheme.primary,
+                        scheme.onPrimary,
+                        onClick = { nav = nav.copy(actions = true) },
+                        size = 52.dp,
+                    )
+                    RoundIconButton(
+                        Icons.Filled.CheckCircle,
+                        stringResource(R.string.cd_select_all),
+                        scheme.secondaryContainer,
+                        scheme.onSecondaryContainer,
+                        onClick = { selectAllOrNone() },
+                        size = 52.dp,
+                    )
+                }
             }
         }
     }
