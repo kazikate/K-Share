@@ -375,7 +375,7 @@ internal fun TvReceiveScreen(
                             }
                             .background(scheme.primaryContainer),
                     )
-                    TvGlyph(136.dp, scheme.onPrimaryContainer, scheme.primaryContainer)
+                    TvGlyph(110.dp, scheme.onPrimaryContainer, scheme.primaryContainer)
                 }
 
                 Spacer(Modifier.height(20.dp))
@@ -829,7 +829,7 @@ private fun TvPeerCard(
         fun PeerGlyph() {
             when {
                 peer.isWatch -> TvWatchGlyph(badgeSize * 0.78f, glyphTint, badgeBg)
-                peer.isTv -> TvGlyph(badgeSize * 0.74f, glyphTint, badgeBg)
+                peer.isTv -> TvGlyph(badgeSize * 0.58f, glyphTint, badgeBg)
                 else -> PhoneGlyph(badgeSize * 0.70f, glyphTint, badgeBg)
             }
         }
