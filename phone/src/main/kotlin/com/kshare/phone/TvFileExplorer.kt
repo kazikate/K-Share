@@ -1,7 +1,8 @@
-@file:OptIn(ExperimentalComposeUiApi::class)
+@file:OptIn(ExperimentalComposeUiApi::class, ExperimentalMaterial3ExpressiveApi::class)
 
 package com.kshare.phone
 
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Environment
 import android.widget.Toast
@@ -11,6 +12,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -22,6 +24,8 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -47,34 +51,46 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import com.kshare.core.FileStore
+import com.kshare.core.Thumbs
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private enum class TvFileSort { Name, Date, Size }
@@ -102,6 +118,7 @@ internal fun TvFileExplorerScreen(
     onOpenFile: (Uri, String, List<Pair<Uri, String>>) -> Unit,
 ) {
     val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
     val scheme = MaterialTheme.colorScheme
 
     val rootDir = remember { Environment.getExternalStorageDirectory() }
@@ -131,13 +148,13 @@ internal fun TvFileExplorerScreen(
     val sendBoxFocus = remember { FocusRequester() }
     val upButtonFocus = remember { FocusRequester() }
     val sortButtonFocus = remember { FocusRequester() }
+    val filterButtonFocus = remember { FocusRequester() }
     val panelFirstFocus = remember { FocusRequester() }
     val dirFocusMap = remember { mutableMapOf<String, FocusRequester>() }
     val dirRestoreFocusMap = remember { mutableMapOf<String, FocusRequester>() }
 
     val activeDirPath = currentDir.absolutePath
     val activeListFocus = remember(activeDirPath) { dirFocusMap.getOrPut(activeDirPath) { FocusRequester() } }
-    val activeRestoreFocus = remember(activeDirPath) { dirRestoreFocusMap.getOrPut(activeDirPath) { FocusRequester() } }
 
     LaunchedEffect(openPanel) {
         if (openPanel != TvExplorerPanel.None) lastOpenPanel = openPanel
@@ -176,9 +193,18 @@ internal fun TvFileExplorerScreen(
         currentDir = dir
     }
 
+    fun closePanelReturningFocus(targetButton: FocusRequester) {
+        openPanel = TvExplorerPanel.None
+        scope.launch {
+            delay(40)
+            runCatching { targetButton.requestFocus() }
+        }
+    }
+
     BackHandler(enabled = openPanel != TvExplorerPanel.None || canGoUp) {
         if (openPanel != TvExplorerPanel.None) {
-            openPanel = TvExplorerPanel.None
+            val target = if (openPanel == TvExplorerPanel.Sort) sortButtonFocus else filterButtonFocus
+            closePanelReturningFocus(target)
         } else {
             navigateUp()
         }
@@ -415,7 +441,9 @@ internal fun TvFileExplorerScreen(
                             onClick = {
                                 openPanel = if (openPanel == TvExplorerPanel.Filter) TvExplorerPanel.None else TvExplorerPanel.Filter
                             },
-                            modifier = Modifier.focusProperties { down = downFromTopBar },
+                            modifier = Modifier
+                                .focusRequester(filterButtonFocus)
+                                .focusProperties { down = downFromTopBar },
                         )
                         TvActionPill(
                             label = tvUiTr("Yenile", "Refresh"),
@@ -455,7 +483,10 @@ internal fun TvFileExplorerScreen(
                                         firstFocus = panelFirstFocus,
                                         leftFocus = locKShareFocus,
                                         downFocus = if (hasActiveEntries) activeListFocus else FocusRequester.Cancel,
-                                        onSelect = { idx -> sortMode = TvFileSort.entries[idx] },
+                                        onSelect = { idx ->
+                                            sortMode = TvFileSort.entries[idx]
+                                            closePanelReturningFocus(sortButtonFocus)
+                                        },
                                     )
                                 } else {
                                     TvExpressiveSegmentBar(
@@ -468,7 +499,10 @@ internal fun TvFileExplorerScreen(
                                         firstFocus = panelFirstFocus,
                                         leftFocus = locKShareFocus,
                                         downFocus = if (hasActiveEntries) activeListFocus else FocusRequester.Cancel,
-                                        onSelect = { idx -> filterMode = TvFileFilter.entries[idx] },
+                                        onSelect = { idx ->
+                                            filterMode = TvFileFilter.entries[idx]
+                                            closePanelReturningFocus(filterButtonFocus)
+                                        },
                                     )
                                 }
                             }
@@ -633,11 +667,11 @@ internal fun TvFileExplorerScreen(
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                                                .padding(horizontal = 14.dp, vertical = 10.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                                         ) {
-                                            TvFolderGlyph(20.dp, tint)
+                                            TvFileAvatar(item = item, selected = false)
                                             Column(Modifier.weight(1f)) {
                                                 Text(
                                                     text = item.name,
@@ -656,7 +690,7 @@ internal fun TvFileExplorerScreen(
                                         }
                                     }
                                 } else {
-                                    // Dosya: Odak halkası tüm dış dikdörtgeni sarar; sağa basınca Aç/Kur ve Sil butonlarına geçer
+                                    // Dosya: Odak halkası tüm dış dikdörtgeni sarar; sağdaki butonlar zIndex(2f) ile her zaman görünür
                                     val rowFocus = remember(item.path) { FocusRequester() }
                                     val openBtnFocus = remember(item.path) { FocusRequester() }
                                     val deleteBtnFocus = remember(item.path) { FocusRequester() }
@@ -680,20 +714,11 @@ internal fun TvFileExplorerScreen(
                                             Row(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 108.dp),
+                                                    .padding(start = 14.dp, top = 10.dp, bottom = 10.dp, end = 110.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                                             ) {
-                                                if (isSelected) {
-                                                    Icon(
-                                                        imageVector = Icons.Filled.Check,
-                                                        contentDescription = null,
-                                                        tint = scheme.primary,
-                                                        modifier = Modifier.size(20.dp),
-                                                    )
-                                                } else {
-                                                    TvFolderGlyph(20.dp, tint)
-                                                }
+                                                TvFileAvatar(item = item, selected = isSelected)
                                                 Column(Modifier.weight(1f)) {
                                                     Text(
                                                         text = item.name,
@@ -716,6 +741,7 @@ internal fun TvFileExplorerScreen(
                                         Row(
                                             modifier = Modifier
                                                 .align(Alignment.CenterEnd)
+                                                .zIndex(2f)
                                                 .padding(end = 10.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -778,6 +804,85 @@ internal fun TvFileExplorerScreen(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TvFileAvatar(
+    item: TvFileEntry,
+    selected: Boolean,
+) {
+    val ctx = LocalContext.current
+    val scheme = MaterialTheme.colorScheme
+    val thumb by produceState<Bitmap?>(
+        initialValue = if (item.isDirectory) null else Thumbs.cached(item.uri, 128),
+        item.path,
+    ) {
+        if (!item.isDirectory && value == null) {
+            delay(80)
+            value = Thumbs.loadAsync(ctx, item.uri, item.name, 128)
+        }
+    }
+
+    val cookieShape = MaterialShapes.Cookie9Sided.toShape()
+    val normalShape = RoundedCornerShape(14.dp)
+    val shape = if (selected) cookieShape else normalShape
+
+    val container by animateColorAsState(
+        targetValue = when {
+            selected -> scheme.primary
+            item.isDirectory -> scheme.tertiaryContainer
+            else -> scheme.primaryContainer
+        },
+        animationSpec = tween(180),
+        label = "tvFileAvatarBg",
+    )
+    val onContainer = if (item.isDirectory) scheme.onTertiaryContainer else scheme.onPrimaryContainer
+    val checkScale by animateFloatAsState(
+        targetValue = if (selected) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.50f, stiffness = 420f),
+        label = "tvFileCheckPop",
+    )
+
+    Box(
+        modifier = Modifier
+            .size(44.dp)
+            .clip(shape)
+            .background(container),
+        contentAlignment = Alignment.Center,
+    ) {
+        val bmp = thumb
+        when {
+            selected -> {
+                Icon(
+                    imageVector = Icons.Filled.Check,
+                    contentDescription = null,
+                    tint = scheme.onPrimary,
+                    modifier = Modifier
+                        .size(22.dp)
+                        .graphicsLayer { scaleX = checkScale; scaleY = checkScale },
+                )
+            }
+            bmp != null -> {
+                Image(
+                    bitmap = bmp.asImageBitmap(),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            item.isDirectory -> {
+                FolderGlyph(24.dp, onContainer)
+            }
+            else -> {
+                Text(
+                    text = item.name.substringAfterLast('.', "?").take(4).uppercase(),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = onContainer,
+                )
             }
         }
     }
