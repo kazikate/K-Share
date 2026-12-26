@@ -7,6 +7,12 @@ android {
     namespace = "com.kshare.core"
     compileSdk = 37
     defaultConfig { minSdk = 29 }
+
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("gms") { dimension = "distribution" }
+        create("foss") { dimension = "distribution" }
+    }
 }
 
 kotlin { jvmToolchain(17) }
@@ -14,7 +20,7 @@ kotlin { jvmToolchain(17) }
 dependencies {
     implementation(libs.androidx.core.ktx)
     api(libs.androidx.core.splashscreen)
-    api(libs.play.services.nearby)
+    "gmsApi"(libs.play.services.nearby)
     api(libs.androidx.lifecycle.viewmodel)
     api(libs.kotlinx.coroutines.android)
     api(libs.zxing.core)
