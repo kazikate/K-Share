@@ -1030,11 +1030,6 @@ internal suspend fun fetchLatestRelease(): Result<ReleaseInfo> = withContext(Dis
         var wearApkSize = 0L
         var wearApkSha256: String? = null
 
-        var fallbackPhoneUrl: String? = null
-        var fallbackPhoneName: String? = null
-        var fallbackPhoneSize = 0L
-        var fallbackPhoneSha256: String? = null
-
         var checksumsUrl: String? = null
 
         val assets = json.optJSONArray("assets")
@@ -1063,16 +1058,8 @@ internal suspend fun fetchLatestRelease(): Result<ReleaseInfo> = withContext(Dis
                             wearApkSha256 = digest
                         }
                     }
-                    BuildConfig.IS_FOSS && name.contains("foss") -> {
-                        if (phoneApkUrl == null) {
-                            phoneApkUrl = dl
-                            phoneApkName = rawName
-                            phoneApkSize = sz
-                            phoneApkSha256 = digest
-                        }
-                    }
-                    !BuildConfig.IS_FOSS && name.contains("phone") && !name.contains("foss") -> {
-                        if (phoneApkUrl == null) {
+                    BuildConfig.IS_FOSS -> {
+                        if (name.contains("foss") && phoneApkUrl == null) {
                             phoneApkUrl = dl
                             phoneApkName = rawName
                             phoneApkSize = sz
@@ -1080,20 +1067,14 @@ internal suspend fun fetchLatestRelease(): Result<ReleaseInfo> = withContext(Dis
                         }
                     }
                     !name.contains("foss") -> {
-                        if (fallbackPhoneUrl == null) {
-                            fallbackPhoneUrl = dl
-                            fallbackPhoneName = rawName
-                            fallbackPhoneSize = sz
-                            fallbackPhoneSha256 = digest
+                        if (phoneApkUrl == null) {
+                            phoneApkUrl = dl
+                            phoneApkName = rawName
+                            phoneApkSize = sz
+                            phoneApkSha256 = digest
                         }
                     }
                 }
-            }
-            if (phoneApkUrl == null) {
-                phoneApkUrl = fallbackPhoneUrl
-                phoneApkName = fallbackPhoneName
-                phoneApkSize = fallbackPhoneSize
-                phoneApkSha256 = fallbackPhoneSha256
             }
         }
 
