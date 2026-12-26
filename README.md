@@ -106,7 +106,7 @@ Built with **Material 3 Expressive**, **one unified Android APK** adapts nativel
 * **• One APK for Phone, Tablet & TV:** No separate TV build required—install `K-Share-<version>.apk` on Android TV or Google TV and K-Share automatically launches its dedicated TV UI with a native TV launcher banner (`tv_banner.xml`).
 * **• Native D-Pad Material 3 Expressive UI:** Collapsible navigation rail, dynamic device grid with Expressive device badges (**Phone**, **Watch**, and **Smart TV**), animated connecting stage with pairing code, and per-item transfer queue controls (pause/resume & per-file cancel).
 * **• Built-In TV File Explorer (`TvFileExplorer`):** Browse `Download/K-Share`, Downloads, and internal storage with sorting (Name / Date / Size), filtering (All / Media / APK), batch selection, and direct APK installation.
-* **• Built-In TV Media Viewer (`TvMediaViewer`):** Full-screen photo viewer with **rotate-to-fit** and zoom, plus a video player with frame-preview seeking and playback speed controls (`0.5x`–`2x`).
+* **• Built-In TV Media Viewer & System-Wide "Open With" (`TvMediaViewer`):** Full-screen photo viewer with **rotate-to-fit** and zoom, plus a video player with frame-preview seeking and playback speed controls (`0.5x`–`2x`). On Android TV, K-Share also registers **K-Share Media** in the system **"Open with"** menu so you can open photos and videos from any third-party TV file manager directly in K-Share *(automatically disabled on phones)*.
 * **• TV Web QR, Stats & Auto-Updates:** Host a local HTTP/HTTPS Web QR server directly from your TV, inspect transfer statistics, and receive D-pad-friendly in-app update prompts.
 
 ### 🌐 Web / QR Share (Phone, Android TV & Wear OS)
@@ -121,14 +121,14 @@ Built with **Material 3 Expressive**, **one unified Android APK** adapts nativel
 * **• Reliable Large APK Installs on Wear OS:** Keeps the watch screen awake during installation (`FLAG_KEEP_SCREEN_ON`), launches confirmation prompts from the active activity context, and tracks real-time `PackageInstaller.SessionCallback` progress so 10–60 MB+ APKs install without stalling.
 * **• Archive & Bundle Safety (`ZipSafety`):** Built-in Zip Slip (path traversal) protection, zip bomb detection, and parameterized entry count / byte-copy limits for all ZIP and APK bundle extractions.
 * **• Flexible Backends:** Choose between **Default**, **System**, **K-Share**, **Root (`su`)**, **Shizuku** (silent install + `-r -d` downgrade), **Dhizuku**, and **InstallerX Revived**.
-* **• System-Wide "Open With":** Open APK/XAPK/APKS/APKM packages or text files from any file manager or browser directly in K-Share on **Phone**, **TV**, and **Watch**.
+* **• System-Wide "Open With":** Open APK/XAPK/APKS/APKM packages or text files from any file manager or browser directly in K-Share on **Phone**, **TV**, and **Watch**—plus **K-Share Media** for photos and videos on **Android TV**.
 * **• Installed App Picker:** Searchable 3-column grid with drag-to-select and automatic `.apks` bundling for Split APK apps.
 
 ### 📱 Phone, 📺 TV & ⌚ Watch Experience
 | Phone & Tablet (`phone`) | Android TV (`phone` — Unified APK) | Watch (`wear`) |
 | :--- | :--- | :--- |
 | LAN (`KSL2`) & Nearby transfer, **Web / QR Share**, built-in **QR Scanner**, Pull-to-Refresh, Quick Settings Tile, Launcher Shortcuts (**Send / Receive / QR**), and first-use *"Tap the device to send"* hint | Native D-pad M3 Expressive UI with collapsible rail, dynamic peer grid, animated connecting stage, and native TV launcher banner | **Unified Send Flow:** tapping **Send** opens the watch file browser directly in selection mode with round-screen-safe **Select All** & **Send** M3 Expressive buttons |
-| Modular File Manager (drag-to-select, auto-ZIP folders, built-in **ZIP extract** with Zip-Slip & zip-bomb protection, filters, persistent sort, EXIF thumbnails, cache manager) | Built-in **TV File Explorer** (sort, filter, batch select, APK install) and **TV Media Viewer** (photo rotate-to-fit & zoom, video frame-preview seek & speed) | Host **Web / QR Share** sessions directly from your wrist (`WearQrScreen`), compose/dictate **Notes** to send as `.txt`, and install `.apk`/`.apks`/`.xapk`/`.apkm` reliably (even large APKs) |
+| Modular File Manager (drag-to-select, auto-ZIP folders, built-in **ZIP extract** with Zip-Slip & zip-bomb protection, filters, persistent sort, EXIF thumbnails, cache manager) | Built-in **TV File Explorer** (sort, filter, batch select, APK install) and **TV Media Viewer** (photo rotate-to-fit & zoom, video frame-preview seek & speed, plus TV-only **"Open with → K-Share Media"**) | Host **Web / QR Share** sessions directly from your wrist (`WearQrScreen`), compose/dictate **Notes** to send as `.txt`, and install `.apk`/`.apks`/`.xapk`/`.apkm` reliably (even large APKs) |
 | **Transfer Statistics**, **Transfer History** (last 60 transfers with batch resend/delete), **Cryptographic Trusted Devices**, and **AMOLED Text Viewer** | **TV Web QR**, **Transfer Statistics**, and remote-friendly **Settings** | Built-in **Text Viewer** with pinch-to-zoom, copy, and link actions |
 | Automatic 24-hour & manual dual-card **GitHub Updater** with mandatory **SHA-256 & signing certificate verification** (`UpdateVerifier`), live Watch sync, Dynamic Color, **Pure Black (AMOLED)**, progressive frosted glass bars, **R8 + Baseline Profiles**, and **Predictive Back** | D-pad-friendly automatic 24-hour & manual **In-App Updater** with **SHA-256 & signing certificate verification**, Dynamic Color, and **R8 + Baseline Profiles** | **Ambient (AOD) & Ongoing Activity:** keeps transfers alive with live progress when your wrist drops, Material splash icon, optimized with **R8 + Baseline Profiles** |
 
@@ -172,7 +172,7 @@ Built with **Material 3 Expressive**, **one unified Android APK** adapts nativel
 ### 📱 Installing on Phone, Tablet & Android TV (Single Unified APK)
 1. Download and open `K-Share-<version>.apk` *(the same APK works on Android phones, tablets, and Android TV / Google TV—no separate TV build required)*.
 2. Allow **Install unknown apps** for your browser or file manager if prompted.
-3. Open K-Share and grant the requested permissions. On Android TV / Google TV, the native TV interface and launcher banner activate automatically.
+3. Open K-Share and grant the requested permissions. On Android TV / Google TV, the native TV interface, launcher banner, and **K-Share Media** "Open with" handler activate automatically.
 
 ### ⌚ Installing on Watch (Wireless ADB)
 1. On your watch, go to **Settings → About watch → Software** and tap **Software version** 5 times to enable Developer Options.
@@ -208,7 +208,7 @@ adb shell appops set com.kshare.app MANAGE_EXTERNAL_STORAGE allow
 * **• Phone to Watch:** Open K-Share on your watch (it waits on the *"Visible"* screen). On your phone, tap your watch in the **Send** tab, pick your files, and accept on the watch.
 * **• Watch to Phone / TV:** Open **Receive** on your phone or TV. On your watch, tap **Send** to browse and pick files directly (or **Send Note** to type/dictate text), tap the bottom **Send** button, and pick your target device.
 * **• Phone / TV / Watch to PC or iPhone (Web / QR):** Open **Web / QR Share** from your phone's FAB menu / launcher shortcut, your TV's Web QR button, or your watch's QR button. Scan the QR code (with any camera or K-Share's built-in QR scanner) or open the local URL in any browser on the same Wi-Fi, approve the incoming request, and download, stream media, or upload files back.
-* **• Install Apps & View Media / Text:** Open `.apk`, `.apks`, `.xapk`, `.apkm`, media, or `.txt`/`.log`/`.json`/`.md` files directly from K-Share or from any other app via **Open with**.
+* **• Install Apps & View Media / Text:** Open `.apk`, `.apks`, `.xapk`, `.apkm`, or `.txt`/`.log`/`.json`/`.md` files directly from K-Share or from any other app via **Open with**—and on **Android TV**, open photos and videos from any file manager via **Open with → K-Share Media**.
 * **• From Other Apps:** Select files, images, or text in any app and choose **Share → K-Share**.
 
 All received files are saved to **`Downloads/K-Share`**.
@@ -243,11 +243,11 @@ All received files are saved to **`Downloads/K-Share`**.
 <summary><b>🛠️ Troubleshooting</b></summary>
 <br>
 
-* **Devices can't find each other:** Make sure Bluetooth, Wi-Fi, and K-Share are open on both devices (the receiving device must be on **Receive** or the watch's *"Visible"* screen). Pull to refresh on the phone home screen (or press **Refresh** on TV), check *Nearby devices* and *Location* permissions, and disable battery saver.
-* **Transfer is very slow:** The connection likely fell back to Bluetooth. Connect both devices to the same Wi-Fi network (you can use the *Wi-Fi Settings* button on the watch).
-* **Watch storage looks empty in Files:** Grant full storage access via ADB (`adb shell appops set com.kshare.app MANAGE_EXTERNAL_STORAGE allow`). The `Download/K-Share` folder works even without this permission.
-* **Watch app closes when lowering wrist:** Ambient (AOD) mode and Ongoing Activity keep active sessions alive—make sure you're on the latest release and allow notifications on the watch.
-* **Watch updater shows "Version unknown" or duplicate app:** Uninstall any pre-v2.0.0 watch build (`com.kshare.watch`) and install the latest release (`com.kshare.app`) cleanly.
+* **• Devices can't find each other:** Make sure Bluetooth, Wi-Fi, and K-Share are open on both devices (the receiving device must be on **Receive** or the watch's *"Visible"* screen). Pull to refresh on the phone home screen (or press **Refresh** on TV), check *Nearby devices* and *Location* permissions, and disable battery saver.
+* **• Transfer is very slow:** The connection likely fell back to Bluetooth. Connect both devices to the same Wi-Fi network (you can use the *Wi-Fi Settings* button on the watch).
+* **• Watch storage looks empty in Files:** Grant full storage access via ADB (`adb shell appops set com.kshare.app MANAGE_EXTERNAL_STORAGE allow`). The `Download/K-Share` folder works even without this permission.
+* **• Watch app closes when lowering wrist:** Ambient (AOD) mode and Ongoing Activity keep active sessions alive—make sure you're on the latest release and allow notifications on the watch.
+* **• Watch updater shows "Version unknown" or duplicate app:** Uninstall any pre-v2.0.0 watch build (`com.kshare.watch`) and install the latest release (`com.kshare.app`) cleanly.
 
 </details>
 
