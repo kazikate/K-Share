@@ -62,11 +62,11 @@ jobs:
           KSHARE_KEY_PASSWORD: ${{ secrets.KSHARE_KEY_PASSWORD }}
         run: ./gradlew :phone:assembleRelease :wear:assembleRelease --stacktrace
 
-      - name: Upload Phone Release APK
+      - name: Upload K-Share Release APK
         if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
-          name: kshare-phone-release
+          name: kshare-release
           retention-days: 14
           path: phone/build/outputs/apk/release/*.apk
 
