@@ -123,6 +123,24 @@
             </intent-filter>
         </activity>
 
+        <!-- Sadece Android TV'de aktif olan sistem geneli "Birlikte aç" -> K-Share Medya Oynatıcı -->
+        <activity-alias
+            android:name=".TvMediaViewAlias"
+            android:targetActivity=".MainActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:label="K-Share Media">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:mimeType="image/*" />
+                <data android:mimeType="video/*" />
+            </intent-filter>
+        </activity-alias>
+
         <!-- Sistem geneli "Birlikte aç" -> K-Share Paket Yükleyici (APK / APKS / XAPK / APKM) -->
         <activity
             android:name=".ExternalInstallActivity"
