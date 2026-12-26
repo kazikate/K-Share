@@ -2,6 +2,7 @@
 
 package com.kshare.phone
 
+import android.Manifest
 import android.app.Activity
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -195,6 +196,11 @@ fun TvApp(
     var railFocused by remember { mutableStateOf(false) }
     val receiveRefreshFocus = remember { FocusRequester() }
 
+    val requiredPerms = remember {
+        (KSharePermissions.required().toList() + Manifest.permission.ACCESS_COARSE_LOCATION)
+            .distinct()
+            .toTypedArray()
+    }
     var permissionsGranted by remember { mutableStateOf(KSharePermissions.granted(ctx)) }
     val permLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
@@ -202,6 +208,40 @@ fun TvApp(
 
     LaunchedEffect(section) {
         permissionsGranted = KSharePermissions.granted(ctx)
+    }
+
+    val launchEvent by KShareLaunchBus.pending.collectAsStateWithLifecycle()
+    LaunchedEffect(launchEvent) {
+        val ev = launchEvent ?: return@LaunchedEffect
+        when (ev.action) {
+            KShareLaunchAction.OpenTvMedia -> {
+                val uri = ev.uri
+                if (uri != null) {
+                    val name = ev.payload?.takeIf { it.isNotBlank() }
+                        ?: uri.lastPathSegment?.substringAfterLast('/')
+                        ?: "media"
+                    val isVid = ev.isVideo ?: isVideoFile(name)
+                    viewingMedia = listOf(TvMediaItem(uri, name, isVideo = isVid)) to 0
+                }
+                KShareLaunchBus.consume(ev.id)
+            }
+            KShareLaunchAction.OpenSend,
+            KShareLaunchAction.OpenSendWithFiles -> {
+                webQrMode = false
+                section = TvSection.Send
+                KShareLaunchBus.consume(ev.id)
+            }
+            KShareLaunchAction.OpenReceive -> {
+                webQrMode = false
+                section = TvSection.Receive
+                KShareLaunchBus.consume(ev.id)
+            }
+            KShareLaunchAction.OpenWebShare -> {
+                webQrMode = true
+                KShareLaunchBus.consume(ev.id)
+            }
+            else -> Unit
+        }
     }
 
     val contentFocus = remember { FocusRequester() }
@@ -329,15 +369,16 @@ fun TvApp(
         onReady()
         vm.refreshFiles()
         if (!permissionsGranted) {
-            permLauncher.launch(KSharePermissions.required())
+            permLauncher.launch(requiredPerms)
         }
     }
 
-    LaunchedEffect(section, webQrMode, permissionsGranted) {
+    val canStartTransfer = permissionsGranted || isRealTv
+    LaunchedEffect(section, webQrMode, canStartTransfer) {
         if (webQrMode) return@LaunchedEffect
         when (section) {
             TvSection.Receive -> {
-                if (permissionsGranted &&
+                if (canStartTransfer &&
                     vm.state.value.stage != Stage.Transferring &&
                     vm.state.value.stage != Stage.Advertising
                 ) {
@@ -345,7 +386,7 @@ fun TvApp(
                 }
             }
             TvSection.Send -> {
-                if (permissionsGranted &&
+                if (canStartTransfer &&
                     vm.state.value.stage != Stage.Transferring &&
                     vm.state.value.stage != Stage.Connecting
                 ) {
@@ -502,8 +543,8 @@ fun TvApp(
                                             pairUri = null,
                                             refreshFocusRequester = receiveRefreshFocus,
                                             onRestartReceive = {
-                                                if (!permissionsGranted) {
-                                                    permLauncher.launch(KSharePermissions.required())
+                                                if (!permissionsGranted && !isRealTv) {
+                                                    permLauncher.launch(requiredPerms)
                                                 } else {
                                                     vm.startReceiving()
                                                 }
@@ -521,8 +562,8 @@ fun TvApp(
                                             state = state,
                                             selectedUris = selectedUris,
                                             onRefreshPeers = {
-                                                if (!permissionsGranted) {
-                                                    permLauncher.launch(KSharePermissions.required())
+                                                if (!permissionsGranted && !isRealTv) {
+                                                    permLauncher.launch(requiredPerms)
                                                 } else {
                                                     vm.startSending()
                                                 }
