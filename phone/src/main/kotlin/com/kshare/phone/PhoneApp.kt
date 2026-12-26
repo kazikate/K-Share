@@ -276,6 +276,7 @@ fun PhoneApp(vm: KShareViewModel, settings: AppSettings, onReady: () -> Unit = {
             KShareLaunchAction.PairLanPeer -> {
                 ev.payload?.let { handlePairLanUri(it) }
             }
+            KShareLaunchAction.OpenTvMedia -> Unit
         }
         KShareLaunchBus.consume(ev.id)
     }
