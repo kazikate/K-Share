@@ -21,6 +21,7 @@ android {
         targetSdk = 36
         versionCode = envOr("KSHARE_VERSION_CODE", "10").toInt()
         versionName = envOr("KSHARE_VERSION_NAME", "1.0.0")
+        missingDimensionStrategy("distribution", "gms")
     }
     buildFeatures { compose = true }
     lint { checkReleaseBuilds = false }
