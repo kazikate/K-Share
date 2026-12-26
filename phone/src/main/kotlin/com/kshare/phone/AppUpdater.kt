@@ -74,11 +74,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.google.android.gms.tasks.Tasks
-import com.google.android.gms.wearable.DataMapItem
-import com.google.android.gms.wearable.MessageClient
-import com.google.android.gms.wearable.MessageEvent
-import com.google.android.gms.wearable.Wearable
 import com.kshare.core.FileStore
 import java.io.File
 import java.io.FileOutputStream
@@ -87,21 +82,14 @@ import java.net.URL
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.util.Locale
-import java.util.concurrent.TimeUnit
-import kotlin.coroutines.resume
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 
 private const val LATEST_RELEASE_API = "https://api.github.com/repos/kazikate/K-Share/releases/latest"
-private const val WEAR_DATA_PATH = "/kshare/wear_version"
-private const val WEAR_MSG_GET_VERSION = "/kshare/get_version"
-private const val WEAR_MSG_VERSION_REPLY = "/kshare/version_reply"
 private const val MAX_APK_DOWNLOAD_BYTES = 256L * 1024L * 1024L
 private const val MAX_CHECKSUM_BYTES = 64 * 1024
 private const val AUTO_CHECK_INTERVAL_MS = 24L * 60L * 60L * 1000L
@@ -164,7 +152,7 @@ internal sealed interface DownloadOutcome {
     data object NetworkFailed : DownloadOutcome
 }
 
-private sealed interface WatchQueryResult {
+internal sealed interface WatchQueryResult {
     data object Disconnected : WatchQueryResult
     data class Installed(val deviceName: String, val versionName: String) : WatchQueryResult
     data class Unknown(val deviceName: String) : WatchQueryResult
@@ -643,7 +631,7 @@ private fun UpdateSheetInternal(
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         // 1) K-Share (Telefon / TV) Kartı
                         UpdateTargetCard(
-                            title = "K-Share",
+                            title = if (BuildConfig.IS_FOSS) "K-Share (FOSS)" else "K-Share",
                             subtitle = if (phoneHasUpdate) {
                                 "v${st.phoneVersion} → ${rel.tag}" +
                                     if (rel.phoneApkSize > 0L) " · ${FileStore.sizeText(rel.phoneApkSize)}" else ""
@@ -737,7 +725,11 @@ private fun UpdateSheetInternal(
                             is WatchQueryResult.Unknown ->
                                 updTr("${w.deviceName} · Sürüm okunamadı", "${w.deviceName} · Version unknown")
                             WatchQueryResult.Disconnected ->
-                                updTr("Saat bağlı değil", "Watch not connected")
+                                if (BuildConfig.IS_FOSS) {
+                                    updTr("${rel.tag} · Wi-Fi ile manuel gönder", "${rel.tag} · Send manually over Wi-Fi")
+                                } else {
+                                    updTr("Saat bağlı değil", "Watch not connected")
+                                }
                         }
                         val watchStatusLabel = when (st.watch) {
                             is WatchQueryResult.Installed ->
@@ -745,9 +737,13 @@ private fun UpdateSheetInternal(
                             is WatchQueryResult.Unknown ->
                                 if (rel.wearApkUrl != null) updTr("Gönder", "Send") else updTr("Bilinmiyor", "Unknown")
                             WatchQueryResult.Disconnected ->
-                                updTr("Bağlı değil", "Offline")
+                                if (BuildConfig.IS_FOSS && rel.wearApkUrl != null) {
+                                    updTr("Gönder", "Send")
+                                } else {
+                                    updTr("Bağlı değil", "Offline")
+                                }
                         }
-                        val canUpdateWatch = watchHasUpdate && rel.wearApkUrl != null && !downloading
+                        val canUpdateWatch = (watchHasUpdate || BuildConfig.IS_FOSS) && rel.wearApkUrl != null && !downloading
 
                         UpdateTargetCard(
                             title = "K-Share Watch",
@@ -768,6 +764,7 @@ private fun UpdateSheetInternal(
                                         assetName = rel.wearApkName,
                                         directSha256 = rel.wearApkSha256,
                                         checksumsUrl = rel.checksumsUrl,
+                                        verifySignature = !BuildConfig.IS_FOSS,
                                         onProgress = { dlProgress = it },
                                     )
                                     downloadingTarget = null
@@ -1003,62 +1000,6 @@ private fun UpdateTargetCard(
     }
 }
 
-private suspend fun queryWatchVersion(ctx: Context): WatchQueryResult = withContext(Dispatchers.IO) {
-    runCatching {
-        val nodes = Tasks.await(Wearable.getNodeClient(ctx).connectedNodes, 3, TimeUnit.SECONDS)
-        val node = nodes.firstOrNull() ?: return@runCatching WatchQueryResult.Disconnected
-        val fallbackName = UpdateVerifier.sanitizeWatchDisplayName(node.displayName)
-
-        val msgClient = Wearable.getMessageClient(ctx)
-        val liveReply = withTimeoutOrNull(2500L) {
-            suspendCancellableCoroutine<String?> { cont ->
-                val listener = object : MessageClient.OnMessageReceivedListener {
-                    override fun onMessageReceived(event: MessageEvent) {
-                        if (event.path == WEAR_MSG_VERSION_REPLY) {
-                            msgClient.removeListener(this)
-                            val txt = String(event.data, Charsets.UTF_8)
-                            if (cont.isActive) cont.resume(txt)
-                        }
-                    }
-                }
-                msgClient.addListener(listener)
-                cont.invokeOnCancellation { msgClient.removeListener(listener) }
-                msgClient.sendMessage(node.id, WEAR_MSG_GET_VERSION, ByteArray(0))
-                    .addOnFailureListener {
-                        msgClient.removeListener(listener)
-                        if (cont.isActive) cont.resume(null)
-                    }
-            }
-        }
-        val replyParts = liveReply?.split('|')
-        val liveVer = replyParts?.getOrNull(0)?.trim()?.ifEmpty { null }
-        val liveName = replyParts?.getOrNull(2)?.trim()?.ifEmpty { null } ?: fallbackName
-        if (liveVer != null) {
-            return@runCatching WatchQueryResult.Installed(liveName, liveVer)
-        }
-
-        val buf = Tasks.await(
-            Wearable.getDataClient(ctx).getDataItems(Uri.parse("wear://*$WEAR_DATA_PATH")),
-            3,
-            TimeUnit.SECONDS,
-        )
-        try {
-            for (item in buf) {
-                val map = DataMapItem.fromDataItem(item).dataMap
-                val ver = map.getString("version_name")?.trim()
-                if (!ver.isNullOrEmpty()) {
-                    val mapName = map.getString("device_name")?.trim()?.ifEmpty { null } ?: fallbackName
-                    return@runCatching WatchQueryResult.Installed(mapName, ver)
-                }
-            }
-        } finally {
-            buf.release()
-        }
-
-        WatchQueryResult.Unknown(fallbackName)
-    }.getOrDefault(WatchQueryResult.Disconnected)
-}
-
 internal suspend fun fetchLatestRelease(): Result<ReleaseInfo> = withContext(Dispatchers.IO) {
     runCatching {
         val conn = (URL(LATEST_RELEASE_API).openConnection() as HttpURLConnection).apply {
@@ -1122,7 +1063,7 @@ internal suspend fun fetchLatestRelease(): Result<ReleaseInfo> = withContext(Dis
                             wearApkSha256 = digest
                         }
                     }
-                    name.contains("phone") -> {
+                    BuildConfig.IS_FOSS && name.contains("foss") -> {
                         if (phoneApkUrl == null) {
                             phoneApkUrl = dl
                             phoneApkName = rawName
@@ -1130,7 +1071,15 @@ internal suspend fun fetchLatestRelease(): Result<ReleaseInfo> = withContext(Dis
                             phoneApkSha256 = digest
                         }
                     }
-                    else -> {
+                    !BuildConfig.IS_FOSS && name.contains("phone") && !name.contains("foss") -> {
+                        if (phoneApkUrl == null) {
+                            phoneApkUrl = dl
+                            phoneApkName = rawName
+                            phoneApkSize = sz
+                            phoneApkSha256 = digest
+                        }
+                    }
+                    !name.contains("foss") -> {
                         if (fallbackPhoneUrl == null) {
                             fallbackPhoneUrl = dl
                             fallbackPhoneName = rawName
@@ -1233,6 +1182,7 @@ internal suspend fun downloadVerifiedApk(
     assetName: String?,
     directSha256: String?,
     checksumsUrl: String?,
+    verifySignature: Boolean = true,
     onProgress: (Float) -> Unit,
 ): DownloadOutcome = withContext(Dispatchers.IO) {
     if (!UpdateVerifier.isHttpsUrl(url)) {
@@ -1293,7 +1243,7 @@ internal suspend fun downloadVerifiedApk(
             return@withContext DownloadOutcome.IntegrityFailed
         }
 
-        if (!verifyApkSignatureMatchesCurrentApp(ctx, outFile)) {
+        if (verifySignature && !verifyApkSignatureMatchesCurrentApp(ctx, outFile)) {
             runCatching { outFile.delete() }
             return@withContext DownloadOutcome.SignatureFailed
         }
