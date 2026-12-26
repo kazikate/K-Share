@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v2.6.0)'
+        description: 'Release tag (e.g. v3.0.0)'
         required: true
         type: string
 
@@ -81,7 +81,7 @@ jobs:
       - name: Prepare release assets
         run: |
           mkdir -p release-assets
-          cp phone/build/outputs/apk/release/*.apk "release-assets/K-Share-phone-${KSHARE_VERSION_NAME}.apk"
+          cp phone/build/outputs/apk/release/*.apk "release-assets/K-Share-${KSHARE_VERSION_NAME}.apk"
           cp wear/build/outputs/apk/release/*.apk "release-assets/K-Share-watch-${KSHARE_VERSION_NAME}.apk"
           (cd release-assets && sha256sum *.apk > SHA256SUMS.txt)
 
