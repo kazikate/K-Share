@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v3.0.0)'
+        description: 'Release tag (e.g. v3.0.1)'
         required: true
         type: string
 
@@ -69,19 +69,20 @@ jobs:
       - name: Run Unit Tests
         run: |
           chmod +x gradlew
-          ./gradlew :core:testDebugUnitTest :phone:testDebugUnitTest --stacktrace
+          ./gradlew :core:testGmsDebugUnitTest :core:testFossDebugUnitTest :phone:testGmsDebugUnitTest :phone:testFossDebugUnitTest --stacktrace
 
       - name: Build Release APKs
         env:
           KSHARE_KEYSTORE_PASSWORD: ${{ secrets.KSHARE_KEYSTORE_PASSWORD }}
           KSHARE_KEY_ALIAS: ${{ secrets.KSHARE_KEY_ALIAS }}
           KSHARE_KEY_PASSWORD: ${{ secrets.KSHARE_KEY_PASSWORD }}
-        run: ./gradlew :phone:assembleRelease :wear:assembleRelease --stacktrace
+        run: ./gradlew :phone:assembleGmsRelease :phone:assembleFossRelease :wear:assembleRelease --stacktrace
 
       - name: Prepare release assets
         run: |
           mkdir -p release-assets
-          cp phone/build/outputs/apk/release/*.apk "release-assets/K-Share-${KSHARE_VERSION_NAME}.apk"
+          cp phone/build/outputs/apk/gms/release/*.apk "release-assets/K-Share-${KSHARE_VERSION_NAME}.apk"
+          cp phone/build/outputs/apk/foss/release/*.apk "release-assets/K-Share-foss-${KSHARE_VERSION_NAME}.apk"
           cp wear/build/outputs/apk/release/*.apk "release-assets/K-Share-watch-${KSHARE_VERSION_NAME}.apk"
           (cd release-assets && sha256sum *.apk > SHA256SUMS.txt)
 
