@@ -336,7 +336,7 @@ internal fun AboutHeroCard(versionName: String, versionCode: Long) {
             }
             Spacer(Modifier.height(14.dp))
             Text(
-                text = "K-Share",
+                text = if (BuildConfig.IS_FOSS) "K-Share (FOSS)" else "K-Share",
                 style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.Bold,
                 color = scheme.onSurface,
