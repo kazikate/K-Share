@@ -331,6 +331,14 @@ class KShareEngine(context: Context, var deviceName: String) {
         }
     }
 
+    private fun isMissingPermissionError(e: Exception): Boolean {
+        val m = e.message.orEmpty()
+        return "MISSING_PERMISSION" in m ||
+            "8030" in m || "8031" in m || "8032" in m || "8033" in m ||
+            "8034" in m || "8035" in m || "8036" in m || "8037" in m ||
+            "8038" in m || "8039" in m
+    }
+
     private fun isRetryableRadioError(e: Exception): Boolean {
         val m = e.message.orEmpty()
         return "8007" in m ||
@@ -457,6 +465,8 @@ class KShareEngine(context: Context, var deviceName: String) {
                     if (isRetryableRadioError(e) && attempt < TransferProtocol.MAX_RADIO_RETRIES) {
                         client.stopAdvertising()
                         startAdvertisingWithRetry(attempt + 1, gen)
+                    } else if (isTvDevice && isMissingPermissionError(e)) {
+                        _state.update { s -> if (s.stage == Stage.Idle) s.copy(stage = Stage.Advertising) else s }
                     } else if (lanControlServer == null) {
                         fail(describeNearbyError(e))
                     }
@@ -497,6 +507,8 @@ class KShareEngine(context: Context, var deviceName: String) {
                     if (isRetryableRadioError(e) && attempt < TransferProtocol.MAX_RADIO_RETRIES) {
                         client.stopDiscovery()
                         startDiscoveryWithRetry(attempt + 1, gen)
+                    } else if (isTvDevice && isMissingPermissionError(e)) {
+                        _state.update { s -> if (s.stage == Stage.Idle) s.copy(stage = Stage.Discovering) else s }
                     } else if (lanPeers.isEmpty() && directLanPeers.isEmpty()) {
                         fail(describeNearbyError(e))
                     } else {
