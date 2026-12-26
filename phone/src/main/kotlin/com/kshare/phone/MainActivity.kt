@@ -1,6 +1,7 @@
 package com.kshare.phone
 
 import android.app.UiModeManager
+import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
@@ -8,6 +9,7 @@ import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.OpenableColumns
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -34,19 +36,27 @@ enum class KShareLaunchAction {
     OpenWebShare,
     JoinQrSession,
     PairLanPeer,
+    OpenTvMedia,
 }
 
 data class KShareLaunchEvent(
     val action: KShareLaunchAction,
     val payload: String? = null,
+    val uri: Uri? = null,
+    val isVideo: Boolean? = null,
     val id: Long = System.nanoTime(),
 )
 
 object KShareLaunchBus {
     val pending = MutableStateFlow<KShareLaunchEvent?>(null)
 
-    fun emit(action: KShareLaunchAction, payload: String? = null) {
-        pending.value = KShareLaunchEvent(action, payload)
+    fun emit(
+        action: KShareLaunchAction,
+        payload: String? = null,
+        uri: Uri? = null,
+        isVideo: Boolean? = null,
+    ) {
+        pending.value = KShareLaunchEvent(action, payload, uri, isVideo)
     }
 
     fun consume(id: Long) {
@@ -63,9 +73,9 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val isRealTv = isTvDevice()
-        if (!isRealTv) {
-            // Sistem servisine yapılan çağrılar ilk karenin önüne geçmesin
-            kotlin.concurrent.thread(name = "kshare-shortcuts") { registerShortcuts() }
+        kotlin.concurrent.thread(name = "kshare-startup-hooks") {
+            syncTvMediaAlias(isRealTv)
+            if (!isRealTv) registerShortcuts()
         }
         handleIntent(intent)
         val settings = AppSettings(this)
@@ -113,6 +123,24 @@ class MainActivity : ComponentActivity() {
         handleIntent(intent)
     }
 
+    private fun syncTvMediaAlias(enable: Boolean) {
+        runCatching {
+            val cn = ComponentName(this, "com.kshare.phone.TvMediaViewAlias")
+            val desired = if (enable) {
+                PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+            } else {
+                PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+            }
+            if (packageManager.getComponentEnabledSetting(cn) != desired) {
+                packageManager.setComponentEnabledSetting(
+                    cn,
+                    desired,
+                    PackageManager.DONT_KILL_APP,
+                )
+            }
+        }
+    }
+
     private fun isTvDevice(): Boolean {
         val uiMode = getSystemService(UiModeManager::class.java)?.currentModeType
         return uiMode == Configuration.UI_MODE_TYPE_TELEVISION ||
@@ -128,6 +156,20 @@ class MainActivity : ComponentActivity() {
         }
         info.versionName?.trim().orEmpty()
     }.getOrDefault("")
+
+    private fun resolveDisplayName(uri: Uri): String {
+        if (uri.scheme.equals("content", ignoreCase = true)) {
+            runCatching {
+                contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) {
+                        val n = c.getString(0)?.trim()
+                        if (!n.isNullOrEmpty()) return n
+                    }
+                }
+            }
+        }
+        return uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: "media"
+    }
 
     private fun handleIntent(intent: Intent) {
         val dataUri = intent.data
@@ -153,6 +195,23 @@ class MainActivity : ComponentActivity() {
             ) {
                 KShareLaunchBus.emit(KShareLaunchAction.PairLanPeer, dataUri.toString())
                 return
+            } else if (
+                dataUri.scheme.equals("content", ignoreCase = true) ||
+                dataUri.scheme.equals("file", ignoreCase = true)
+            ) {
+                val mime = (intent.type ?: contentResolver.getType(dataUri)).orEmpty().lowercase(Locale.ROOT)
+                val name = resolveDisplayName(dataUri)
+                val isVideo = mime.startsWith("video/") || (!mime.startsWith("image/") && isVideoFile(name))
+                val isImage = mime.startsWith("image/") || (!isVideo && isImageFile(name))
+                if (isVideo || isImage) {
+                    KShareLaunchBus.emit(
+                        action = KShareLaunchAction.OpenTvMedia,
+                        payload = name,
+                        uri = dataUri,
+                        isVideo = isVideo,
+                    )
+                    return
+                }
             }
         }
 
