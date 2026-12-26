@@ -34,9 +34,10 @@ android {
             buildConfigField("boolean", "IS_FOSS", "false")
         }
         create("foss") {
-            dimension = "distribution"
-            buildConfigField("boolean", "IS_FOSS", "true")
-        }
+    dimension = "distribution"
+    applicationIdSuffix = ".foss"
+    buildConfigField("boolean", "IS_FOSS", "true")
+}
     }
 
     signingConfigs {
