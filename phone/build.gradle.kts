@@ -21,8 +21,23 @@ android {
         versionCode = envOr("KSHARE_VERSION_CODE", "10").toInt()
         versionName = envOr("KSHARE_VERSION_NAME", "1.0.0")
     }
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
     lint { checkReleaseBuilds = false }
+
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("gms") {
+            dimension = "distribution"
+            buildConfigField("boolean", "IS_FOSS", "false")
+        }
+        create("foss") {
+            dimension = "distribution"
+            buildConfigField("boolean", "IS_FOSS", "true")
+        }
+    }
 
     signingConfigs {
         if (hasReleaseSigning) {
@@ -69,6 +84,6 @@ dependencies {
     implementation("androidx.camera:camera-view:1.4.2")
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")
-    implementation("com.google.android.gms:play-services-wearable:18.2.0")
+    "gmsImplementation"("com.google.android.gms:play-services-wearable:18.2.0")
     testImplementation("junit:junit:4.13.2")
 }
