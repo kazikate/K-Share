@@ -37,7 +37,7 @@ jobs:
       - name: Run Unit Tests
         run: |
           chmod +x gradlew
-          ./gradlew :core:testDebugUnitTest :phone:testDebugUnitTest --stacktrace
+          ./gradlew :core:testGmsDebugUnitTest :core:testFossDebugUnitTest :phone:testGmsDebugUnitTest :phone:testFossDebugUnitTest --stacktrace
 
       - name: Decode Keystore
         if: github.event_name != 'pull_request'
@@ -60,15 +60,23 @@ jobs:
           KSHARE_KEYSTORE_ALIAS: ${{ secrets.KSHARE_KEYSTORE_ALIAS }}
           KSHARE_KEY_ALIAS: ${{ secrets.KSHARE_KEY_ALIAS }}
           KSHARE_KEY_PASSWORD: ${{ secrets.KSHARE_KEY_PASSWORD }}
-        run: ./gradlew :phone:assembleRelease :wear:assembleRelease --stacktrace
+        run: ./gradlew :phone:assembleGmsRelease :phone:assembleFossRelease :wear:assembleRelease --stacktrace
 
-      - name: Upload K-Share Release APK
+      - name: Upload Phone GMS Release APK
         if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
-          name: kshare-release
+          name: kshare-phone-gms-release
           retention-days: 14
-          path: phone/build/outputs/apk/release/*.apk
+          path: phone/build/outputs/apk/gms/release/*.apk
+
+      - name: Upload Phone FOSS Release APK
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: kshare-phone-foss-release
+          retention-days: 14
+          path: phone/build/outputs/apk/foss/release/*.apk
 
       - name: Upload Wear Release APK
         if: github.event_name != 'pull_request'
