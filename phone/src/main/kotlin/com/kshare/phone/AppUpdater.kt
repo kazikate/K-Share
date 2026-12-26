@@ -105,7 +105,7 @@ object UpdatePrefs {
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    fun isAutoCheckEnabled(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_AUTO_CHECK, true)
+    fun isAutoCheckEnabled(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_AUTO_CHECK, !BuildConfig.IS_FOSS)
 
     fun setAutoCheckEnabled(ctx: Context, enabled: Boolean) {
         prefs(ctx).edit().putBoolean(KEY_AUTO_CHECK, enabled).apply()
