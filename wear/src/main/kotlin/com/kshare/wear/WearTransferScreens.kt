@@ -134,7 +134,7 @@ internal fun PeersScreen(
 
     LaunchedEffect(searchKey) {
         timedOut = false
-        delay(10_000)
+        delay(20_000)
         if (latest.peers.isEmpty()) timedOut = true
     }
 
