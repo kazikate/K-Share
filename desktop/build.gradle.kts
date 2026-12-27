@@ -1,11 +1,14 @@
 import java.awt.BasicStroke
 import java.awt.Color
 import java.awt.GradientPaint
+import java.awt.Graphics2D
+import java.awt.Rectangle
 import java.awt.RenderingHints
 import java.awt.geom.Arc2D
 import java.awt.geom.Ellipse2D
 import java.awt.geom.Path2D
 import java.awt.image.BufferedImage
+import java.io.File
 import java.net.URI
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -50,7 +53,7 @@ val installerAssetsDir = layout.buildDirectory.dir("installer-assets")
 val jpackageResDir = layout.buildDirectory.dir("installer-assets/jpackage-res")
 val generatedIconFile = layout.buildDirectory.file("installer-assets/kshare.ico")
 
-fun drawKShareBadge(g: java.awt.Graphics2D, cx: Double, cy: Double, radius: Double, customLogo: BufferedImage?) {
+fun drawKShareBadge(g: Graphics2D, cx: Double, cy: Double, radius: Double, customLogo: BufferedImage?) {
     if (customLogo != null) {
         val size = (radius * 2.0).toInt().coerceAtLeast(1)
         val x = (cx - radius).toInt()
@@ -86,7 +89,7 @@ fun drawKShareBadge(g: java.awt.Graphics2D, cx: Double, cy: Double, radius: Doub
     g.fill(Ellipse2D.Double(cx - dotR, cy - dotR, dotR * 2.0, dotR * 2.0))
 }
 
-fun writeWindowsIco(outFile: java.io.File, customLogo: BufferedImage?) {
+fun writeWindowsIco(outFile: File, customLogo: BufferedImage?) {
     val sizes = listOf(16, 32, 48, 64, 256)
     val dibs = sizes.map { s ->
         val img = BufferedImage(s, s, BufferedImage.TYPE_INT_ARGB)
@@ -165,6 +168,7 @@ val generateInstallerAssets by tasks.registering {
     val resDir = jpackageResDir
     val customDir = layout.projectDirectory.dir("src/main/resources/installer")
 
+    inputs.dir(customDir).optional()
     outputs.dir(assetsDir)
 
     doLast {
@@ -199,7 +203,7 @@ val generateInstallerAssets by tasks.registering {
             g.paint = GradientPaint(0f, 0f, Color(0x1B, 0x13, 0x2B), 164f, 312f, Color(0x33, 0x22, 0x5A))
             g.fillRect(0, 0, 164, 312)
 
-            g.clip = java.awt.Rectangle(0, 0, 164, 312)
+            g.clip = Rectangle(0, 0, 164, 312)
             g.color = Color(0xD0, 0xBC, 0xFF, 28)
             g.stroke = BasicStroke(18f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
             g.draw(Ellipse2D.Double(-58.0, 188.0, 210.0, 210.0))
@@ -207,7 +211,7 @@ val generateInstallerAssets by tasks.registering {
             g.stroke = BasicStroke(8f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
             g.draw(Ellipse2D.Double(-18.0, 224.0, 130.0, 130.0))
 
-            drawKShareBadge(g, 82.0, 110.0, 44.0, customLogo)
+            drawKShareBadge(g, 82.0, 110.0, 44.0, null)
 
             g.clip = null
             g.color = Color(0xE6, 0xE0, 0xE9)
@@ -227,7 +231,7 @@ val generateInstallerAssets by tasks.registering {
 
             g.color = Color.WHITE
             g.fillRect(0, 0, 493, 58)
-            drawKShareBadge(g, 460.0, 29.0, 20.0, customLogo)
+            drawKShareBadge(g, 460.0, 29.0, 20.0, null)
             g.color = Color(0xE6, 0xE0, 0xE9)
             g.fillRect(0, 57, 493, 1)
             g.dispose()
@@ -243,10 +247,10 @@ val generateInstallerAssets by tasks.registering {
                 val escBanner = bannerBmp.absolutePath.replace("&", "&amp;")
                 val vars = buildString {
                     if (!raw.contains("WixUIDialogBmp")) {
-                        appendLine("    <WixVariable Id=\"WixUIDialogBmp\" Value=\"$escDialog\"/>")
+                        appendLine("    <WixVariable Id=""WixUIDialogBmp"" Value=""$escDialog""/>")
                     }
                     if (!raw.contains("WixUIBannerBmp")) {
-                        appendLine("    <WixVariable Id=\"WixUIBannerBmp\" Value=\"$escBanner\"/>")
+                        appendLine("    <WixVariable Id=""WixUIBannerBmp"" Value=""$escBanner""/>")
                     }
                 }
                 val patched = raw.replace("</Product>", "$vars  </Product>")
