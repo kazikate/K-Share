@@ -1,0 +1,447 @@
+package com.kshare.desktop.ui
+
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.kshare.desktop.Cookie9SidedShape
+import com.kshare.desktop.DesktopGlyph
+import com.kshare.desktop.LinearWavyProgressBar
+import com.kshare.desktop.PauseGlyph
+import com.kshare.desktop.QrCodeGlyph
+import com.kshare.desktop.net.DesktopListenEndpoint
+import com.kshare.desktop.net.DesktopStatsStore
+import com.kshare.desktop.net.ReceivedFile
+import com.kshare.desktop.net.ShareStage
+import com.kshare.desktop.net.ShareState
+import com.kshare.desktop.net.TransferItem
+import java.io.File
+
+@Composable
+internal fun ReceiveScreen(
+    state: ShareState,
+    deviceName: String,
+    endpoint: DesktopListenEndpoint?,
+    downloadDir: File,
+    savedFiles: List<ReceivedFile>,
+    badgeSpin: Float,
+    wavePhase: Float,
+    onRefresh: () -> Unit,
+    onOpenWebQr: () -> Unit,
+    onOpenFolder: () -> Unit,
+    onOpenFile: (File) -> Unit,
+    onTogglePause: () -> Unit,
+    onCancelTransfer: () -> Unit,
+    onCancelItem: (Long) -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val isTransferring = state.stage == ShareStage.Transferring
+
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(28.dp),
+            color = scheme.surfaceContainerLow,
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 18.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(20.dp),
+            ) {
+                Box(Modifier.size(94.dp), contentAlignment = Alignment.Center) {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                rotationZ = badgeSpin
+                                shape = Cookie9SidedShape
+                                clip = true
+                            }
+                            .background(scheme.primaryContainer),
+                    )
+                    DesktopGlyph(44.dp, scheme.onPrimaryContainer, scheme.primaryContainer)
+                }
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = when {
+                            isTransferring && state.paused -> "Transfer Paused"
+                            isTransferring -> "Receiving Files…"
+                            else -> "Ready to Receive"
+                        },
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = scheme.onSurface,
+                    )
+                    Text(
+                        text = "Visible as: $deviceName  •  ${endpoint?.let { "LAN ${it.ip}" } ?: "Waiting for LAN…"}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (isTransferring) {
+                        FilledTonalButton(
+                            onClick = onTogglePause,
+                            shape = CircleShape,
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = scheme.primaryContainer,
+                                contentColor = scheme.onPrimaryContainer,
+                            ),
+                            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
+                        ) {
+                            if (state.paused) {
+                                Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                            } else {
+                                PauseGlyph(16.dp, scheme.onPrimaryContainer)
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Text(if (state.paused) "Resume" else "Pause")
+                        }
+                        FilledTonalButton(
+                            onClick = onCancelTransfer,
+                            shape = CircleShape,
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = scheme.errorContainer,
+                                contentColor = scheme.onErrorContainer,
+                            ),
+                            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
+                        ) {
+                            Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Cancel")
+                        }
+                    } else {
+                        FilledTonalButton(
+                            onClick = onRefresh,
+                            shape = CircleShape,
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = scheme.secondaryContainer,
+                                contentColor = scheme.onSecondaryContainer,
+                            ),
+                            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
+                        ) {
+                            Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Refresh")
+                        }
+                        FilledTonalButton(
+                            onClick = onOpenWebQr,
+                            shape = CircleShape,
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = scheme.primaryContainer,
+                                contentColor = scheme.onPrimaryContainer,
+                            ),
+                            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
+                        ) {
+                            QrCodeGlyph(18.dp, scheme.onPrimaryContainer)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Web / Browser QR")
+                        }
+                        OutlinedButton(
+                            onClick = onOpenFolder,
+                            shape = CircleShape,
+                            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
+                        ) {
+                            Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Open Folder")
+                        }
+                    }
+                }
+            }
+        }
+
+        state.error?.let { err ->
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = scheme.errorContainer,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    text = err,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = scheme.onErrorContainer,
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
+                )
+            }
+        }
+
+        if (state.transfers.isNotEmpty()) {
+            val doneCount = state.transfers.count { it.finished }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Incoming Queue",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = scheme.primary,
+                )
+                Text(
+                    text = "$doneCount / ${state.transfers.size}",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = scheme.onSurfaceVariant,
+                )
+            }
+
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                items(state.transfers, key = { it.id }) { item ->
+                    IncomingTransferRow(
+                        item = item,
+                        badgeSpin = badgeSpin,
+                        wavePhase = wavePhase,
+                        onOpen = { item.file?.let(onOpenFile) },
+                        onCancel = { onCancelItem(item.id) },
+                    )
+                }
+            }
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Recently Received",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = scheme.primary,
+                )
+                Text(
+                    text = "${savedFiles.size} files in ${downloadDir.parentFile?.name ?: ""}/${downloadDir.name}".trimStart('/'),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant,
+                )
+            }
+
+            if (savedFiles.isEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(26.dp),
+                    color = scheme.surfaceContainerLow,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(24.dp)) {
+                        Text(
+                            text = "No received files yet.\nSend files from your Phone, Watch or TV on the same Wi-Fi / LAN.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = scheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                }
+            } else {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(2),
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    items(savedFiles, key = { it.file.absolutePath }) { file ->
+                        ReceivedFileCard(file = file, onOpen = { onOpenFile(file.file) })
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun IncomingTransferRow(
+    item: TransferItem,
+    badgeSpin: Float,
+    wavePhase: Float,
+    onOpen: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = scheme.surfaceContainerLow,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                FileTypeBadge(
+                    fileName = item.name,
+                    containerColor = if (item.finished) ExpressiveGreenContainer.copy(alpha = 0.45f) else scheme.primaryContainer,
+                    iconTint = if (item.finished) ExpressiveOnGreen else scheme.onPrimaryContainer,
+                    size = 42.dp,
+                )
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = item.name,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = scheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = if (item.finished) {
+                            "${DesktopStatsStore.formatBytes(item.total.coerceAtLeast(item.done))} · Completed"
+                        } else {
+                            "${DesktopStatsStore.formatBytes(item.done)} / ${DesktopStatsStore.formatBytes(item.total)} · %${(item.fraction * 100).toInt()}"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (item.finished) ExpressiveOnGreen.copy(alpha = 0.88f) else scheme.onSurfaceVariant,
+                    )
+                }
+
+                if (item.finished) {
+                    if (item.file != null) {
+                        FilledTonalButton(onClick = onOpen, shape = CircleShape) { Text("Open") }
+                    }
+                    ExpressiveCheckBadge(badgeSpin = badgeSpin)
+                } else {
+                    MaterialCancelIconButton(onClick = onCancel)
+                }
+            }
+            if (!item.finished) {
+                LinearWavyProgressBar(
+                    progress = item.fraction,
+                    wavePhase = wavePhase,
+                    activeColor = scheme.primary,
+                    trackColor = scheme.secondaryContainer,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReceivedFileCard(
+    file: ReceivedFile,
+    onOpen: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val hoverSource = remember { MutableInteractionSource() }
+    val hovered by hoverSource.collectIsHoveredAsState()
+
+    val cardBg by animateColorAsState(
+        targetValue = if (hovered) scheme.primaryContainer else scheme.surfaceContainerLow,
+        label = "recvCardBg",
+    )
+    val tint = if (hovered) scheme.onPrimaryContainer else scheme.onSurface
+
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = cardBg,
+        modifier = Modifier
+            .hoverable(hoverSource)
+            .clickable(onClick = onOpen),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            FileTypeBadge(
+                fileName = file.name,
+                containerColor = if (hovered) scheme.primary else scheme.surfaceContainerHigh,
+                iconTint = if (hovered) scheme.onPrimary else scheme.primary,
+            )
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = file.name,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = tint,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = DesktopStatsStore.formatBytes(file.size),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = tint.copy(alpha = 0.75f),
+                )
+            }
+
+            Surface(
+                shape = CircleShape,
+                color = if (hovered) scheme.primary else scheme.secondaryContainer,
+            ) {
+                Text(
+                    text = "Open",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (hovered) scheme.onPrimary else scheme.onSecondaryContainer,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                )
+            }
+        }
+    }
+}
