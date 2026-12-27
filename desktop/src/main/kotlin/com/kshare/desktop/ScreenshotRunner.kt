@@ -24,6 +24,7 @@ fun main(args: Array<String>) {
         ShotSpec("05_send_transferring.png") { DesktopPreviewHost(DesktopTab.Send, sendDemo = SendDemoState.Transferring) },
         ShotSpec("06_stats.png") { DesktopPreviewHost(DesktopTab.Stats) },
         ShotSpec("07_settings.png") { DesktopPreviewHost(DesktopTab.Settings) },
+        ShotSpec("08_nav_expanded.png") { DesktopPreviewHost(DesktopTab.Receive, forceNavExpanded = true) },
     )
 
     shots.forEach { spec ->
