@@ -13,8 +13,9 @@ import java.util.concurrent.Executors
 
 /**
  * Aktarım modundayken Wi-Fi'nin uykuya geçmesini engeller (Wear OS dahil).
- * Tüm sistem servisi / Binder IPC çağrıları tek bir arka plan iş parçacığında sıralı çalışır;
- * açılışta ana iş parçacığını (UI) asla bloklamaz.
+ * Bluetooth bağlıyken Wear OS'in Wi-Fi yongasını uyandırması için yüksek bant genişliği
+ * (TRANSPORT_WIFI + NOT_METERED + INTERNET) isteği açar; internetsiz yerel ağlar için
+ * ayrıca yalnızca TRANSPORT_WIFI isteği de tutar.
  */
 internal class WifiKeeper(
     private val ctx: Context,
@@ -26,8 +27,10 @@ internal class WifiKeeper(
     private var wifiLock: WifiManager.WifiLock? = null
     private var multicastLock: WifiManager.MulticastLock? = null
     private var wakeLock: PowerManager.WakeLock? = null
-    private var callback: ConnectivityManager.NetworkCallback? = null
+    private var highBwCallback: ConnectivityManager.NetworkCallback? = null
+    private var lanOnlyCallback: ConnectivityManager.NetworkCallback? = null
     private var started = false
+    @Volatile private var activeNetwork: Network? = null
     @Volatile private var lastIpv4: String? = null
 
     private val cm: ConnectivityManager?
@@ -41,10 +44,59 @@ internal class WifiKeeper(
         executor.execute { stopInternal() }
     }
 
+    private fun handleNetworkReady(network: Network, ipv4: String? = null) {
+        val changed = activeNetwork != network || (ipv4 != null && ipv4 != lastIpv4)
+        activeNetwork = network
+        if (ipv4 != null) lastIpv4 = ipv4
+        runCatching { cm?.bindProcessToNetwork(network) }
+        if (changed) {
+            onWifiNetwork?.invoke(network)
+        }
+    }
+
+    private fun handleNetworkLost(network: Network) {
+        if (activeNetwork != network) return
+        activeNetwork = null
+        lastIpv4 = null
+        runCatching { cm?.bindProcessToNetwork(null) }
+        onWifiNetwork?.invoke(null)
+    }
+
+    private fun newWifiCallback(): ConnectivityManager.NetworkCallback =
+        object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                val ipv4 = runCatching {
+                    cm?.getLinkProperties(network)?.linkAddresses
+                        ?.map { it.address }
+                        ?.filterIsInstance<Inet4Address>()
+                        ?.firstOrNull { !it.isLoopbackAddress }
+                        ?.hostAddress
+                }.getOrNull()
+                handleNetworkReady(network, ipv4)
+            }
+
+            override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
+                val ipv4 = linkProperties.linkAddresses
+                    .map { it.address }
+                    .filterIsInstance<Inet4Address>()
+                    .firstOrNull { !it.isLoopbackAddress }
+                    ?.hostAddress
+                if (ipv4 != null) {
+                    handleNetworkReady(network, ipv4)
+                }
+            }
+
+            override fun onLost(network: Network) {
+                handleNetworkLost(network)
+            }
+        }
+
     private fun startInternal() {
         if (started) return
         started = true
+        activeNetwork = null
         lastIpv4 = null
+
         val wm = ctx.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
         try {
             wifiLock = wm?.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "kshare:wifi")?.apply {
@@ -68,37 +120,29 @@ internal class WifiKeeper(
             }
         } catch (_: Exception) {
         }
+
+        // 1) Wear OS'te Bluetooth bağlıyken Wi-Fi radyosunu uyandıran yüksek bant genişliği isteği
         try {
-            val request = NetworkRequest.Builder()
+            val highBwRequest = NetworkRequest.Builder()
                 .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
                 .build()
-            val cb = object : ConnectivityManager.NetworkCallback() {
-                override fun onAvailable(network: Network) {
-                    runCatching { cm?.bindProcessToNetwork(network) }
-                    onWifiNetwork?.invoke(network)
-                }
+            val cb = newWifiCallback()
+            highBwCallback = cb
+            cm?.requestNetwork(highBwRequest, cb)
+        } catch (_: Exception) {
+        }
 
-                override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
-                    val ipv4 = linkProperties.linkAddresses
-                        .map { it.address }
-                        .filterIsInstance<Inet4Address>()
-                        .firstOrNull { !it.isLoopbackAddress }
-                        ?.hostAddress
-                    if (ipv4 != null && ipv4 != lastIpv4) {
-                        lastIpv4 = ipv4
-                        runCatching { cm?.bindProcessToNetwork(network) }
-                        onWifiNetwork?.invoke(network)
-                    }
-                }
-
-                override fun onLost(network: Network) {
-                    lastIpv4 = null
-                    runCatching { cm?.bindProcessToNetwork(null) }
-                    onWifiNetwork?.invoke(null)
-                }
-            }
-            callback = cb
-            cm?.requestNetwork(request, cb)
+        // 2) İnternet bağlantısı olmayan yerel ağlar (offline LAN) için yedek Wi-Fi isteği
+        try {
+            val lanOnlyRequest = NetworkRequest.Builder()
+                .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .build()
+            val cb = newWifiCallback()
+            lanOnlyCallback = cb
+            cm?.requestNetwork(lanOnlyRequest, cb)
         } catch (_: Exception) {
         }
     }
@@ -106,6 +150,7 @@ internal class WifiKeeper(
     private fun stopInternal() {
         if (!started) return
         started = false
+        activeNetwork = null
         lastIpv4 = null
         try { wifiLock?.takeIf { it.isHeld }?.release() } catch (_: Exception) {}
         wifiLock = null
@@ -114,8 +159,10 @@ internal class WifiKeeper(
         try { wakeLock?.takeIf { it.isHeld }?.release() } catch (_: Exception) {}
         wakeLock = null
         try { cm?.bindProcessToNetwork(null) } catch (_: Exception) {}
-        try { callback?.let { cm?.unregisterNetworkCallback(it) } } catch (_: Exception) {}
-        callback = null
+        try { highBwCallback?.let { cm?.unregisterNetworkCallback(it) } } catch (_: Exception) {}
+        highBwCallback = null
+        try { lanOnlyCallback?.let { cm?.unregisterNetworkCallback(it) } } catch (_: Exception) {}
+        lanOnlyCallback = null
         onWifiNetwork?.invoke(null)
     }
 }
