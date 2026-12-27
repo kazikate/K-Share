@@ -1,3 +1,4 @@
+import org.gradle.jvm.tasks.Jar
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 
 plugins {
@@ -10,8 +11,15 @@ kotlin {
     jvmToolchain(17)
 }
 
+val desktopTarget = providers.gradleProperty("desktopTarget").orNull
+
 dependencies {
-    implementation(compose.desktop.currentOs)
+    implementation(
+        when (desktopTarget) {
+            "linux-arm64" -> compose.desktop.linux_arm64
+            else -> compose.desktop.currentOs
+        },
+    )
     implementation(compose.material3)
     implementation(compose.materialIconsExtended)
     implementation(compose.ui)
@@ -45,6 +53,21 @@ compose.desktop {
             }
         }
     }
+}
+
+tasks.register<Jar>("packageArm64Jar") {
+    group = "distribution"
+    archiveFileName.set("K-Share-Linux-ARM64.jar")
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    manifest { attributes["Main-Class"] = "com.kshare.desktop.MainKt" }
+    from(sourceSets["main"].output)
+    dependsOn(configurations.runtimeClasspath)
+    from({
+        configurations.runtimeClasspath.get()
+            .filter { it.name.endsWith(".jar") }
+            .map { zipTree(it) }
+    })
+    exclude("META-INF/*.SF", "META-INF/*.DSA", "META-INF/*.RSA")
 }
 
 tasks.register<JavaExec>("captureScreenshots") {
