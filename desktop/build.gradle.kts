@@ -25,6 +25,7 @@ dependencies {
     implementation(compose.ui)
     implementation(compose.foundation)
     implementation(libs.graphics.shapes)
+    implementation("com.google.zxing:core:3.5.3")
 }
 
 compose.desktop {
