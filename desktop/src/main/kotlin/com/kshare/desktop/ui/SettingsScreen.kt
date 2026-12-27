@@ -1,11 +1,17 @@
 package com.kshare.desktop.ui
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
@@ -122,153 +128,35 @@ internal fun SettingsScreen(
             }
         }
 
-        Column(
+        AnimatedContent(
+            targetState = activeTab,
+            transitionSpec = {
+                val dir = if (targetState.ordinal >= initialState.ordinal) 1 else -1
+                (slideInVertically(
+                    animationSpec = tween(durationMillis = 250, easing = FastOutSlowInEasing),
+                    initialOffsetY = { (it * 0.08f * dir).toInt() },
+                ) + fadeIn(tween(durationMillis = 210, easing = FastOutSlowInEasing))) togetherWith
+                    (slideOutVertically(
+                        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                        targetOffsetY = { (-it * 0.05f * dir).toInt() },
+                    ) + fadeOut(tween(durationMillis = 140)))
+            },
             modifier = Modifier
                 .weight(1f)
-                .fillMaxHeight()
-                .verticalScroll(rememberScrollState())
-                .padding(vertical = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(3.dp),
-        ) {
-            when (activeTab) {
-                DesktopSettingsTab.Appearance -> {
-                    Surface(
-                        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp, bottomStart = 6.dp, bottomEnd = 6.dp),
-                        color = scheme.surfaceContainerLow,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            Text(
-                                text = "Theme",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = scheme.onSurface,
-                            )
-                            DesktopExpressiveThemePicker(
-                                labels = listOf("System", "Light", "Dark"),
-                                selectedIndex = settingsState.themeMode,
-                                onSelect = onThemeModeChange,
-                            )
-                        }
-                    }
-                    DesktopStackToggleRow(
-                        pos = SegmentPos.Bottom,
-                        title = "AMOLED Black",
-                        subtitle = "Use pure black background in dark theme",
-                        checked = settingsState.amoledBlack,
-                        onToggle = { onAmoledBlackChange(!settingsState.amoledBlack) },
-                    )
-                }
-
-                DesktopSettingsTab.Transfer -> {
-                    DesktopStackToggleRow(
-                        pos = SegmentPos.Top,
-                        title = "Parallel LAN transfers",
-                        subtitle = "Maximum Wi-Fi / Ethernet speed with 3 TCP streams",
-                        checked = settingsState.parallelEnabled,
-                        onToggle = { onParallelChange(!settingsState.parallelEnabled) },
-                    )
-                    DesktopStackToggleRow(
-                        pos = SegmentPos.Middle,
-                        title = "Keep running in System Tray",
-                        subtitle = "Stay discoverable on LAN when the window is closed",
-                        checked = settingsState.minimizeToTray,
-                        onToggle = { onMinimizeToTrayChange(!settingsState.minimizeToTray) },
-                    )
-                    DesktopStackToggleRow(
-                        pos = SegmentPos.Middle,
-                        title = "Transfer Statistics",
-                        subtitle = "Track data volume, speed & success rate",
-                        checked = settingsState.statsEnabled,
-                        onToggle = { onStatsEnabledChange(!settingsState.statsEnabled) },
-                    )
-                    DesktopStackActionRow(
-                        pos = SegmentPos.Bottom,
-                        title = "Download Folder",
-                        subtitle = settingsState.downloadDir.absolutePath,
-                        icon = Icons.Rounded.FolderOpen,
-                        onClick = onPickDownloadFolder,
-                    )
-                }
-
-                DesktopSettingsTab.Security -> {
-                    DesktopStackToggleRow(
-                        pos = SegmentPos.Top,
-                        title = "Auto-accept incoming transfers",
-                        subtitle = "Accept files from paired devices without asking",
-                        checked = settingsState.autoAccept,
-                        onToggle = { onAutoAcceptChange(!settingsState.autoAccept) },
-                    )
-                    Surface(
-                        shape = RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomStart = 24.dp, bottomEnd = 24.dp),
-                        color = scheme.surfaceContainerLow,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Text(
-                                text = "Trusted Devices",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = scheme.onSurface,
-                            )
-                            if (settingsState.trustedPeers.isEmpty()) {
-                                Text(
-                                    text = "No trusted devices yet.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = scheme.onSurfaceVariant,
-                                )
-                            } else {
-                                settingsState.trustedPeers.forEach { peer ->
-                                    val shortId = peer.deviceId.substringAfter(':', peer.deviceId).takeLast(4)
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                    ) {
-                                        Text(
-                                            text = "${peer.name} · $shortId",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = scheme.onSurface,
-                                        )
-                                        FilledTonalButton(
-                                            onClick = { onRemoveTrustedPeer(peer.deviceId) },
-                                            shape = CircleShape,
-                                            colors = ButtonDefaults.filledTonalButtonColors(
-                                                containerColor = scheme.errorContainer,
-                                                contentColor = scheme.onErrorContainer,
-                                            ),
-                                        ) {
-                                            Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
-                                            Spacer(Modifier.width(6.dp))
-                                            Text("Remove")
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                DesktopSettingsTab.Identity -> {
-                    DesktopStackActionRow(
-                        pos = if (editingName) SegmentPos.Top else SegmentPos.Single,
-                        title = "Device Name",
-                        subtitle = settingsState.deviceName,
-                        icon = Icons.Filled.Edit,
-                        onClick = {
-                            nameDraft = settingsState.deviceName
-                            editingName = !editingName
-                        },
-                    )
-                    if (editingName) {
+                .fillMaxHeight(),
+            label = "settingsTabTransition",
+        ) { currentTab ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                when (currentTab) {
+                    DesktopSettingsTab.Appearance -> {
                         Surface(
-                            shape = RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomStart = 24.dp, bottomEnd = 24.dp),
+                            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp, bottomStart = 6.dp, bottomEnd = 6.dp),
                             color = scheme.surfaceContainerLow,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
@@ -276,59 +164,195 @@ internal fun SettingsScreen(
                                 modifier = Modifier.padding(16.dp),
                                 verticalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                OutlinedTextField(
-                                    value = nameDraft,
-                                    onValueChange = { nameDraft = it.take(32) },
-                                    singleLine = true,
-                                    label = { Text("Visible name on LAN") },
-                                    shape = RoundedCornerShape(18.dp),
-                                    modifier = Modifier.fillMaxWidth(),
+                                Text(
+                                    text = "Theme",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = scheme.onSurface,
                                 )
-                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    FilledTonalButton(
-                                        onClick = {
-                                            onResetDeviceName()
-                                            editingName = false
-                                        },
-                                        shape = CircleShape,
-                                    ) {
-                                        Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text("Reset")
-                                    }
-                                    FilledTonalButton(
-                                        onClick = { editingName = false },
-                                        shape = CircleShape,
-                                    ) {
-                                        Text("Cancel")
-                                    }
-                                    Button(
-                                        onClick = {
-                                            onUpdateDeviceName(nameDraft)
-                                            editingName = false
-                                        },
-                                        shape = CircleShape,
-                                    ) {
-                                        Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text("Save")
+                                DesktopExpressiveThemePicker(
+                                    labels = listOf("System", "Light", "Dark"),
+                                    selectedIndex = settingsState.themeMode,
+                                    onSelect = onThemeModeChange,
+                                )
+                            }
+                        }
+                        DesktopStackToggleRow(
+                            pos = SegmentPos.Bottom,
+                            title = "AMOLED Black",
+                            subtitle = "Use pure black background in dark theme",
+                            checked = settingsState.amoledBlack,
+                            onToggle = { onAmoledBlackChange(!settingsState.amoledBlack) },
+                        )
+                    }
+
+                    DesktopSettingsTab.Transfer -> {
+                        DesktopStackToggleRow(
+                            pos = SegmentPos.Top,
+                            title = "Parallel LAN transfers",
+                            subtitle = "Maximum Wi-Fi / Ethernet speed with 3 TCP streams",
+                            checked = settingsState.parallelEnabled,
+                            onToggle = { onParallelChange(!settingsState.parallelEnabled) },
+                        )
+                        DesktopStackToggleRow(
+                            pos = SegmentPos.Middle,
+                            title = "Keep running in System Tray",
+                            subtitle = "Stay discoverable on LAN when the window is closed",
+                            checked = settingsState.minimizeToTray,
+                            onToggle = { onMinimizeToTrayChange(!settingsState.minimizeToTray) },
+                        )
+                        DesktopStackToggleRow(
+                            pos = SegmentPos.Middle,
+                            title = "Transfer Statistics",
+                            subtitle = "Track data volume, speed & success rate",
+                            checked = settingsState.statsEnabled,
+                            onToggle = { onStatsEnabledChange(!settingsState.statsEnabled) },
+                        )
+                        DesktopStackActionRow(
+                            pos = SegmentPos.Bottom,
+                            title = "Download Folder",
+                            subtitle = settingsState.downloadDir.absolutePath,
+                            icon = Icons.Rounded.FolderOpen,
+                            onClick = onPickDownloadFolder,
+                        )
+                    }
+
+                    DesktopSettingsTab.Security -> {
+                        DesktopStackToggleRow(
+                            pos = SegmentPos.Top,
+                            title = "Auto-accept incoming transfers",
+                            subtitle = "Accept files from paired devices without asking",
+                            checked = settingsState.autoAccept,
+                            onToggle = { onAutoAcceptChange(!settingsState.autoAccept) },
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomStart = 24.dp, bottomEnd = 24.dp),
+                            color = scheme.surfaceContainerLow,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Text(
+                                    text = "Trusted Devices",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = scheme.onSurface,
+                                )
+                                if (settingsState.trustedPeers.isEmpty()) {
+                                    Text(
+                                        text = "No trusted devices yet.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = scheme.onSurfaceVariant,
+                                    )
+                                } else {
+                                    settingsState.trustedPeers.forEach { peer ->
+                                        val shortId = peer.deviceId.substringAfter(':', peer.deviceId).takeLast(4)
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                        ) {
+                                            Text(
+                                                text = "${peer.name} · $shortId",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = scheme.onSurface,
+                                            )
+                                            FilledTonalButton(
+                                                onClick = { onRemoveTrustedPeer(peer.deviceId) },
+                                                shape = CircleShape,
+                                                colors = ButtonDefaults.filledTonalButtonColors(
+                                                    containerColor = scheme.errorContainer,
+                                                    contentColor = scheme.onErrorContainer,
+                                                ),
+                                            ) {
+                                                Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(6.dp))
+                                                Text("Remove")
+                                            }
+                                        }
                                     }
                                 }
                             }
                         }
                     }
-                }
 
-                DesktopSettingsTab.Updates -> {
-                    DesktopAboutHeroCard(badgeSpin = badgeSpin)
-                    Spacer(Modifier.height(6.dp))
-                    DesktopStackToggleRow(
-                        pos = SegmentPos.Single,
-                        title = "Automatic Update Checks",
-                        subtitle = "Check once a day for new K-Share Desktop releases",
-                        checked = settingsState.autoUpdate,
-                        onToggle = { onAutoUpdateChange(!settingsState.autoUpdate) },
-                    )
+                    DesktopSettingsTab.Identity -> {
+                        DesktopStackActionRow(
+                            pos = if (editingName) SegmentPos.Top else SegmentPos.Single,
+                            title = "Device Name",
+                            subtitle = settingsState.deviceName,
+                            icon = Icons.Filled.Edit,
+                            onClick = {
+                                nameDraft = settingsState.deviceName
+                                editingName = !editingName
+                            },
+                        )
+                        if (editingName) {
+                            Surface(
+                                shape = RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomStart = 24.dp, bottomEnd = 24.dp),
+                                color = scheme.surfaceContainerLow,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    OutlinedTextField(
+                                        value = nameDraft,
+                                        onValueChange = { nameDraft = it.take(32) },
+                                        singleLine = true,
+                                        label = { Text("Visible name on LAN") },
+                                        shape = RoundedCornerShape(18.dp),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        FilledTonalButton(
+                                            onClick = {
+                                                onResetDeviceName()
+                                                editingName = false
+                                            },
+                                            shape = CircleShape,
+                                        ) {
+                                            Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("Reset")
+                                        }
+                                        FilledTonalButton(
+                                            onClick = { editingName = false },
+                                            shape = CircleShape,
+                                        ) {
+                                            Text("Cancel")
+                                        }
+                                        Button(
+                                            onClick = {
+                                                onUpdateDeviceName(nameDraft)
+                                                editingName = false
+                                            },
+                                            shape = CircleShape,
+                                        ) {
+                                            Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("Save")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    DesktopSettingsTab.Updates -> {
+                        DesktopAboutHeroCard(badgeSpin = badgeSpin)
+                        Spacer(Modifier.height(6.dp))
+                        DesktopStackToggleRow(
+                            pos = SegmentPos.Single,
+                            title = "Automatic Update Checks",
+                            subtitle = "Check once a day for new K-Share Desktop releases",
+                            checked = settingsState.autoUpdate,
+                            onToggle = { onAutoUpdateChange(!settingsState.autoUpdate) },
+                        )
+                    }
                 }
             }
         }
