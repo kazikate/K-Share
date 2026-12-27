@@ -59,6 +59,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -885,13 +886,15 @@ private fun DesktopPeerCard(
         label = "peerGlyphTint",
     )
     val textTint = if (highlighted) scheme.onPrimaryContainer else scheme.onSurface
+    val cardShape = RoundedCornerShape(22.dp)
 
     Surface(
         modifier = Modifier
             .fillMaxHeight()
+            .clip(cardShape)
             .hoverable(hoverSource)
             .clickable(onClick = onClick),
-        shape = RoundedCornerShape(22.dp),
+        shape = cardShape,
         color = cardBg,
         border = if (selected) BorderStroke(1.5.dp, scheme.primary) else null,
     ) {
