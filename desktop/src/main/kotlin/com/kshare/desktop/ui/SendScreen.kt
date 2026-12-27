@@ -32,8 +32,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -69,7 +70,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.kshare.desktop.CircularWavyProgressRing
 import com.kshare.desktop.Cookie9SidedShape
 import com.kshare.desktop.ExpressiveLoader
 import com.kshare.desktop.LinearWavyProgressBar
@@ -93,7 +93,7 @@ internal fun SendScreen(
     scanningOverlay: Boolean,
     badgeSpin: Float,
     wavePhase: Float,
-    ringRotation: Float,
+    @Suppress("UNUSED_PARAMETER") ringRotation: Float,
     onPickFiles: () -> Unit,
     onPasteClipboard: () -> Unit,
     onOpenWebQr: () -> Unit,
@@ -426,11 +426,22 @@ private fun SendFilesSelectedPane(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            items(files, key = { it.absolutePath }) { file ->
+            itemsIndexed(
+                items = files,
+                key = { _, file -> file.absolutePath },
+                span = { index, _ ->
+                    val isOddLast = files.size % 2 == 1 && index == files.lastIndex
+                    GridItemSpan(if (isOddLast) 2 else 1)
+                },
+            ) { _, file ->
                 Surface(
                     shape = RoundedCornerShape(20.dp),
                     color = scheme.surfaceContainerHigh,
-                    modifier = Modifier.animateItem(),
+                    modifier = Modifier.animateItem(
+                        fadeInSpec = tween(200),
+                        fadeOutSpec = tween(150),
+                        placementSpec = null,
+                    ),
                 ) {
                     Row(
                         modifier = Modifier
@@ -587,19 +598,18 @@ private fun SendTransferringPane(
                 if (isDone) {
                     ExpressiveCheckBadge(badgeSpin = badgeSpin, size = 136.dp)
                 } else {
-                    Box(modifier = Modifier.size(172.dp), contentAlignment = Alignment.Center) {
-                        CircularWavyProgressRing(
+                    Box(modifier = Modifier.size(176.dp), contentAlignment = Alignment.Center) {
+                        ExpressiveDeterminateWavyRing(
                             progress = overall,
                             wavePhase = wavePhase,
-                            rotationDeg = 0f,
                             activeColor = scheme.primary,
                             trackColor = scheme.secondaryContainer,
                             strokeWidth = 6.dp,
-                            modifier = Modifier.size(168.dp),
+                            modifier = Modifier.size(172.dp),
                         )
                         PeerCookieBadge(
                             type = peerType,
-                            size = 118.dp,
+                            size = 114.dp,
                             badgeSpin = badgeSpin,
                             badgeBg = scheme.primaryContainer,
                             glyphTint = scheme.onPrimaryContainer,
@@ -711,7 +721,11 @@ private fun SendTransferringPane(
                         badgeSpin = badgeSpin,
                         wavePhase = wavePhase,
                         onCancel = { onCancelItem(item.id) },
-                        modifier = Modifier.animateItem(),
+                        modifier = Modifier.animateItem(
+                            fadeInSpec = tween(200),
+                            fadeOutSpec = tween(150),
+                            placementSpec = null,
+                        ),
                     )
                 }
             }
@@ -850,7 +864,11 @@ private fun NearbyDevicesBottomBar(
                             selected = peer.deviceId == selectedPeerId,
                             badgeSpin = badgeSpin,
                             onClick = { onSelectPeer(peer) },
-                            modifier = Modifier.animateItem(),
+                            modifier = Modifier.animateItem(
+                                fadeInSpec = tween(220),
+                                fadeOutSpec = tween(160),
+                                placementSpec = null,
+                            ),
                         )
                     }
                 }
