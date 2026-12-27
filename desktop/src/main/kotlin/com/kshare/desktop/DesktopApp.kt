@@ -3,6 +3,7 @@ package com.kshare.desktop
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -51,7 +52,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -75,7 +75,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -85,6 +84,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -103,7 +103,6 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -120,8 +119,17 @@ enum class DesktopTab(val label: String) {
 enum class SendDemoState {
     Empty,
     FilesSelected,
+    Scanning,
     Connecting,
     Transferring,
+}
+
+enum class DesktopSettingsTab(val label: String, val icon: ImageVector) {
+    Appearance("Appearance", Icons.Filled.Star),
+    Transfer("Transfer", Icons.Filled.Settings),
+    Security("Security", Icons.Filled.Lock),
+    Identity("Device Identity", Icons.Filled.Edit),
+    Updates("Updates & About", Icons.Filled.Info),
 }
 
 enum class DeviceKind { Phone, Watch, Tv }
@@ -141,14 +149,6 @@ data class DemoFile(
     val progress: Float = 1f,
 )
 
-private enum class DesktopSettingsTab(val label: String, val icon: ImageVector) {
-    Appearance("Appearance", Icons.Filled.Star),
-    Transfer("Transfer", Icons.Filled.Settings),
-    Security("Security", Icons.Filled.Lock),
-    Identity("Device Identity", Icons.Filled.Edit),
-    Updates("Updates & About", Icons.Filled.Info),
-}
-
 private enum class SegmentPos { Single, Top, Middle, Bottom }
 
 private val KShareAmoledDarkScheme = darkColorScheme().copy(
@@ -156,6 +156,9 @@ private val KShareAmoledDarkScheme = darkColorScheme().copy(
     surface = Color.Black,
     surfaceDim = Color.Black,
 )
+
+private val ExpressiveGreenContainer = Color(0xFF0B5128)
+private val ExpressiveOnGreen = Color(0xFFB7F5C0)
 
 private val samplePeers = listOf(
     DemoPeer("watch7", "Kazikate's Watch7", "Wear OS", DeviceKind.Watch),
@@ -183,6 +186,7 @@ private val sampleSelectedFiles = listOf(
 fun DesktopPreviewHost(
     initialTab: DesktopTab = DesktopTab.Receive,
     sendDemo: SendDemoState = SendDemoState.Empty,
+    initialSettingsTab: DesktopSettingsTab = DesktopSettingsTab.Appearance,
     droppedFileNames: List<String> = emptyList(),
     forceNavExpanded: Boolean = false,
 ) {
@@ -190,6 +194,7 @@ fun DesktopPreviewHost(
         KShareDesktopApp(
             initialTab = initialTab,
             initialSendState = if (droppedFileNames.isNotEmpty()) SendDemoState.FilesSelected else sendDemo,
+            initialSettingsTab = initialSettingsTab,
             droppedFileNames = droppedFileNames,
             forceNavExpanded = forceNavExpanded,
         )
@@ -200,6 +205,7 @@ fun DesktopPreviewHost(
 fun KShareDesktopApp(
     initialTab: DesktopTab = DesktopTab.Receive,
     initialSendState: SendDemoState = SendDemoState.Empty,
+    initialSettingsTab: DesktopSettingsTab = DesktopSettingsTab.Appearance,
     droppedFileNames: List<String> = emptyList(),
     forceNavExpanded: Boolean = false,
 ) {
@@ -282,7 +288,10 @@ fun KShareDesktopApp(
                         onChangeState = { sendState = it },
                     )
                     DesktopTab.Stats -> StatsScreen()
-                    DesktopTab.Settings -> SettingsScreen(badgeSpin = badgeSpin)
+                    DesktopTab.Settings -> SettingsScreen(
+                        initialTab = initialSettingsTab,
+                        badgeSpin = badgeSpin,
+                    )
                 }
             }
         }
@@ -688,6 +697,7 @@ private fun SendScreen(
             ) { stage ->
                 when (stage) {
                     SendDemoState.Empty -> SendEmptyDropZone(
+                        badgeSpin = badgeSpin,
                         onPickFiles = { onChangeState(SendDemoState.FilesSelected) },
                     )
                     SendDemoState.FilesSelected -> SendFilesSelectedPane(
@@ -695,6 +705,11 @@ private fun SendScreen(
                         selectedPeer = selectedPeer,
                         onClear = { onChangeState(SendDemoState.Empty) },
                         onSend = { onChangeState(SendDemoState.Connecting) },
+                    )
+                    SendDemoState.Scanning -> SendScanningPane(
+                        wavePhase = wavePhase,
+                        ringRotation = ringRotation,
+                        onStop = { onChangeState(SendDemoState.Empty) },
                     )
                     SendDemoState.Connecting,
                     SendDemoState.Transferring,
@@ -716,7 +731,15 @@ private fun SendScreen(
         NearbyDevicesBottomBar(
             peers = samplePeers,
             selectedPeer = selectedPeer,
+            scanning = sendState == SendDemoState.Scanning,
             badgeSpin = badgeSpin,
+            wavePhase = wavePhase,
+            ringRotation = ringRotation,
+            onScanToggle = {
+                onChangeState(
+                    if (sendState == SendDemoState.Scanning) SendDemoState.Empty else SendDemoState.Scanning,
+                )
+            },
             onSelectPeer = onSelectPeer,
         )
     }
@@ -724,6 +747,7 @@ private fun SendScreen(
 
 @Composable
 private fun SendEmptyDropZone(
+    badgeSpin: Float,
     onPickFiles: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -749,23 +773,27 @@ private fun SendEmptyDropZone(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .size(72.dp)
-                    .clip(CircleShape)
-                    .background(scheme.primaryContainer),
-                contentAlignment = Alignment.Center,
-            ) {
+            Box(Modifier.size(86.dp), contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            rotationZ = badgeSpin
+                            shape = Cookie9SidedShape
+                            clip = true
+                        }
+                        .background(scheme.primaryContainer),
+                )
                 Icon(
                     imageVector = Icons.Rounded.CloudUpload,
                     contentDescription = null,
                     tint = scheme.onPrimaryContainer,
-                    modifier = Modifier.size(34.dp),
+                    modifier = Modifier.size(36.dp),
                 )
             }
 
             Text(
-                text = "Drag and drop files here",
+                text = "Drag & Drop files here",
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
                 color = scheme.onSurface,
@@ -814,6 +842,58 @@ private fun SendEmptyDropZone(
                     Spacer(Modifier.width(8.dp))
                     Text("Web QR")
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SendScanningPane(
+    wavePhase: Float,
+    ringRotation: Float,
+    onStop: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(24.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            MorphingLoadingIndicator(
+                color = scheme.primary,
+                containerColor = scheme.primaryContainer,
+                phase = wavePhase,
+                rotationDeg = ringRotation,
+                modifier = Modifier.size(152.dp),
+            )
+            Text(
+                text = "Searching devices…",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                color = scheme.onSurface,
+            )
+            Text(
+                text = "Listening for K-Share peers on local network (LAN / Ethernet)",
+                style = MaterialTheme.typography.bodyMedium,
+                color = scheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(4.dp))
+            FilledTonalButton(
+                onClick = onStop,
+                shape = CircleShape,
+                colors = ButtonDefaults.filledTonalButtonColors(
+                    containerColor = scheme.secondaryContainer,
+                    contentColor = scheme.onSecondaryContainer,
+                ),
+            ) {
+                Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Stop Scanning")
             }
         }
     }
@@ -928,13 +1008,7 @@ private fun SendFilesSelectedPane(
                                 color = scheme.onSurfaceVariant,
                             )
                         }
-                        IconButton(onClick = {}) {
-                            Icon(
-                                imageVector = Icons.Filled.Close,
-                                contentDescription = "Remove",
-                                tint = scheme.onSurfaceVariant,
-                            )
-                        }
+                        MaterialCancelIconButton(onClick = {})
                     }
                 }
             }
@@ -979,7 +1053,7 @@ private fun SendActiveTransferPane(
                         wavePhase = wavePhase,
                         rotationDeg = ringRotation,
                         activeColor = scheme.primary,
-                        trackColor = scheme.surfaceContainerHighest,
+                        trackColor = scheme.secondaryContainer,
                         strokeWidth = 6.dp,
                         modifier = Modifier.size(192.dp),
                     )
@@ -1078,7 +1152,7 @@ private fun SendActiveTransferPane(
                             wavePhase = wavePhase,
                             rotationDeg = 0f,
                             activeColor = scheme.primary,
-                            trackColor = scheme.surfaceContainerHighest,
+                            trackColor = scheme.secondaryContainer,
                             strokeWidth = 6.dp,
                             modifier = Modifier.size(168.dp),
                         )
@@ -1193,15 +1267,10 @@ private fun SendActiveTransferPane(
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 ) {
                                     if (finished) {
-                                        Icon(
-                                            imageVector = Icons.Filled.CheckCircle,
-                                            contentDescription = "Done",
-                                            tint = scheme.primary,
-                                            modifier = Modifier.size(20.dp),
-                                        )
+                                        ExpressiveCheckBadge(badgeSpin = badgeSpin)
                                     }
                                     Column(Modifier.weight(1f)) {
                                         Text(
@@ -1215,8 +1284,11 @@ private fun SendActiveTransferPane(
                                         Text(
                                             text = if (finished) "${file.size} · Completed" else "${file.size} · %${(file.progress * 100).toInt()}",
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = scheme.onSurfaceVariant,
+                                            color = if (finished) ExpressiveOnGreen.copy(alpha = 0.85f) else scheme.onSurfaceVariant,
                                         )
+                                    }
+                                    if (!finished) {
+                                        MaterialCancelIconButton(onClick = {})
                                     }
                                 }
                                 if (!finished) {
@@ -1224,7 +1296,7 @@ private fun SendActiveTransferPane(
                                         progress = file.progress,
                                         wavePhase = wavePhase,
                                         activeColor = scheme.primary,
-                                        trackColor = scheme.surfaceContainerHighest,
+                                        trackColor = scheme.secondaryContainer,
                                     )
                                 }
                             }
@@ -1237,10 +1309,83 @@ private fun SendActiveTransferPane(
 }
 
 @Composable
+private fun ExpressiveCheckBadge(badgeSpin: Float) {
+    val pop = remember { Animatable(0.7f) }
+    LaunchedEffect(Unit) {
+        pop.animateTo(1.12f, spring(dampingRatio = 0.42f, stiffness = 520f))
+        pop.animateTo(1f, spring(dampingRatio = 0.5f, stiffness = 420f))
+    }
+    Box(
+        modifier = Modifier
+            .size(38.dp)
+            .graphicsLayer {
+                scaleX = pop.value
+                scaleY = pop.value
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    rotationZ = badgeSpin
+                    shape = Cookie9SidedShape
+                    clip = true
+                }
+                .background(ExpressiveGreenContainer),
+        )
+        Icon(
+            imageVector = Icons.Filled.Check,
+            contentDescription = "Completed",
+            tint = ExpressiveOnGreen,
+            modifier = Modifier.size(20.dp),
+        )
+    }
+}
+
+@Composable
+private fun MaterialCancelIconButton(onClick: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    val hoverSource = remember { MutableInteractionSource() }
+    val hovered by hoverSource.collectIsHoveredAsState()
+
+    val bg by animateColorAsState(
+        targetValue = if (hovered) scheme.error else scheme.errorContainer,
+        label = "cancelBtnBg",
+    )
+    val fg by animateColorAsState(
+        targetValue = if (hovered) scheme.onError else scheme.onErrorContainer,
+        label = "cancelBtnFg",
+    )
+
+    Surface(
+        shape = CircleShape,
+        color = bg,
+        modifier = Modifier
+            .size(36.dp)
+            .hoverable(hoverSource)
+            .clickable(onClick = onClick),
+    ) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = Icons.Filled.Close,
+                contentDescription = "Remove",
+                tint = fg,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+    }
+}
+
+@Composable
 private fun NearbyDevicesBottomBar(
     peers: List<DemoPeer>,
     selectedPeer: DemoPeer,
+    scanning: Boolean,
     badgeSpin: Float,
+    wavePhase: Float,
+    ringRotation: Float,
+    onScanToggle: () -> Unit,
     onSelectPeer: (DemoPeer) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -1260,18 +1405,28 @@ private fun NearbyDevicesBottomBar(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             FilledTonalButton(
-                onClick = {},
+                onClick = onScanToggle,
                 modifier = Modifier.fillMaxHeight(),
                 shape = RoundedCornerShape(20.dp),
                 colors = ButtonDefaults.filledTonalButtonColors(
-                    containerColor = scheme.secondaryContainer,
-                    contentColor = scheme.onSecondaryContainer,
+                    containerColor = if (scanning) scheme.primaryContainer else scheme.secondaryContainer,
+                    contentColor = if (scanning) scheme.onPrimaryContainer else scheme.onSecondaryContainer,
                 ),
                 contentPadding = PaddingValues(horizontal = 18.dp),
             ) {
-                Icon(Icons.Rounded.Wifi, contentDescription = null, modifier = Modifier.size(20.dp))
+                if (scanning) {
+                    MorphingLoadingIndicator(
+                        color = scheme.primary,
+                        containerColor = scheme.primary.copy(alpha = 0.18f),
+                        phase = wavePhase,
+                        rotationDeg = ringRotation,
+                        modifier = Modifier.size(26.dp),
+                    )
+                } else {
+                    Icon(Icons.Rounded.Wifi, contentDescription = null, modifier = Modifier.size(20.dp))
+                }
                 Spacer(Modifier.width(8.dp))
-                Text("Scan")
+                Text(if (scanning) "Scanning…" else "Scan")
             }
 
             LazyRow(
@@ -1637,9 +1792,12 @@ private fun DeviceStatRow(name: String, amount: String, progress: Float) {
 }
 
 @Composable
-private fun SettingsScreen(badgeSpin: Float) {
+private fun SettingsScreen(
+    initialTab: DesktopSettingsTab,
+    badgeSpin: Float,
+) {
     val scheme = MaterialTheme.colorScheme
-    var activeTab by remember { mutableStateOf(DesktopSettingsTab.Appearance) }
+    var activeTab by remember(initialTab) { mutableStateOf(initialTab) }
     var themeMode by remember { mutableIntStateOf(2) }
     var amoledBlack by remember { mutableStateOf(true) }
     var parallelEnabled by remember { mutableStateOf(true) }
