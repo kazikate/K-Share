@@ -1,7 +1,10 @@
 package com.kshare.desktop.ui
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -56,6 +59,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -845,16 +849,27 @@ private fun NearbyDevicesBottomBar(
                 Text(if (scanning) "Scanning…" else "Scan")
             }
 
-            if (peers.isEmpty()) {
-                Text(
-                    text = "Listening for K-Share devices on LAN…",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = scheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 8.dp),
-                )
-            } else {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight(),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                AnimatedVisibility(
+                    visible = peers.isEmpty(),
+                    enter = fadeIn(tween(220)),
+                    exit = fadeOut(tween(150)),
+                ) {
+                    Text(
+                        text = "Listening for K-Share devices on LAN…",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = scheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 8.dp),
+                    )
+                }
+
                 LazyRow(
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.fillMaxSize(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -865,9 +880,12 @@ private fun NearbyDevicesBottomBar(
                             badgeSpin = badgeSpin,
                             onClick = { onSelectPeer(peer) },
                             modifier = Modifier.animateItem(
-                                fadeInSpec = tween(220),
-                                fadeOutSpec = tween(160),
-                                placementSpec = null,
+                                fadeInSpec = tween(200),
+                                fadeOutSpec = tween(180),
+                                placementSpec = spring(
+                                    dampingRatio = Spring.DampingRatioNoBouncy,
+                                    stiffness = Spring.StiffnessMediumLow,
+                                ),
                             ),
                         )
                     }
@@ -890,6 +908,17 @@ private fun DesktopPeerCard(
     val hovered by hoverSource.collectIsHoveredAsState()
     val highlighted = selected || hovered
 
+    val entrance = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        entrance.animateTo(
+            targetValue = 1f,
+            animationSpec = spring(
+                dampingRatio = 0.72f,
+                stiffness = 380f,
+            ),
+        )
+    }
+
     val cardBg by animateColorAsState(
         targetValue = if (highlighted) scheme.primaryContainer else scheme.surfaceContainerHigh,
         label = "peerCardBg",
@@ -908,6 +937,14 @@ private fun DesktopPeerCard(
     Surface(
         modifier = modifier
             .fillMaxHeight()
+            .graphicsLayer {
+                val p = entrance.value
+                alpha = p.coerceIn(0f, 1f)
+                val s = 0.86f + 0.14f * p
+                scaleX = s
+                scaleY = s
+                translationX = (1f - p) * 28f
+            }
             .clip(cardShape)
             .hoverable(hoverSource)
             .clickable(onClick = onClick),
