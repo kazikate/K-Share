@@ -454,6 +454,7 @@ private fun PeerGridItem(
             size = animatedBadge,
             isWatch = peer.isWatch,
             isTv = peer.isTv,
+            isDesktop = peer.isDesktop,
             clickable = !dimmedOut && mode == BadgeMode.Idle,
             onClick = onClick,
         )
@@ -507,6 +508,7 @@ private fun PeerBadge(
     size: Dp,
     isWatch: Boolean,
     isTv: Boolean,
+    isDesktop: Boolean = false,
     clickable: Boolean = mode == BadgeMode.Idle,
     onClick: () -> Unit,
 ) {
@@ -586,6 +588,7 @@ private fun PeerBadge(
                     d -> Icon(Icons.Filled.Check, contentDescription = null, tint = onContainer, modifier = Modifier.size(size * 0.5f))
                     isWatch -> WatchGlyph(size * 0.78f, onContainer, container)
                     isTv -> TvGlyph(size * 0.58f, onContainer, container)
+                    isDesktop -> DesktopGlyph(size * 0.60f, onContainer, container)
                     else -> PhoneGlyph(size * 0.72f, onContainer, container)
                 }
             }
@@ -812,6 +815,109 @@ internal fun TvGlyph(glyphSize: Dp, color: Color, bg: Color) {
                 center = glowCenter,
             )
         }
+    }
+}
+
+@Composable
+internal fun DesktopGlyph(glyphSize: Dp, color: Color, bg: Color) {
+    Canvas(Modifier.size(glyphSize)) {
+        val s = size.minDimension
+        val cx = size.width / 2f
+        val screenW = s
+        val screenH = s * 0.60f
+        val neckW = s * 0.14f
+        val neckH = s * 0.14f
+        val baseW = s * 0.46f
+        val baseH = s * 0.085f
+        val totalH = screenH + neckH + baseH
+
+        val left = cx - screenW / 2f
+        val top = (size.height - totalH) / 2f
+        val outerR = CornerRadius(s * 0.115f)
+
+        // Monitör ayağı (orta boyun)
+        val neckBrush = Brush.verticalGradient(
+            0f to color.copy(alpha = 0.48f).compositeOver(bg),
+            1f to color.copy(alpha = 0.85f).compositeOver(bg),
+            startY = top + screenH,
+            endY = top + screenH + neckH,
+        )
+        drawRoundRect(
+            brush = neckBrush,
+            topLeft = Offset(cx - neckW / 2f, top + screenH - s * 0.02f),
+            size = Size(neckW, neckH + s * 0.04f),
+            cornerRadius = CornerRadius(s * 0.03f),
+        )
+
+        // Monitör tabanı
+        drawRoundRect(
+            color = color.copy(alpha = 0.88f),
+            topLeft = Offset(cx - baseW / 2f, top + screenH + neckH),
+            size = Size(baseW, baseH),
+            cornerRadius = CornerRadius(baseH / 2f),
+        )
+
+        // Ekran çerçevesi
+        val frameBrush = Brush.verticalGradient(
+            0f to color,
+            0.55f to color.copy(alpha = 0.88f).compositeOver(bg),
+            1f to color.copy(alpha = 0.70f).compositeOver(bg),
+            startY = top,
+            endY = top + screenH,
+        )
+        drawRoundRect(
+            brush = frameBrush,
+            topLeft = Offset(left, top),
+            size = Size(screenW, screenH),
+            cornerRadius = outerR,
+        )
+
+        val bezel = s * 0.075f
+        val chin = s * 0.115f
+        val inL = left + bezel
+        val inT = top + bezel
+        val inW = screenW - bezel * 2f
+        val inH = screenH - bezel - chin
+        val inR = CornerRadius(s * 0.040f)
+
+        val isDarkContainer = color.luminance() > bg.luminance()
+        val panelBg = if (isDarkContainer) {
+            Color.Black.copy(alpha = 0.38f).compositeOver(bg)
+        } else {
+            color.copy(alpha = 0.22f).compositeOver(bg)
+        }
+        val glowTint = if (isDarkContainer) color else bg
+
+        drawRoundRect(
+            color = panelBg,
+            topLeft = Offset(inL, inT),
+            size = Size(inW, inH),
+            cornerRadius = inR,
+        )
+
+        clipPath(Path().apply { addRoundRect(RoundRect(inL, inT, inL + inW, inT + inH, inR)) }) {
+            val glowCenter = Offset(inL + inW * 0.50f, inT + inH * 0.96f)
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        glowTint.copy(alpha = 0.54f),
+                        glowTint.copy(alpha = 0.20f),
+                        glowTint.copy(alpha = 0f),
+                    ),
+                    center = glowCenter,
+                    radius = inW * 0.60f,
+                ),
+                radius = inW * 0.60f,
+                center = glowCenter,
+            )
+        }
+
+        // Alt çerçevede küçük güç/çene noktası
+        drawCircle(
+            color = panelBg,
+            radius = s * 0.022f,
+            center = Offset(cx, top + screenH - chin * 0.5f),
+        )
     }
 }
 
