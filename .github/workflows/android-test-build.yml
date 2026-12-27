@@ -1,0 +1,42 @@
+name: Build Android (Phone & Wear Release)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Decode Keystore
+        if: ${{ secrets.KSHARE_KEYSTORE_BASE64 != '' }}
+        run: echo "${{ secrets.KSHARE_KEYSTORE_BASE64 }}" | base64 --decode > kshare.jks
+
+      - name: Build Phone & Wear Release APKs (R8)
+        env:
+          KSHARE_KEYSTORE_PASSWORD: ${{ secrets.KSHARE_KEYSTORE_PASSWORD }}
+          KSHARE_KEY_ALIAS: ${{ secrets.KSHARE_KEY_ALIAS }}
+          KSHARE_KEY_PASSWORD: ${{ secrets.KSHARE_KEY_PASSWORD }}
+        run: ./gradlew :phone:assembleGmsRelease :wear:assembleRelease --stacktrace
+
+      - name: Upload Phone Release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: K-Share-Phone-Release-APK
+          path: phone/build/outputs/apk/gms/release/*.apk
+          retention-days: 7
+
+      - name: Upload Wear Release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: K-Share-Wear-Release-APK
+          path: wear/build/outputs/apk/release/*.apk
+          retention-days: 7
