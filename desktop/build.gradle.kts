@@ -49,6 +49,7 @@ compose.desktop {
             windows {
                 menuGroup = "K-Share"
                 shortcut = true
+                dirChooser = true
                 perUserInstall = true
                 upgradeUuid = "9B4E3E14-8A12-4F55-9F21-7A6B2D8C4E10"
             }
