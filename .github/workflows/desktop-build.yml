@@ -29,8 +29,18 @@ jobs:
             }
           }
 
-      - name: Build Windows Portable, MSI and EXE
-        run: .\gradlew.bat :desktop:createDistributable :desktop:packageMsi :desktop:packageExe --stacktrace
+      - name: Render Desktop Screenshots
+        run: .\gradlew.bat :desktop:captureScreenshots --stacktrace
+
+      - name: Upload Screenshots
+        uses: actions/upload-artifact@v4
+        with:
+          name: kshare-desktop-screenshots-windows
+          path: desktop/build/screenshots/*.png
+          retention-days: 7
+
+      - name: Build Windows Portable and EXE
+        run: .\gradlew.bat :desktop:createDistributable :desktop:packageExe --stacktrace
 
       - name: Pack Portable ZIP
         shell: pwsh
@@ -38,12 +48,16 @@ jobs:
           $appDir = "desktop\build\compose\binaries\main\app\K-Share"
           Compress-Archive -Path "$appDir\*" -DestinationPath "desktop\build\K-Share-Desktop-Windows-Portable.zip" -Force
 
-      - name: Upload Windows Artifacts
+      - name: Upload EXE Installer
         uses: actions/upload-artifact@v4
         with:
-          name: kshare-desktop-windows
-          path: |
-            desktop/build/compose/binaries/main/msi/*.msi
-            desktop/build/compose/binaries/main/exe/*.exe
-            desktop/build/K-Share-Desktop-Windows-Portable.zip
+          name: K-Share-Windows-EXE
+          path: desktop/build/compose/binaries/main/exe/*.exe
+          retention-days: 14
+
+      - name: Upload Portable ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: K-Share-Windows-Portable
+          path: desktop/build/K-Share-Desktop-Windows-Portable.zip
           retention-days: 14
