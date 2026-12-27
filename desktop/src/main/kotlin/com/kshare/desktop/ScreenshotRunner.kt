@@ -22,9 +22,24 @@ fun main(args: Array<String>) {
         ShotSpec("03_send_selected.png") { DesktopPreviewHost(DesktopTab.Send, sendDemo = SendDemoState.FilesSelected) },
         ShotSpec("04_send_connecting.png") { DesktopPreviewHost(DesktopTab.Send, sendDemo = SendDemoState.Connecting) },
         ShotSpec("05_send_transferring.png") { DesktopPreviewHost(DesktopTab.Send, sendDemo = SendDemoState.Transferring) },
-        ShotSpec("06_stats.png") { DesktopPreviewHost(DesktopTab.Stats) },
-        ShotSpec("07_settings.png") { DesktopPreviewHost(DesktopTab.Settings) },
-        ShotSpec("08_nav_expanded.png") { DesktopPreviewHost(DesktopTab.Receive, forceNavExpanded = true) },
+        ShotSpec("06_send_scanning.png") { DesktopPreviewHost(DesktopTab.Send, sendDemo = SendDemoState.Scanning) },
+        ShotSpec("07_stats.png") { DesktopPreviewHost(DesktopTab.Stats) },
+        ShotSpec("08_settings_appearance.png") {
+            DesktopPreviewHost(DesktopTab.Settings, initialSettingsTab = DesktopSettingsTab.Appearance)
+        },
+        ShotSpec("09_settings_transfer.png") {
+            DesktopPreviewHost(DesktopTab.Settings, initialSettingsTab = DesktopSettingsTab.Transfer)
+        },
+        ShotSpec("10_settings_security.png") {
+            DesktopPreviewHost(DesktopTab.Settings, initialSettingsTab = DesktopSettingsTab.Security)
+        },
+        ShotSpec("11_settings_identity.png") {
+            DesktopPreviewHost(DesktopTab.Settings, initialSettingsTab = DesktopSettingsTab.Identity)
+        },
+        ShotSpec("12_settings_updates.png") {
+            DesktopPreviewHost(DesktopTab.Settings, initialSettingsTab = DesktopSettingsTab.Updates)
+        },
+        ShotSpec("13_nav_expanded.png") { DesktopPreviewHost(DesktopTab.Receive, forceNavExpanded = true) },
     )
 
     shots.forEach { spec ->
