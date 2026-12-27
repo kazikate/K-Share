@@ -103,7 +103,7 @@ internal fun PeerDeviceType.displayLabel(): String = when (this) {
 internal object DesktopOsActions {
     private fun <T> onEdt(block: () -> T): T {
         if (SwingUtilities.isEventDispatchThread()) return block()
-        var out: T? = null
+        var out: Any? = null
         SwingUtilities.invokeAndWait { out = block() }
         @Suppress("UNCHECKED_CAST")
         return out as T
@@ -123,8 +123,8 @@ internal object DesktopOsActions {
         }
     }
 
-    fun pickFiles(): List<File> = runCatching {
-        onEdt {
+    fun pickFiles(): List<File> = try {
+        onEdt<List<File>> {
             val chooser = JFileChooser().apply {
                 isMultiSelectionEnabled = true
                 fileSelectionMode = JFileChooser.FILES_ONLY
@@ -136,10 +136,12 @@ internal object DesktopOsActions {
                 emptyList()
             }
         }
-    }.getOrDefault(emptyList())
+    } catch (_: Exception) {
+        emptyList()
+    }
 
-    fun pickFolder(current: File): File? = runCatching {
-        onEdt {
+    fun pickFolder(current: File): File? = try {
+        onEdt<File?> {
             val chooser = JFileChooser(current).apply {
                 fileSelectionMode = JFileChooser.DIRECTORIES_ONLY
                 dialogTitle = "Select Download Folder"
@@ -150,46 +152,52 @@ internal object DesktopOsActions {
                 null
             }
         }
-    }.getOrNull()
+    } catch (_: Exception) {
+        null
+    }
 
-    fun readClipboardFiles(): List<File> = runCatching {
-        val clipboard = Toolkit.getDefaultToolkit().systemClipboard
-        val contents = clipboard.getContents(null) ?: return emptyList()
+    fun readClipboardFiles(): List<File> {
+        return try {
+            val clipboard = Toolkit.getDefaultToolkit().systemClipboard
+            val contents = clipboard.getContents(null) ?: return emptyList()
 
-        if (contents.isDataFlavorSupported(DataFlavor.javaFileListFlavor)) {
-            val list = contents.getTransferData(DataFlavor.javaFileListFlavor) as? List<*>
-            val files = list?.filterIsInstance<File>()?.filter { it.isFile }.orEmpty()
-            if (files.isNotEmpty()) return files
-        }
+            if (contents.isDataFlavorSupported(DataFlavor.javaFileListFlavor)) {
+                val list = contents.getTransferData(DataFlavor.javaFileListFlavor) as? List<*>
+                val files = list?.filterIsInstance<File>()?.filter { it.isFile }.orEmpty()
+                if (files.isNotEmpty()) return files
+            }
 
-        val clipDir = File(DesktopStorage.configDir, "clipboard").apply { mkdirs() }
-        if (contents.isDataFlavorSupported(DataFlavor.imageFlavor)) {
-            val img = contents.getTransferData(DataFlavor.imageFlavor) as? Image
-            if (img != null) {
-                val w = img.getWidth(null)
-                val h = img.getHeight(null)
-                if (w > 0 && h > 0) {
-                    val bi = BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB)
-                    val g = bi.createGraphics()
-                    g.drawImage(img, 0, 0, null)
-                    g.dispose()
-                    val out = File(clipDir, "clipboard_${System.currentTimeMillis()}.png")
-                    ImageIO.write(bi, "png", out)
+            val clipDir = File(DesktopStorage.configDir, "clipboard").apply { mkdirs() }
+            if (contents.isDataFlavorSupported(DataFlavor.imageFlavor)) {
+                val img = contents.getTransferData(DataFlavor.imageFlavor) as? Image
+                if (img != null) {
+                    val w = img.getWidth(null)
+                    val h = img.getHeight(null)
+                    if (w > 0 && h > 0) {
+                        val bi = BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB)
+                        val g = bi.createGraphics()
+                        g.drawImage(img, 0, 0, null)
+                        g.dispose()
+                        val out = File(clipDir, "clipboard_${System.currentTimeMillis()}.png")
+                        ImageIO.write(bi, "png", out)
+                        return listOf(out)
+                    }
+                }
+            }
+
+            if (contents.isDataFlavorSupported(DataFlavor.stringFlavor)) {
+                val text = (contents.getTransferData(DataFlavor.stringFlavor) as? String)?.trim()
+                if (!text.isNullOrEmpty()) {
+                    val out = File(clipDir, "note_${System.currentTimeMillis()}.txt")
+                    out.writeText(text)
                     return listOf(out)
                 }
             }
+            emptyList()
+        } catch (_: Exception) {
+            emptyList()
         }
-
-        if (contents.isDataFlavorSupported(DataFlavor.stringFlavor)) {
-            val text = (contents.getTransferData(DataFlavor.stringFlavor) as? String)?.trim()
-            if (!text.isNullOrEmpty()) {
-                val out = File(clipDir, "note_${System.currentTimeMillis()}.txt")
-                out.writeText(text)
-                return listOf(out)
-            }
-        }
-        emptyList()
-    }.getOrDefault(emptyList())
+    }
 }
 
 @Composable
@@ -335,7 +343,12 @@ private fun DesktopNavPillItem(
                 DesktopTab.Receive -> DesktopReceiveGlyph(20.dp, tint)
                 DesktopTab.Send -> DesktopSendGlyph(20.dp, tint)
                 DesktopTab.Stats -> StatsBarGlyph(20.dp, tint)
-                DesktopTab.Settings -> Icon(Icons.Filled.Settings, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
+                DesktopTab.Settings -> Icon(
+                    imageVector = Icons.Filled.Settings,
+                    contentDescription = null,
+                    tint = tint,
+                    modifier = Modifier.size(20.dp),
+                )
             }
             Text(
                 text = tab.label,
