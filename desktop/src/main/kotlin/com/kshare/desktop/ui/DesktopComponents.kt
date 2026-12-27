@@ -224,11 +224,13 @@ internal fun FloatingExpandablePillNavBar(
         label = "desktopRailLabelAlpha",
     )
 
+    val railShape = RoundedCornerShape(34.dp)
     Surface(
-        shape = RoundedCornerShape(34.dp),
+        shape = railShape,
         color = scheme.surfaceContainerLow,
         modifier = Modifier
             .width(railWidth)
+            .clip(railShape)
             .clipToBounds()
             .hoverable(hoverSource),
     ) {
@@ -330,6 +332,7 @@ private fun DesktopNavPillItem(
         color = bg,
         modifier = Modifier
             .fillMaxWidth()
+            .clip(CircleShape)
             .hoverable(itemHoverSource)
             .clickable(onClick = onClick),
     ) {
@@ -476,6 +479,7 @@ internal fun MaterialCancelIconButton(onClick: () -> Unit) {
         color = bg,
         modifier = Modifier
             .size(40.dp)
+            .clip(CircleShape)
             .hoverable(hoverSource)
             .clickable(onClick = onClick),
     ) {
