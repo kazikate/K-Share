@@ -16,6 +16,7 @@ dependencies {
     implementation(compose.materialIconsExtended)
     implementation(compose.ui)
     implementation(compose.foundation)
+    implementation(libs.graphics.shapes)
 }
 
 compose.desktop {
