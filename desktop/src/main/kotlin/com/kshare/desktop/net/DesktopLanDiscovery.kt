@@ -34,13 +34,28 @@ internal class DesktopLanDiscovery(
             .toByteArray(StandardCharsets.UTF_8)
 
         advThread = Thread({
-            var sock: DatagramSocket? = null
+            var boundSock: DatagramSocket? = null
+            var fallbackSock: DatagramSocket? = null
             try {
-                sock = DatagramSocket().apply { broadcast = true }
+                val bindIp = findLocalLanIp()
+                boundSock = runCatching {
+                    if (!bindIp.isNullOrBlank()) {
+                        DatagramSocket(InetSocketAddress(InetAddress.getByName(bindIp), 0))
+                    } else {
+                        null
+                    }
+                }.getOrNull()?.apply { broadcast = true }
+
+                fallbackSock = DatagramSocket().apply { broadcast = true }
+
                 while (advRunning) {
-                    for (addr in collectBroadcastAddresses()) {
-                        runCatching {
-                            sock.send(DatagramPacket(payload, payload.size, addr, DesktopProtocol.UDP_PORT))
+                    val activeIp = bindIp ?: findLocalLanIp()
+                    val targets = collectBroadcastAddresses(activeIp)
+                    for (addr in targets) {
+                        val packet = DatagramPacket(payload, payload.size, addr, DesktopProtocol.UDP_PORT)
+                        val sent = boundSock?.let { runCatching { it.send(packet); true }.getOrDefault(false) } ?: false
+                        if (!sent) {
+                            runCatching { fallbackSock.send(packet) }
                         }
                     }
                     try {
@@ -51,7 +66,8 @@ internal class DesktopLanDiscovery(
                 }
             } catch (_: Exception) {
             } finally {
-                runCatching { sock?.close() }
+                runCatching { boundSock?.close() }
+                runCatching { fallbackSock?.close() }
             }
         }, "kshare-desktop-lan-adv").apply {
             isDaemon = true
@@ -159,15 +175,43 @@ internal class DesktopLanDiscovery(
             "docker", "br-", "tun", "tap", "tailscale", "zerotier", "hamachi",
         )
 
-        fun collectBroadcastAddresses(): List<InetAddress> {
+        fun collectBroadcastAddresses(bindIp: String? = null): List<InetAddress> {
             val out = LinkedHashSet<InetAddress>()
+            if (!bindIp.isNullOrBlank()) {
+                val octets = bindIp.split('.')
+                if (octets.size == 4) {
+                    runCatching { out += InetAddress.getByName("${octets[0]}.${octets[1]}.${octets[2]}.255") }
+                }
+            }
             runCatching {
                 val ifaces = NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
                 for (ni in ifaces) {
                     if (!ni.isUp || ni.isLoopback) continue
                     for (ia in ni.interfaceAddresses) {
                         val bcast = ia.broadcast
-                        if (bcast is Inet4Address) out += bcast
+                        if (bcast is Inet4Address) {
+                            out += bcast
+                            continue
+                        }
+                        val ipv4 = ia.address as? Inet4Address ?: continue
+                        if (ipv4.isLoopbackAddress || !ipv4.isSiteLocalAddress) continue
+                        val prefix = ia.networkPrefixLength.toInt()
+                        if (prefix in 1..30) {
+                            val bytes = ipv4.address
+                            val ipInt = ((bytes[0].toInt() and 0xFF) shl 24) or
+                                ((bytes[1].toInt() and 0xFF) shl 16) or
+                                ((bytes[2].toInt() and 0xFF) shl 8) or
+                                (bytes[3].toInt() and 0xFF)
+                            val mask = (-1) shl (32 - prefix)
+                            val bcastInt = ipInt or mask.inv()
+                            val bcastBytes = byteArrayOf(
+                                (bcastInt ushr 24).toByte(),
+                                (bcastInt ushr 16).toByte(),
+                                (bcastInt ushr 8).toByte(),
+                                bcastInt.toByte(),
+                            )
+                            runCatching { out += InetAddress.getByAddress(bcastBytes) }
+                        }
                     }
                 }
             }
