@@ -442,7 +442,12 @@ private fun DesktopNavPillItem(
                 DesktopTab.Receive -> DesktopReceiveGlyph(20.dp, tint)
                 DesktopTab.Send -> DesktopSendGlyph(20.dp, tint)
                 DesktopTab.Stats -> StatsBarGlyph(20.dp, tint)
-                DesktopTab.Settings -> Icon(Icons.Filled.Settings, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
+                DesktopTab.Settings -> Icon(
+                    imageVector = Icons.Filled.Settings,
+                    contentDescription = null,
+                    tint = tint,
+                    modifier = Modifier.size(20.dp),
+                )
             }
             Text(
                 text = tab.label,
@@ -1246,61 +1251,76 @@ private fun SendActiveTransferPane(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     items(files) { file ->
-                        val finished = file.progress >= 1f
-                        Surface(
-                            shape = RoundedCornerShape(22.dp),
-                            color = scheme.surfaceContainerHigh,
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                                ) {
-                                    FileTypeBadge(
-                                        file = file,
-                                        containerColor = if (finished) ExpressiveGreenContainer.copy(alpha = 0.45f) else scheme.primaryContainer,
-                                        iconTint = if (finished) ExpressiveOnGreen else scheme.onPrimaryContainer,
-                                        size = 42.dp,
-                                    )
-                                    Column(Modifier.weight(1f)) {
-                                        Text(
-                                            text = file.name,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = scheme.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        Text(
-                                            text = if (finished) "${file.size} · Completed" else "${file.size} · %${(file.progress * 100).toInt()}",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = if (finished) ExpressiveOnGreen.copy(alpha = 0.88f) else scheme.onSurfaceVariant,
-                                        )
-                                    }
-                                    if (finished) {
-                                        ExpressiveCheckBadge(badgeSpin = badgeSpin)
-                                    } else {
-                                        MaterialCancelIconButton(onClick = {})
-                                    }
-                                }
-                                if (!finished) {
-                                    LinearWavyProgressBar(
-                                        progress = file.progress,
-                                        wavePhase = wavePhase,
-                                        activeColor = scheme.primary,
-                                        trackColor = scheme.secondaryContainer,
-                                    )
-                                }
-                            }
-                        }
+                        TransferFileProgressCard(
+                            file = file,
+                            badgeSpin = badgeSpin,
+                            wavePhase = wavePhase,
+                        )
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TransferFileProgressCard(
+    file: DemoFile,
+    badgeSpin: Float,
+    wavePhase: Float,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val finished = file.progress >= 1f
+
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = scheme.surfaceContainerHigh,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                FileTypeBadge(
+                    file = file,
+                    containerColor = if (finished) ExpressiveGreenContainer.copy(alpha = 0.45f) else scheme.primaryContainer,
+                    iconTint = if (finished) ExpressiveOnGreen else scheme.onPrimaryContainer,
+                    size = 42.dp,
+                )
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = file.name,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = scheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = if (finished) "${file.size} · Completed" else "${file.size} · %${(file.progress * 100).toInt()}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (finished) ExpressiveOnGreen.copy(alpha = 0.88f) else scheme.onSurfaceVariant,
+                    )
+                }
+                if (finished) {
+                    ExpressiveCheckBadge(badgeSpin = badgeSpin)
+                } else {
+                    MaterialCancelIconButton(onClick = {})
+                }
+            }
+            if (!finished) {
+                LinearWavyProgressBar(
+                    progress = file.progress,
+                    wavePhase = wavePhase,
+                    activeColor = scheme.primary,
+                    trackColor = scheme.secondaryContainer,
+                )
             }
         }
     }
@@ -1653,7 +1673,7 @@ private fun StatsScreen() {
                                     .weight(1f)
                                     .fillMaxHeight(),
                                 horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalAlignment = Alignment.Bottom,
+                                verticalArrangement = Arrangement.Bottom,
                             ) {
                                 Box(
                                     modifier = Modifier
@@ -1825,46 +1845,11 @@ private fun SettingsScreen(
                 )
 
                 DesktopSettingsTab.entries.forEach { tab ->
-                    val selected = tab == activeTab
-                    val hoverSource = remember { MutableInteractionSource() }
-                    val hovered by hoverSource.collectIsHoveredAsState()
-                    val bg = when {
-                        selected && hovered -> scheme.primary
-                        selected -> scheme.primaryContainer
-                        hovered -> scheme.primaryContainer.copy(alpha = 0.55f)
-                        else -> Color.Transparent
-                    }
-                    val tint = when {
-                        selected && hovered -> scheme.onPrimary
-                        selected || hovered -> scheme.onPrimaryContainer
-                        else -> scheme.onSurfaceVariant
-                    }
-                    Surface(
-                        shape = CircleShape,
-                        color = bg,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .hoverable(hoverSource)
-                            .clickable { activeTab = tab },
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 11.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Icon(tab.icon, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
-                            Text(
-                                text = tab.label,
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = if (selected || hovered) FontWeight.SemiBold else FontWeight.Medium,
-                                color = tint,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
+                    SettingsNavTabRow(
+                        tab = tab,
+                        selected = tab == activeTab,
+                        onClick = { activeTab = tab },
+                    )
                 }
             }
         }
@@ -1995,6 +1980,55 @@ private fun SettingsScreen(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun SettingsNavTabRow(
+    tab: DesktopSettingsTab,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val hoverSource = remember { MutableInteractionSource() }
+    val hovered by hoverSource.collectIsHoveredAsState()
+    val bg = when {
+        selected && hovered -> scheme.primary
+        selected -> scheme.primaryContainer
+        hovered -> scheme.primaryContainer.copy(alpha = 0.55f)
+        else -> Color.Transparent
+    }
+    val tint = when {
+        selected && hovered -> scheme.onPrimary
+        selected || hovered -> scheme.onPrimaryContainer
+        else -> scheme.onSurfaceVariant
+    }
+
+    Surface(
+        shape = CircleShape,
+        color = bg,
+        modifier = Modifier
+            .fillMaxWidth()
+            .hoverable(hoverSource)
+            .clickable(onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(tab.icon, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
+            Text(
+                text = tab.label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (selected || hovered) FontWeight.SemiBold else FontWeight.Medium,
+                color = tint,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
