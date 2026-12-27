@@ -5,6 +5,7 @@ data class Peer(
     val name: String,
     val isWatch: Boolean = false,
     val isTv: Boolean = false,
+    val isDesktop: Boolean = false,
 )
 
 data class IncomingRequest(
