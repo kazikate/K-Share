@@ -50,25 +50,82 @@ jobs:
         continue-on-error: true
         run: |
           Add-Type -AssemblyName System.Drawing
-          Add-Type -AssemblyName UIAutomationClient
-          Add-Type -AssemblyName UIAutomationTypes
 
           $win32 = @"
           using System;
+          using System.Collections.Generic;
           using System.Runtime.InteropServices;
           using System.Text;
 
-          public static class WinCapture {
+          public static class WinWizard {
+              public const uint WM_COMMAND = 0x0111;
+
               [StructLayout(LayoutKind.Sequential)]
               public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
 
               public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
 
               [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+              [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr hWndParent, EnumWindowsProc lpEnumFunc, IntPtr lParam);
               [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
+              [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr hWnd);
               [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder sb, int maxCount);
+              [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr hWnd, StringBuilder sb, int maxCount);
               [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
               [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hWnd, IntPtr hdcBlt, uint nFlags);
+              [DllImport("user32.dll")] public static extern IntPtr GetParent(IntPtr hWnd);
+              [DllImport("user32.dll")] public static extern int GetDlgCtrlID(IntPtr hWnd);
+              [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+
+              public static IntPtr FindInstallerWindow() {
+                  IntPtr found = IntPtr.Zero;
+                  EnumWindows((hWnd, lParam) => {
+                      if (!IsWindowVisible(hWnd)) return true;
+                      var sb = new StringBuilder(256);
+                      GetWindowText(hWnd, sb, 256);
+                      string title = sb.ToString();
+                      if (title.IndexOf("K-Share", StringComparison.OrdinalIgnoreCase) >= 0) {
+                          RECT rect;
+                          if (GetWindowRect(hWnd, out rect) && (rect.Right - rect.Left) > 200 && (rect.Bottom - rect.Top) > 120) {
+                              found = hWnd;
+                              return false;
+                          }
+                      }
+                      return true;
+                  }, IntPtr.Zero);
+                  return found;
+              }
+
+              public static string ClickWizardButton(IntPtr dialogHwnd) {
+                  var candidates = new List<KeyValuePair<string, IntPtr>>();
+                  EnumChildWindows(dialogHwnd, (child, lParam) => {
+                      if (!IsWindowVisible(child) || !IsWindowEnabled(child)) return true;
+                      var cls = new StringBuilder(64);
+                      GetClassName(child, cls, 64);
+                      if (!cls.ToString().Equals("Button", StringComparison.OrdinalIgnoreCase)) return true;
+                      var txt = new StringBuilder(128);
+                      GetWindowText(child, txt, 128);
+                      string clean = txt.ToString().Replace("&", "").Trim();
+                      if (clean.Length > 0) {
+                          candidates.Add(new KeyValuePair<string, IntPtr>(clean, child));
+                      }
+                      return true;
+                  }, IntPtr.Zero);
+
+                  string[] targets = new[] { "Finish", "Close", "Install", "Next", "Yes", "OK" };
+                  foreach (var target in targets) {
+                      foreach (var pair in candidates) {
+                          if (pair.Key.StartsWith(target, StringComparison.OrdinalIgnoreCase)) {
+                              IntPtr parent = GetParent(pair.Value);
+                              if (parent == IntPtr.Zero) parent = dialogHwnd;
+                              int ctrlId = GetDlgCtrlID(pair.Value);
+                              PostMessage(parent, WM_COMMAND, (IntPtr)ctrlId, pair.Value);
+                              return pair.Key;
+                          }
+                      }
+                  }
+                  return null;
+              }
           }
           "@
           Add-Type -TypeDefinition $win32 -Language CSharp
@@ -82,39 +139,16 @@ jobs:
               exit 0
           }
 
-          function Find-InstallerWindow {
-              $script:found = [IntPtr]::Zero
-              $cb = [WinCapture+EnumWindowsProc]{
-                  param($hWnd, $lParam)
-                  if (-not [WinCapture]::IsWindowVisible($hWnd)) { return $true }
-                  $sb = New-Object System.Text.StringBuilder 256
-                  [void][WinCapture]::GetWindowText($hWnd, $sb, 256)
-                  $title = $sb.ToString()
-                  if ($title -match "K-Share") {
-                      $rect = New-Object WinCapture+RECT
-                      if ([WinCapture]::GetWindowRect($hWnd, [ref]$rect)) {
-                          if (($rect.Right - $rect.Left) -gt 200 -and ($rect.Bottom - $rect.Top) -gt 120) {
-                              $script:found = $hWnd
-                              return $false
-                          }
-                      }
-                  }
-                  return $true
-              }
-              [void][WinCapture]::EnumWindows($cb, [IntPtr]::Zero)
-              return $script:found
-          }
-
           function Save-WindowShot($hWnd, $path) {
-              $rect = New-Object WinCapture+RECT
-              if (-not [WinCapture]::GetWindowRect($hWnd, [ref]$rect)) { return $false }
+              $rect = New-Object WinWizard+RECT
+              if (-not [WinWizard]::GetWindowRect($hWnd, [ref]$rect)) { return $false }
               $w = $rect.Right - $rect.Left
               $h = $rect.Bottom - $rect.Top
               if ($w -le 0 -or $h -le 0) { return $false }
               $bmp = New-Object System.Drawing.Bitmap($w, $h)
               $gfx = [System.Drawing.Graphics]::FromImage($bmp)
               $hdc = $gfx.GetHdc()
-              [void][WinCapture]::PrintWindow($hWnd, $hdc, 2)
+              [void][WinWizard]::PrintWindow($hWnd, $hdc, 2)
               $gfx.ReleaseHdc($hdc)
               $gfx.Dispose()
               $ms = New-Object System.IO.MemoryStream
@@ -133,58 +167,35 @@ jobs:
               return $false
           }
 
-          function Invoke-WizardButton($hWnd) {
-              $root = [System.Windows.Automation.AutomationElement]::FromHandle($hWnd)
-              if (-not $root) { return $null }
-              $btnCond = New-Object System.Windows.Automation.PropertyCondition(
-                  [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
-                  [System.Windows.Automation.ControlType]::Button
-              )
-              $buttons = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $btnCond)
-              $targets = @("Next", "Install", "Finish", "Close", "OK")
-              foreach ($t in $targets) {
-                  foreach ($btn in $buttons) {
-                      if (-not $btn.Current.IsEnabled) { continue }
-                      $name = ($btn.Current.Name -replace "&", "").Trim()
-                      if ($name -like "$t*") {
-                          $pattern = $null
-                          if ($btn.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) {
-                              $pattern.Invoke()
-                              return $name
-                          }
-                      }
-                  }
-              }
-              return $null
-          }
-
           $proc = Start-Process -FilePath $exe.FullName -PassThru
           $script:lastHash = ""
           $shotIndex = 0
           $deadline = (Get-Date).AddSeconds(90)
-          $idleAfterExit = 0
+          $idleTicks = 0
+          $seenWizard = $false
 
           while ((Get-Date) -lt $deadline) {
-              $hwnd = Find-InstallerWindow
+              $hwnd = [WinWizard]::FindInstallerWindow()
               if ($hwnd -ne [IntPtr]::Zero) {
-                  $idleAfterExit = 0
+                  $seenWizard = $true
+                  $idleTicks = 0
                   $nextFile = Join-Path $outDir ("{0:D2}-installer.png" -f ($shotIndex + 1))
                   if (Save-WindowShot $hwnd $nextFile) {
                       $shotIndex++
                       Write-Host "Captured $nextFile"
-                      Start-Sleep -Milliseconds 600
+                      Start-Sleep -Milliseconds 500
                   }
-                  $clicked = Invoke-WizardButton $hwnd
+                  $clicked = [WinWizard]::ClickWizardButton($hwnd)
                   if ($clicked) {
-                      Write-Host "Clicked button: $clicked"
-                      Start-Sleep -Milliseconds 1200
+                      Write-Host "Clicked: $clicked"
+                      Start-Sleep -Milliseconds 1300
                   } else {
                       Start-Sleep -Milliseconds 400
                   }
               } else {
-                  if ($proc.HasExited) {
-                      $idleAfterExit++
-                      if ($idleAfterExit -ge 10) { break }
+                  if ($seenWizard -or $proc.HasExited) {
+                      $idleTicks++
+                      if ($idleTicks -ge 12) { break }
                   }
                   Start-Sleep -Milliseconds 300
               }
