@@ -476,11 +476,11 @@ private fun ReceiveScreen(badgeSpin: Float) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 20.dp),
+                    .padding(horizontal = 24.dp, vertical = 18.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(20.dp),
             ) {
-                Box(Modifier.size(82.dp), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(94.dp), contentAlignment = Alignment.Center) {
                     Box(
                         Modifier
                             .fillMaxSize()
@@ -491,7 +491,7 @@ private fun ReceiveScreen(badgeSpin: Float) {
                             }
                             .background(scheme.primaryContainer),
                     )
-                    DesktopGlyph(48.dp, scheme.onPrimaryContainer, scheme.primaryContainer)
+                    DesktopGlyph(44.dp, scheme.onPrimaryContainer, scheme.primaryContainer)
                 }
 
                 Column(
@@ -610,24 +610,11 @@ private fun ReceivedFileCard(file: DemoFile) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(if (hovered) scheme.primary else scheme.surfaceContainerHigh),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = when {
-                        file.isApk -> Icons.Rounded.Android
-                        file.isImage -> Icons.Rounded.Image
-                        else -> Icons.Rounded.InsertDriveFile
-                    },
-                    contentDescription = null,
-                    tint = if (hovered) scheme.onPrimary else scheme.primary,
-                    modifier = Modifier.size(22.dp),
-                )
-            }
+            FileTypeBadge(
+                file = file,
+                containerColor = if (hovered) scheme.primary else scheme.surfaceContainerHigh,
+                iconTint = if (hovered) scheme.onPrimary else scheme.primary,
+            )
 
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -658,6 +645,33 @@ private fun ReceivedFileCard(file: DemoFile) {
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun FileTypeBadge(
+    file: DemoFile,
+    containerColor: Color,
+    iconTint: Color,
+    size: Dp = 44.dp,
+) {
+    Box(
+        modifier = Modifier
+            .size(size)
+            .clip(RoundedCornerShape(14.dp))
+            .background(containerColor),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = when {
+                file.isApk -> Icons.Rounded.Android
+                file.isImage -> Icons.Rounded.Image
+                else -> Icons.Rounded.InsertDriveFile
+            },
+            contentDescription = null,
+            tint = iconTint,
+            modifier = Modifier.size(22.dp),
+        )
     }
 }
 
@@ -707,8 +721,6 @@ private fun SendScreen(
                         onSend = { onChangeState(SendDemoState.Connecting) },
                     )
                     SendDemoState.Scanning -> SendScanningPane(
-                        wavePhase = wavePhase,
-                        ringRotation = ringRotation,
                         onStop = { onChangeState(SendDemoState.Empty) },
                     )
                     SendDemoState.Connecting,
@@ -733,8 +745,6 @@ private fun SendScreen(
             selectedPeer = selectedPeer,
             scanning = sendState == SendDemoState.Scanning,
             badgeSpin = badgeSpin,
-            wavePhase = wavePhase,
-            ringRotation = ringRotation,
             onScanToggle = {
                 onChangeState(
                     if (sendState == SendDemoState.Scanning) SendDemoState.Empty else SendDemoState.Scanning,
@@ -773,7 +783,7 @@ private fun SendEmptyDropZone(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Box(Modifier.size(86.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(94.dp), contentAlignment = Alignment.Center) {
                 Box(
                     Modifier
                         .fillMaxSize()
@@ -788,7 +798,7 @@ private fun SendEmptyDropZone(
                     imageVector = Icons.Rounded.CloudUpload,
                     contentDescription = null,
                     tint = scheme.onPrimaryContainer,
-                    modifier = Modifier.size(36.dp),
+                    modifier = Modifier.size(38.dp),
                 )
             }
 
@@ -849,8 +859,6 @@ private fun SendEmptyDropZone(
 
 @Composable
 private fun SendScanningPane(
-    wavePhase: Float,
-    ringRotation: Float,
     onStop: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -864,12 +872,9 @@ private fun SendScanningPane(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            MorphingLoadingIndicator(
+            ExpressiveLoader(
+                modifier = Modifier.size(144.dp),
                 color = scheme.primary,
-                containerColor = scheme.primaryContainer,
-                phase = wavePhase,
-                rotationDeg = ringRotation,
-                modifier = Modifier.size(152.dp),
             )
             Text(
                 text = "Searching devices…",
@@ -975,24 +980,12 @@ private fun SendFilesSelectedPane(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(scheme.primaryContainer),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = when {
-                                    file.isApk -> Icons.Rounded.Android
-                                    file.isImage -> Icons.Rounded.Image
-                                    else -> Icons.Rounded.InsertDriveFile
-                                },
-                                contentDescription = null,
-                                tint = scheme.onPrimaryContainer,
-                                modifier = Modifier.size(22.dp),
-                            )
-                        }
+                        FileTypeBadge(
+                            file = file,
+                            containerColor = scheme.primaryContainer,
+                            iconTint = scheme.onPrimaryContainer,
+                            size = 42.dp,
+                        )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = file.name,
@@ -1255,23 +1248,26 @@ private fun SendActiveTransferPane(
                     items(files) { file ->
                         val finished = file.progress >= 1f
                         Surface(
-                            shape = RoundedCornerShape(20.dp),
+                            shape = RoundedCornerShape(22.dp),
                             color = scheme.surfaceContainerHigh,
                         ) {
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
                                 ) {
-                                    if (finished) {
-                                        ExpressiveCheckBadge(badgeSpin = badgeSpin)
-                                    }
+                                    FileTypeBadge(
+                                        file = file,
+                                        containerColor = if (finished) ExpressiveGreenContainer.copy(alpha = 0.45f) else scheme.primaryContainer,
+                                        iconTint = if (finished) ExpressiveOnGreen else scheme.onPrimaryContainer,
+                                        size = 42.dp,
+                                    )
                                     Column(Modifier.weight(1f)) {
                                         Text(
                                             text = file.name,
@@ -1284,10 +1280,12 @@ private fun SendActiveTransferPane(
                                         Text(
                                             text = if (finished) "${file.size} · Completed" else "${file.size} · %${(file.progress * 100).toInt()}",
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = if (finished) ExpressiveOnGreen.copy(alpha = 0.85f) else scheme.onSurfaceVariant,
+                                            color = if (finished) ExpressiveOnGreen.copy(alpha = 0.88f) else scheme.onSurfaceVariant,
                                         )
                                     }
-                                    if (!finished) {
+                                    if (finished) {
+                                        ExpressiveCheckBadge(badgeSpin = badgeSpin)
+                                    } else {
                                         MaterialCancelIconButton(onClick = {})
                                     }
                                 }
@@ -1312,12 +1310,12 @@ private fun SendActiveTransferPane(
 private fun ExpressiveCheckBadge(badgeSpin: Float) {
     val pop = remember { Animatable(0.7f) }
     LaunchedEffect(Unit) {
-        pop.animateTo(1.12f, spring(dampingRatio = 0.42f, stiffness = 520f))
+        pop.animateTo(1.14f, spring(dampingRatio = 0.42f, stiffness = 520f))
         pop.animateTo(1f, spring(dampingRatio = 0.5f, stiffness = 420f))
     }
     Box(
         modifier = Modifier
-            .size(38.dp)
+            .size(48.dp)
             .graphicsLayer {
                 scaleX = pop.value
                 scaleY = pop.value
@@ -1338,7 +1336,7 @@ private fun ExpressiveCheckBadge(badgeSpin: Float) {
             imageVector = Icons.Filled.Check,
             contentDescription = "Completed",
             tint = ExpressiveOnGreen,
-            modifier = Modifier.size(20.dp),
+            modifier = Modifier.size(26.dp),
         )
     }
 }
@@ -1362,7 +1360,7 @@ private fun MaterialCancelIconButton(onClick: () -> Unit) {
         shape = CircleShape,
         color = bg,
         modifier = Modifier
-            .size(36.dp)
+            .size(40.dp)
             .hoverable(hoverSource)
             .clickable(onClick = onClick),
     ) {
@@ -1371,7 +1369,7 @@ private fun MaterialCancelIconButton(onClick: () -> Unit) {
                 imageVector = Icons.Filled.Close,
                 contentDescription = "Remove",
                 tint = fg,
-                modifier = Modifier.size(18.dp),
+                modifier = Modifier.size(20.dp),
             )
         }
     }
@@ -1383,8 +1381,6 @@ private fun NearbyDevicesBottomBar(
     selectedPeer: DemoPeer,
     scanning: Boolean,
     badgeSpin: Float,
-    wavePhase: Float,
-    ringRotation: Float,
     onScanToggle: () -> Unit,
     onSelectPeer: (DemoPeer) -> Unit,
 ) {
@@ -1415,12 +1411,9 @@ private fun NearbyDevicesBottomBar(
                 contentPadding = PaddingValues(horizontal = 18.dp),
             ) {
                 if (scanning) {
-                    MorphingLoadingIndicator(
-                        color = scheme.primary,
-                        containerColor = scheme.primary.copy(alpha = 0.18f),
-                        phase = wavePhase,
-                        rotationDeg = ringRotation,
-                        modifier = Modifier.size(26.dp),
+                    ExpressiveLoader(
+                        modifier = Modifier.size(24.dp),
+                        color = scheme.onPrimaryContainer,
                     )
                 } else {
                     Icon(Icons.Rounded.Wifi, contentDescription = null, modifier = Modifier.size(20.dp))
@@ -1660,7 +1653,7 @@ private fun StatsScreen() {
                                     .weight(1f)
                                     .fillMaxHeight(),
                                 horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.Bottom,
+                                verticalAlignment = Alignment.Bottom,
                             ) {
                                 Box(
                                     modifier = Modifier
