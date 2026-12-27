@@ -4,6 +4,7 @@ import android.app.UiModeManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.net.Network
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
@@ -63,6 +64,7 @@ class KShareEngine(context: Context, var deviceName: String) {
         val host: String,
         val port: Int,
         val isTv: Boolean = false,
+        val isDesktop: Boolean = false,
     )
 
     private val app = context.applicationContext
@@ -75,7 +77,11 @@ class KShareEngine(context: Context, var deviceName: String) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val saver = FileSaver(app)
     private val resumeStore = ResumeStore(app)
-    private val wifi = WifiKeeper(app)
+    @Volatile private var latestWifiNetwork: Network? = null
+    private val wifi = WifiKeeper(app) { network ->
+        latestWifiNetwork = network
+        if (lanTouched) lanDiscovery.onWifiNetworkChanged(network)
+    }
     private val secureRandom: SecureRandom by lazy { SecureRandom() }
 
     private val isWatchDevice: Boolean =
@@ -257,9 +263,27 @@ class KShareEngine(context: Context, var deviceName: String) {
             val direct = directLanPeers[devId]
             val nb = nearbyPeers[devId]
             when {
-                lan != null -> Peer(devId, lan.name, lan.isWatch, isTv = lan.deviceId.startsWith("T:"))
-                direct != null -> Peer(devId, direct.name, false, isTv = direct.isTv)
-                nb != null -> Peer(devId, nb.name, nb.isWatch, isTv = nb.isTv)
+                lan != null -> Peer(
+                    id = devId,
+                    name = lan.name,
+                    isWatch = lan.isWatch,
+                    isTv = lan.deviceId.startsWith("T:"),
+                    isDesktop = lan.isDesktop || lan.deviceId.startsWith("D:"),
+                )
+                direct != null -> Peer(
+                    id = devId,
+                    name = direct.name,
+                    isWatch = false,
+                    isTv = direct.isTv,
+                    isDesktop = direct.isDesktop,
+                )
+                nb != null -> Peer(
+                    id = devId,
+                    name = nb.name,
+                    isWatch = nb.isWatch,
+                    isTv = nb.isTv,
+                    isDesktop = false,
+                )
                 else -> null
             }
         }
@@ -329,14 +353,6 @@ class KShareEngine(context: Context, var deviceName: String) {
         } else {
             m.ifBlank { app.getString(R.string.core_err_unknown) }
         }
-    }
-
-    private fun isMissingPermissionError(e: Exception): Boolean {
-        val m = e.message.orEmpty()
-        return "MISSING_PERMISSION" in m ||
-            "8030" in m || "8031" in m || "8032" in m || "8033" in m ||
-            "8034" in m || "8035" in m || "8036" in m || "8037" in m ||
-            "8038" in m || "8039" in m
     }
 
     private fun isRetryableRadioError(e: Exception): Boolean {
@@ -465,8 +481,6 @@ class KShareEngine(context: Context, var deviceName: String) {
                     if (isRetryableRadioError(e) && attempt < TransferProtocol.MAX_RADIO_RETRIES) {
                         client.stopAdvertising()
                         startAdvertisingWithRetry(attempt + 1, gen)
-                    } else if (isTvDevice && isMissingPermissionError(e)) {
-                        _state.update { s -> if (s.stage == Stage.Idle) s.copy(stage = Stage.Advertising) else s }
                     } else if (lanControlServer == null) {
                         fail(describeNearbyError(e))
                     }
@@ -477,10 +491,11 @@ class KShareEngine(context: Context, var deviceName: String) {
     fun startDiscovery() {
         reset()
         sending = true
+        lanTouched = true
+        lanDiscovery.onWifiNetworkChanged(latestWifiNetwork)
+        lanDiscovery.startDiscovery()
         wifi.start()
         val gen = startGen
-        lanTouched = true
-        lanDiscovery.startDiscovery()
         startDiscoveryWithRetry(attempt = 0, gen = gen)
     }
 
@@ -507,8 +522,6 @@ class KShareEngine(context: Context, var deviceName: String) {
                     if (isRetryableRadioError(e) && attempt < TransferProtocol.MAX_RADIO_RETRIES) {
                         client.stopDiscovery()
                         startDiscoveryWithRetry(attempt + 1, gen)
-                    } else if (isTvDevice && isMissingPermissionError(e)) {
-                        _state.update { s -> if (s.stage == Stage.Idle) s.copy(stage = Stage.Discovering) else s }
                     } else if (lanPeers.isEmpty() && directLanPeers.isEmpty()) {
                         fail(describeNearbyError(e))
                     } else {
@@ -546,13 +559,14 @@ class KShareEngine(context: Context, var deviceName: String) {
         val safeId = deviceId.trim().ifEmpty { "P:lan_${host}_$port" }
         val safeName = name.trim().ifEmpty { host }
         val isTv = safeId.startsWith("T:")
-        directLanPeers[safeId] = DirectLanTarget(safeId, safeName, host, port, isTv)
+        val isDesktop = safeId.startsWith("D:")
+        directLanPeers[safeId] = DirectLanTarget(safeId, safeName, host, port, isTv, isDesktop)
         peerOrder.add(safeId)
         if (_state.value.stage == Stage.Idle) {
             _state.update { it.copy(stage = Stage.Discovering) }
         }
         publishPeers()
-        return Peer(safeId, safeName, false, isTv = isTv)
+        return Peer(safeId, safeName, false, isTv = isTv, isDesktop = isDesktop)
     }
 
     fun sendDirectLan(host: String, port: Int, deviceId: String, name: String, uris: List<Uri>) {
@@ -889,6 +903,7 @@ class KShareEngine(context: Context, var deviceName: String) {
             lanControlServer = server
             _lanListenEndpoint.value = LanListenEndpoint(bindIp, server.localPort, myDeviceId)
             lanTouched = true
+            lanDiscovery.onWifiNetworkChanged(latestWifiNetwork)
             lanDiscovery.startAdvertising(deviceName, server.localPort)
             _state.update { s -> if (s.stage == Stage.Idle) s.copy(stage = Stage.Advertising) else s }
 
