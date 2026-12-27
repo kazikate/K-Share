@@ -1,10 +1,18 @@
 package com.kshare.desktop
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -21,48 +29,26 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.graphics.shapes.CornerRounding
+import androidx.graphics.shapes.Morph
+import androidx.graphics.shapes.RoundedPolygon
+import androidx.graphics.shapes.star
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
-internal fun buildRoundedCookiePath(
-    size: Size,
-    lobes: Int = 9,
-    innerRadiusRatio: Float = 0.855f,
-): Path {
-    val cx = size.width / 2f
-    val cy = size.height / 2f
-    val outerR = size.minDimension * 0.495f
-    val innerR = outerR * innerRadiusRatio
-    val n = lobes * 2
+internal val cookie9Polygon: RoundedPolygon by lazy {
+    RoundedPolygon.star(numVerticesPerRadius = 9, innerRadius = 0.86f, rounding = CornerRounding(0.5f))
+}
 
-    val pts = Array(n) { i ->
-        val angle = (2.0 * PI * i) / n - PI / 2.0
-        val r = if (i % 2 == 0) outerR else innerR
-        Offset(
-            x = cx + r * cos(angle).toFloat(),
-            y = cy + r * sin(angle).toFloat(),
-        )
-    }
-
-    fun mid(a: Offset, b: Offset) = Offset((a.x + b.x) / 2f, (a.y + b.y) / 2f)
-
-    val path = Path()
-    val start = mid(pts[n - 1], pts[0])
-    path.moveTo(start.x, start.y)
-    for (i in 0 until n) {
-        val curr = pts[i]
-        val next = pts[(i + 1) % n]
-        val end = mid(curr, next)
-        path.quadraticTo(curr.x, curr.y, end.x, end.y)
-    }
-    path.close()
-    return path
+private val cookie9Cubics by lazy {
+    Morph(cookie9Polygon, cookie9Polygon).asCubics(0f)
 }
 
 internal val Cookie9SidedShape: Shape = object : Shape {
@@ -70,53 +56,77 @@ internal val Cookie9SidedShape: Shape = object : Shape {
         size: Size,
         layoutDirection: LayoutDirection,
         density: Density,
-    ): Outline = Outline.Generic(buildRoundedCookiePath(size, lobes = 9, innerRadiusRatio = 0.855f))
+    ): Outline {
+        val path = Path()
+        val r = size.minDimension / 2f
+        val cx = size.width / 2f
+        val cy = size.height / 2f
+        cookie9Cubics.forEachIndexed { i, c ->
+            if (i == 0) path.moveTo(cx + c.anchor0X * r, cy + c.anchor0Y * r)
+            path.cubicTo(
+                cx + c.control0X * r, cy + c.control0Y * r,
+                cx + c.control1X * r, cy + c.control1Y * r,
+                cx + c.anchor1X * r, cy + c.anchor1Y * r,
+            )
+        }
+        path.close()
+        return Outline.Generic(path)
+    }
+}
+
+private val loaderShapes: List<RoundedPolygon> by lazy {
+    listOf(
+        RoundedPolygon.star(numVerticesPerRadius = 8, innerRadius = 0.8f, rounding = CornerRounding(0.4f)),
+        RoundedPolygon(numVertices = 5, rounding = CornerRounding(0.35f)),
+        RoundedPolygon.star(numVerticesPerRadius = 9, innerRadius = 0.85f, rounding = CornerRounding(0.5f)),
+        RoundedPolygon(numVertices = 4, rounding = CornerRounding(0.4f)),
+        RoundedPolygon.star(numVerticesPerRadius = 12, innerRadius = 0.75f, rounding = CornerRounding(0.3f)),
+    )
+}
+
+private val loaderMorphs: List<Morph> by lazy {
+    loaderShapes.indices.map { Morph(loaderShapes[it], loaderShapes[(it + 1) % loaderShapes.size]) }
 }
 
 @Composable
-internal fun MorphingLoadingIndicator(
-    color: Color,
-    containerColor: Color,
-    phase: Float,
-    rotationDeg: Float,
+internal fun ExpressiveLoader(
     modifier: Modifier = Modifier,
+    color: Color = MaterialTheme.colorScheme.primary,
 ) {
+    val transition = rememberInfiniteTransition(label = "desktopLoader")
+    val t by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = loaderMorphs.size.toFloat(),
+        animationSpec = infiniteRepeatable(tween(durationMillis = 1100 * loaderMorphs.size, easing = LinearEasing)),
+        label = "morph",
+    )
+    val angle by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(durationMillis = 5000, easing = LinearEasing)),
+        label = "rotation",
+    )
+
     Canvas(modifier) {
+        val index = t.toInt().coerceIn(0, loaderMorphs.size - 1)
+        val frac = (t - index).coerceIn(0f, 1f)
+        val p = FastOutSlowInEasing.transform(((frac - 0.3f) / 0.7f).coerceIn(0f, 1f))
+        val cubics = loaderMorphs[index].asCubics(p)
+
         val cx = size.width / 2f
         val cy = size.height / 2f
-        drawCircle(
-            color = containerColor,
-            radius = size.minDimension * 0.49f,
-            center = Offset(cx, cy),
-        )
-
-        val morph = (sin(phase.toDouble()).toFloat() + 1f) / 2f
-        val lobes = 7
-        val innerRatio = 0.72f + morph * 0.14f
-        val outerR = size.minDimension * 0.34f
-        val innerR = outerR * innerRatio
-        val n = lobes * 2
-        val rotRad = rotationDeg * (PI / 180.0)
-
-        val pts = Array(n) { i ->
-            val angle = (2.0 * PI * i) / n + rotRad
-            val r = if (i % 2 == 0) outerR else innerR
-            Offset(cx + r * cos(angle).toFloat(), cy + r * sin(angle).toFloat())
-        }
-
-        fun mid(a: Offset, b: Offset) = Offset((a.x + b.x) / 2f, (a.y + b.y) / 2f)
-
+        val r = size.minDimension / 2f * 0.92f
         val path = Path()
-        val start = mid(pts[n - 1], pts[0])
-        path.moveTo(start.x, start.y)
-        for (i in 0 until n) {
-            val curr = pts[i]
-            val next = pts[(i + 1) % n]
-            val end = mid(curr, next)
-            path.quadraticTo(curr.x, curr.y, end.x, end.y)
+        cubics.forEachIndexed { i, c ->
+            if (i == 0) path.moveTo(cx + c.anchor0X * r, cy + c.anchor0Y * r)
+            path.cubicTo(
+                cx + c.control0X * r, cy + c.control0Y * r,
+                cx + c.control1X * r, cy + c.control1Y * r,
+                cx + c.anchor1X * r, cy + c.anchor1Y * r,
+            )
         }
         path.close()
-        drawPath(path = path, color = color)
+        rotate(angle, Offset(cx, cy)) { drawPath(path, color) }
     }
 }
 
