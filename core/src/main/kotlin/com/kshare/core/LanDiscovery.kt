@@ -13,6 +13,7 @@ import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.SocketTimeoutException
 import java.nio.charset.StandardCharsets
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -165,7 +166,7 @@ internal class LanDiscovery(
                     val now = System.currentTimeMillis()
                     if (now - lastBeaconMs >= UDP_BEACON_INTERVAL_MS) {
                         lastBeaconMs = now
-                        val targets = collectBroadcastAddresses()
+                        val targets = collectBroadcastAddresses(findWifiIpv4())
                         for (addr in targets) {
                             runCatching {
                                 sock.send(DatagramPacket(payload, payload.size, addr, UDP_PORT))
@@ -272,7 +273,7 @@ internal class LanDiscovery(
                 runCatching { mgr.discoverServices(SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, listener) }
             }
 
-            // 2) UDP Broadcast dinleyicisi + Aktif Probe gönderici
+            // 2) UDP Broadcast dinleyicisi + wlan0 üzerinden Aktif Probe gönderici
             udpDiscRunning = true
             startUdpDiscoveryInternal()
         }
@@ -290,12 +291,14 @@ internal class LanDiscovery(
 
         udpDiscThread = Thread({
             var sock: DatagramSocket? = null
+            var boundProbeSock: DatagramSocket? = null
+            var boundProbeIp: String? = null
             try {
                 sock = DatagramSocket(null).apply {
                     reuseAddress = true
                     broadcast = true
                     bind(InetSocketAddress(UDP_PORT))
-                    soTimeout = 600
+                    soTimeout = 500
                 }
                 if (wifiNet != null) {
                     runCatching { wifiNet.bindSocket(sock) }
@@ -308,10 +311,22 @@ internal class LanDiscovery(
                     val nowBefore = System.currentTimeMillis()
                     if (nowBefore - lastProbeMs >= UDP_PROBE_INTERVAL_MS) {
                         lastProbeMs = nowBefore
-                        for (addr in collectBroadcastAddresses()) {
-                            runCatching {
-                                sock.send(DatagramPacket(probePayload, probePayload.size, addr, UDP_PORT))
-                            }
+                        val currentWifiIp = findWifiIpv4()
+                        if (currentWifiIp != null && currentWifiIp != boundProbeIp) {
+                            runCatching { boundProbeSock?.close() }
+                            boundProbeSock = runCatching {
+                                DatagramSocket(InetSocketAddress(InetAddress.getByName(currentWifiIp), 0)).apply {
+                                    broadcast = true
+                                }.also { s ->
+                                    if (wifiNet != null) runCatching { wifiNet.bindSocket(s) }
+                                }
+                            }.getOrNull()
+                            boundProbeIp = if (boundProbeSock != null) currentWifiIp else null
+                        }
+                        for (addr in collectBroadcastAddresses(currentWifiIp)) {
+                            val pkt = DatagramPacket(probePayload, probePayload.size, addr, UDP_PORT)
+                            runCatching { sock.send(pkt) }
+                            boundProbeSock?.let { runCatching { it.send(pkt) } }
                         }
                     }
 
@@ -345,6 +360,7 @@ internal class LanDiscovery(
             } catch (_: Exception) {
             } finally {
                 if (udpListenSocket === sock) udpListenSocket = null
+                runCatching { boundProbeSock?.close() }
                 runCatching { sock?.close() }
             }
         }, "kshare-lan-disc").apply {
@@ -408,15 +424,61 @@ internal class LanDiscovery(
         )
     }
 
-    private fun collectBroadcastAddresses(): List<InetAddress> {
-        val out = LinkedHashSet<InetAddress>()
+    private fun findWifiIpv4(): String? {
+        var fallback: String? = null
         runCatching {
             val ifaces = NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
             for (ni in ifaces) {
-                if (!ni.isUp || ni.isLoopback) continue
+                if (!ni.isUp || ni.isLoopback || ni.isPointToPoint) continue
+                val name = ni.name.orEmpty().lowercase(Locale.ROOT)
+                val ipv4 = ni.inetAddresses.toList()
+                    .filterIsInstance<Inet4Address>()
+                    .firstOrNull { !it.isLoopbackAddress && it.isSiteLocalAddress }
+                    ?.hostAddress ?: continue
+                if ("wlan" in name || "wifi" in name || "eth" in name) return ipv4
+                if (fallback == null) fallback = ipv4
+            }
+        }
+        return fallback
+    }
+
+    private fun collectBroadcastAddresses(wifiIp: String? = null): List<InetAddress> {
+        val out = LinkedHashSet<InetAddress>()
+        if (!wifiIp.isNullOrBlank()) {
+            val octets = wifiIp.split('.')
+            if (octets.size == 4) {
+                runCatching { out += InetAddress.getByName("${octets[0]}.${octets[1]}.${octets[2]}.255") }
+            }
+        }
+        runCatching {
+            val ifaces = NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
+            for (ni in ifaces) {
+                if (!ni.isUp || ni.isLoopback || ni.isPointToPoint) continue
                 for (ia in ni.interfaceAddresses) {
                     val bcast = ia.broadcast
-                    if (bcast is Inet4Address) out += bcast
+                    if (bcast is Inet4Address) {
+                        out += bcast
+                        continue
+                    }
+                    val ipv4 = ia.address as? Inet4Address ?: continue
+                    if (ipv4.isLoopbackAddress || !ipv4.isSiteLocalAddress) continue
+                    val prefix = ia.networkPrefixLength.toInt()
+                    if (prefix in 1..30) {
+                        val bytes = ipv4.address
+                        val ipInt = ((bytes[0].toInt() and 0xFF) shl 24) or
+                            ((bytes[1].toInt() and 0xFF) shl 16) or
+                            ((bytes[2].toInt() and 0xFF) shl 8) or
+                            (bytes[3].toInt() and 0xFF)
+                        val mask = (-1) shl (32 - prefix)
+                        val bcastInt = ipInt or mask.inv()
+                        val bcastBytes = byteArrayOf(
+                            (bcastInt ushr 24).toByte(),
+                            (bcastInt ushr 16).toByte(),
+                            (bcastInt ushr 8).toByte(),
+                            bcastInt.toByte(),
+                        )
+                        runCatching { out += InetAddress.getByAddress(bcastBytes) }
+                    }
                 }
             }
         }
