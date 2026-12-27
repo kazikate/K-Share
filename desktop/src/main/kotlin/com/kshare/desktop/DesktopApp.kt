@@ -40,6 +40,7 @@ import com.kshare.desktop.net.DesktopSettings
 import com.kshare.desktop.net.DesktopSettingsState
 import com.kshare.desktop.net.DesktopStatsSnapshot
 import com.kshare.desktop.net.DesktopStatsStore
+import com.kshare.desktop.net.DesktopWebServer
 import com.kshare.desktop.net.LanPeer
 import com.kshare.desktop.net.PeerDeviceType
 import com.kshare.desktop.net.RecentTransferLog
@@ -55,6 +56,7 @@ import com.kshare.desktop.ui.ReceiveScreen
 import com.kshare.desktop.ui.SendScreen
 import com.kshare.desktop.ui.SettingsScreen
 import com.kshare.desktop.ui.StatsScreen
+import com.kshare.desktop.ui.WebQrScreen
 import java.io.File
 import java.time.LocalDate
 import kotlin.math.PI
@@ -107,6 +109,7 @@ fun KShareLiveDesktopApp(
     settings: DesktopSettings,
     statsStore: DesktopStatsStore,
     engine: DesktopEngine,
+    webServer: DesktopWebServer,
     externalDroppedFiles: List<File>,
     onConsumeExternalDrop: () -> Unit,
 ) {
@@ -115,17 +118,23 @@ fun KShareLiveDesktopApp(
     val shareState by engine.state.collectAsState()
     val endpoint by engine.listenEndpoint.collectAsState()
     val savedFiles by engine.savedFiles.collectAsState()
+    val webState by webServer.state.collectAsState()
 
     var selectedTab by remember { mutableStateOf(DesktopTab.Receive) }
+    var showWebQr by remember { mutableStateOf(false) }
     var selectedFiles by remember { mutableStateOf<List<File>>(emptyList()) }
     var selectedPeerId by remember { mutableStateOf<String?>(null) }
     var scanningOverlay by remember { mutableStateOf(false) }
 
-    LaunchedEffect(externalDroppedFiles) {
+    LaunchedEffect(externalDroppedFiles, showWebQr) {
         if (externalDroppedFiles.isNotEmpty()) {
-            selectedFiles = (selectedFiles + externalDroppedFiles).distinctBy { it.absolutePath }
-            selectedTab = DesktopTab.Send
-            scanningOverlay = false
+            if (showWebQr) {
+                webServer.addSharedFiles(externalDroppedFiles)
+            } else {
+                selectedFiles = (selectedFiles + externalDroppedFiles).distinctBy { it.absolutePath }
+                selectedTab = DesktopTab.Send
+                scanningOverlay = false
+            }
             onConsumeExternalDrop()
         }
     }
@@ -195,7 +204,10 @@ fun KShareLiveDesktopApp(
                         deviceName = settingsState.deviceName,
                         badgeSpin = badgeSpin,
                         forceExpanded = false,
-                        onSelect = { selectedTab = it },
+                        onSelect = { tab ->
+                            showWebQr = false
+                            selectedTab = tab
+                        },
                     )
 
                     Box(
@@ -203,106 +215,135 @@ fun KShareLiveDesktopApp(
                             .weight(1f)
                             .fillMaxHeight(),
                     ) {
-                        when (selectedTab) {
-                            DesktopTab.Receive -> ReceiveScreen(
-                                state = shareState,
-                                deviceName = settingsState.deviceName,
-                                endpoint = endpoint,
-                                downloadDir = settingsState.downloadDir,
-                                savedFiles = savedFiles,
-                                badgeSpin = badgeSpin,
-                                wavePhase = wavePhase,
-                                onRefresh = {
-                                    engine.startReceiving()
-                                    engine.refreshSavedFiles()
-                                },
-                                onOpenWebQr = {},
-                                onOpenFolder = { DesktopOsActions.openFolder(settingsState.downloadDir) },
-                                onOpenFile = DesktopOsActions::openFile,
-                                onTogglePause = engine::togglePause,
-                                onCancelTransfer = engine::cancelTransfer,
-                                onCancelItem = engine::cancelItem,
-                            )
-
-                            DesktopTab.Send -> SendScreen(
-                                state = shareState,
-                                selectedFiles = selectedFiles,
-                                selectedPeerId = selectedPeerId,
-                                scanningOverlay = scanningOverlay,
-                                badgeSpin = badgeSpin,
-                                wavePhase = wavePhase,
-                                ringRotation = ringRotation,
-                                onPickFiles = {
+                        if (showWebQr) {
+                            WebQrScreen(
+                                state = webState,
+                                onAddFiles = {
                                     val picked = DesktopOsActions.pickFiles()
-                                    if (picked.isNotEmpty()) {
-                                        selectedFiles = (selectedFiles + picked).distinctBy { it.absolutePath }
-                                        scanningOverlay = false
-                                    }
+                                    if (picked.isNotEmpty()) webServer.addSharedFiles(picked)
                                 },
-                                onPasteClipboard = {
-                                    val pasted = DesktopOsActions.readClipboardFiles()
-                                    if (pasted.isNotEmpty()) {
-                                        selectedFiles = (selectedFiles + pasted).distinctBy { it.absolutePath }
-                                        scanningOverlay = false
-                                    }
-                                },
-                                onOpenWebQr = {},
-                                onRemoveFile = { file -> selectedFiles = selectedFiles.filterNot { it.absolutePath == file.absolutePath } },
-                                onClearFiles = { selectedFiles = emptyList() },
-                                onSelectPeer = { peer -> selectedPeerId = peer.deviceId },
-                                onSendToPeer = { peer ->
-                                    selectedPeerId = peer.deviceId
-                                    if (selectedFiles.isNotEmpty()) {
-                                        engine.sendTo(peer.deviceId, selectedFiles)
-                                    }
-                                },
-                                onScanToggle = {
-                                    scanningOverlay = !scanningOverlay
-                                    if (scanningOverlay) engine.startDiscovery()
-                                },
-                                onTogglePause = engine::togglePause,
-                                onCancelTransfer = engine::cancelTransfer,
-                                onCancelItem = engine::cancelItem,
-                                onDoneDismiss = {
-                                    selectedFiles = emptyList()
-                                    engine.startDiscovery()
+                                onRemoveFile = webServer::removeSharedFile,
+                                onClearFiles = webServer::clearSharedFiles,
+                                onOpenFile = DesktopOsActions::openFile,
+                                onUpdateConfig = webServer::updateConfig,
+                                onApproveClient = webServer::approveClient,
+                                onDenyClient = webServer::denyClient,
+                                onStartServer = { webServer.start() },
+                                onStopServer = {
+                                    webServer.stop()
+                                    showWebQr = false
                                 },
                             )
-
-                            DesktopTab.Stats -> StatsScreen(
-                                snapshot = statsSnapshot,
-                                statsEnabled = settingsState.statsEnabled,
-                                onEnableStats = { settings.updateStatsEnabled(true) },
-                                onClearStats = statsStore::clear,
-                            )
-
-                            DesktopTab.Settings -> SettingsScreen(
-                                initialTab = DesktopSettingsTab.Appearance,
-                                settingsState = settingsState,
-                                badgeSpin = badgeSpin,
-                                onThemeModeChange = settings::updateThemeMode,
-                                onAmoledBlackChange = settings::updateAmoledBlack,
-                                onParallelChange = settings::updateParallelEnabled,
-                                onMinimizeToTrayChange = settings::updateMinimizeToTray,
-                                onStatsEnabledChange = settings::updateStatsEnabled,
-                                onAutoAcceptChange = settings::updateAutoAccept,
-                                onAutoUpdateChange = settings::updateAutoUpdate,
-                                onPickDownloadFolder = {
-                                    DesktopOsActions.pickFolder(settingsState.downloadDir)?.let { dir ->
-                                        settings.updateDownloadDir(dir)
+                        } else {
+                            when (selectedTab) {
+                                DesktopTab.Receive -> ReceiveScreen(
+                                    state = shareState,
+                                    deviceName = settingsState.deviceName,
+                                    endpoint = endpoint,
+                                    downloadDir = settingsState.downloadDir,
+                                    savedFiles = savedFiles,
+                                    badgeSpin = badgeSpin,
+                                    wavePhase = wavePhase,
+                                    onRefresh = {
+                                        engine.startReceiving()
                                         engine.refreshSavedFiles()
-                                    }
-                                },
-                                onUpdateDeviceName = { name ->
-                                    settings.updateDeviceName(name)
-                                    if (selectedTab == DesktopTab.Receive) engine.startReceiving()
-                                },
-                                onResetDeviceName = {
-                                    settings.resetDeviceName()
-                                    if (selectedTab == DesktopTab.Receive) engine.startReceiving()
-                                },
-                                onRemoveTrustedPeer = settings::removeTrustedDevice,
-                            )
+                                    },
+                                    onOpenWebQr = {
+                                        webServer.start()
+                                        showWebQr = true
+                                    },
+                                    onOpenFolder = { DesktopOsActions.openFolder(settingsState.downloadDir) },
+                                    onOpenFile = DesktopOsActions::openFile,
+                                    onTogglePause = engine::togglePause,
+                                    onCancelTransfer = engine::cancelTransfer,
+                                    onCancelItem = engine::cancelItem,
+                                )
+
+                                DesktopTab.Send -> SendScreen(
+                                    state = shareState,
+                                    selectedFiles = selectedFiles,
+                                    selectedPeerId = selectedPeerId,
+                                    scanningOverlay = scanningOverlay,
+                                    badgeSpin = badgeSpin,
+                                    wavePhase = wavePhase,
+                                    ringRotation = ringRotation,
+                                    onPickFiles = {
+                                        val picked = DesktopOsActions.pickFiles()
+                                        if (picked.isNotEmpty()) {
+                                            selectedFiles = (selectedFiles + picked).distinctBy { it.absolutePath }
+                                            scanningOverlay = false
+                                        }
+                                    },
+                                    onPasteClipboard = {
+                                        val pasted = DesktopOsActions.readClipboardFiles()
+                                        if (pasted.isNotEmpty()) {
+                                            selectedFiles = (selectedFiles + pasted).distinctBy { it.absolutePath }
+                                            scanningOverlay = false
+                                        }
+                                    },
+                                    onOpenWebQr = {
+                                        webServer.start(selectedFiles)
+                                        showWebQr = true
+                                    },
+                                    onRemoveFile = { file ->
+                                        selectedFiles = selectedFiles.filterNot { it.absolutePath == file.absolutePath }
+                                    },
+                                    onClearFiles = { selectedFiles = emptyList() },
+                                    onSelectPeer = { peer -> selectedPeerId = peer.deviceId },
+                                    onSendToPeer = { peer ->
+                                        selectedPeerId = peer.deviceId
+                                        if (selectedFiles.isNotEmpty()) {
+                                            engine.sendTo(peer.deviceId, selectedFiles)
+                                        }
+                                    },
+                                    onScanToggle = {
+                                        scanningOverlay = !scanningOverlay
+                                        if (scanningOverlay) engine.startDiscovery()
+                                    },
+                                    onTogglePause = engine::togglePause,
+                                    onCancelTransfer = engine::cancelTransfer,
+                                    onCancelItem = engine::cancelItem,
+                                    onDoneDismiss = {
+                                        selectedFiles = emptyList()
+                                        engine.startDiscovery()
+                                    },
+                                )
+
+                                DesktopTab.Stats -> StatsScreen(
+                                    snapshot = statsSnapshot,
+                                    statsEnabled = settingsState.statsEnabled,
+                                    onEnableStats = { settings.updateStatsEnabled(true) },
+                                    onClearStats = statsStore::clear,
+                                )
+
+                                DesktopTab.Settings -> SettingsScreen(
+                                    initialTab = DesktopSettingsTab.Appearance,
+                                    settingsState = settingsState,
+                                    badgeSpin = badgeSpin,
+                                    onThemeModeChange = settings::updateThemeMode,
+                                    onAmoledBlackChange = settings::updateAmoledBlack,
+                                    onParallelChange = settings::updateParallelEnabled,
+                                    onMinimizeToTrayChange = settings::updateMinimizeToTray,
+                                    onStatsEnabledChange = settings::updateStatsEnabled,
+                                    onAutoAcceptChange = settings::updateAutoAccept,
+                                    onAutoUpdateChange = settings::updateAutoUpdate,
+                                    onPickDownloadFolder = {
+                                        DesktopOsActions.pickFolder(settingsState.downloadDir)?.let { dir ->
+                                            settings.updateDownloadDir(dir)
+                                            engine.refreshSavedFiles()
+                                        }
+                                    },
+                                    onUpdateDeviceName = { name ->
+                                        settings.updateDeviceName(name)
+                                        if (selectedTab == DesktopTab.Receive) engine.startReceiving()
+                                    },
+                                    onResetDeviceName = {
+                                        settings.resetDeviceName()
+                                        if (selectedTab == DesktopTab.Receive) engine.startReceiving()
+                                    },
+                                    onRemoveTrustedPeer = settings::removeTrustedDevice,
+                                )
+                            }
                         }
                     }
                 }
