@@ -1,12 +1,24 @@
 package com.kshare.desktop.ui
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.keyframes
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
@@ -43,12 +55,19 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -78,6 +97,9 @@ import java.io.File
 import javax.imageio.ImageIO
 import javax.swing.JFileChooser
 import javax.swing.SwingUtilities
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 
 internal val ExpressiveGreenContainer = Color(0xFF0B5128)
 internal val ExpressiveOnGreen = Color(0xFFB7F5C0)
@@ -495,102 +517,218 @@ internal fun MaterialCancelIconButton(onClick: () -> Unit) {
 }
 
 @Composable
+internal fun ExpressiveIndeterminateWavyRing(
+    activeColor: Color,
+    trackColor: Color,
+    strokeWidth: Dp = 6.dp,
+    modifier: Modifier = Modifier,
+) {
+    val transition = rememberInfiniteTransition(label = "expressiveIndeterminateWavy")
+
+    val baseRotation by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(durationMillis = 2_400, easing = LinearEasing)),
+        label = "baseRot",
+    )
+
+    val wavePhase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = (2.0 * PI).toFloat(),
+        animationSpec = infiniteRepeatable(tween(durationMillis = 1_100, easing = LinearEasing)),
+        label = "wavePhase",
+    )
+
+    val headAngle by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            keyframes {
+                durationMillis = 1_600
+                0f at 0 using FastOutSlowInEasing
+                290f at 800 using FastOutSlowInEasing
+                360f at 1_600
+            },
+        ),
+        label = "headAngle",
+    )
+    val tailAngle by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            keyframes {
+                durationMillis = 1_600
+                0f at 0
+                35f at 650 using FastOutSlowInEasing
+                360f at 1_600
+            },
+        ),
+        label = "tailAngle",
+    )
+
+    Canvas(modifier = modifier) {
+        val strokePx = strokeWidth.toPx()
+        val amp = strokePx * 0.52f
+        val radius = (size.minDimension / 2f) - strokePx - amp
+        if (radius <= 0f) return@Canvas
+
+        val cx = size.width / 2f
+        val cy = size.height / 2f
+
+        val startDeg = baseRotation + tailAngle - 90f
+        val sweepDeg = (headAngle - tailAngle).coerceIn(22f, 295f)
+        val gapDeg = 12f
+
+        val trackSweep = (360f - sweepDeg - gapDeg * 2f).coerceAtLeast(0f)
+        if (trackSweep > 2f) {
+            drawArc(
+                color = trackColor,
+                startAngle = startDeg + sweepDeg + gapDeg,
+                sweepAngle = trackSweep,
+                useCenter = false,
+                topLeft = Offset(cx - radius, cy - radius),
+                size = Size(radius * 2f, radius * 2f),
+                style = Stroke(width = strokePx * 0.72f, cap = StrokeCap.Round),
+            )
+        }
+
+        val path = Path()
+        val steps = (sweepDeg * 1.4f).toInt().coerceIn(28, 320)
+        val waveCount = 24f
+        for (i in 0..steps) {
+            val frac = i.toFloat() / steps.toFloat()
+            val deg = startDeg + sweepDeg * frac
+            val rad = Math.toRadians(deg.toDouble())
+            val edgeFade = sin(frac * PI).toFloat().coerceIn(0f, 1f)
+            val r = radius + sin(rad * waveCount + wavePhase).toFloat() * amp * edgeFade
+            val x = cx + cos(rad).toFloat() * r
+            val y = cy + sin(rad).toFloat() * r
+            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+
+        drawPath(
+            path = path,
+            color = activeColor,
+            style = Stroke(width = strokePx, cap = StrokeCap.Round),
+        )
+    }
+}
+
+@Composable
 internal fun DesktopIncomingOverlay(
-    request: IncomingRequest,
+    request: IncomingRequest?,
     onAccept: () -> Unit,
     onTrustAndAccept: () -> Unit,
     onDecline: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val formattedCode = request.code.chunked(3).joinToString(" ")
+    var lastRequest by remember { mutableStateOf(request) }
+    if (request != null) lastRequest = request
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.68f))
-            .clickable(enabled = false) {},
-        contentAlignment = Alignment.Center,
+    AnimatedVisibility(
+        visible = request != null,
+        enter = fadeIn(tween(180)),
+        exit = fadeOut(tween(150)),
     ) {
-        Surface(
-            shape = RoundedCornerShape(30.dp),
-            color = scheme.surfaceContainerHigh,
-            modifier = Modifier.width(460.dp),
+        val current = lastRequest ?: return@AnimatedVisibility
+        val formattedCode = current.code.chunked(3).joinToString(" ")
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.68f))
+                .clickable(enabled = false) {},
+            contentAlignment = Alignment.Center,
         ) {
-            Column(
-                modifier = Modifier.padding(26.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+            Surface(
+                shape = RoundedCornerShape(30.dp),
+                color = scheme.surfaceContainerHigh,
+                modifier = Modifier
+                    .width(460.dp)
+                    .animateEnterExit(
+                        enter = scaleIn(
+                            animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
+                            initialScale = 0.86f,
+                        ),
+                        exit = scaleOut(tween(140), targetScale = 0.92f),
+                    ),
             ) {
-                Text(
-                    text = "Incoming Transfer Request",
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = scheme.onSurface,
-                )
-                Text(
-                    text = request.name,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = scheme.primary,
-                )
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = scheme.surfaceContainerHighest,
+                Column(
+                    modifier = Modifier.padding(26.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Text(
-                        text = formattedCode,
-                        style = MaterialTheme.typography.headlineMedium.copy(
-                            fontFamily = FontFamily.Monospace,
-                            letterSpacing = 5.sp,
-                        ),
+                        text = "Incoming Transfer Request",
+                        style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold,
                         color = scheme.onSurface,
-                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 10.dp),
                     )
-                }
+                    Text(
+                        text = current.name,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = scheme.primary,
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = scheme.surfaceContainerHighest,
+                    ) {
+                        Text(
+                            text = formattedCode,
+                            style = MaterialTheme.typography.headlineMedium.copy(
+                                fontFamily = FontFamily.Monospace,
+                                letterSpacing = 5.sp,
+                            ),
+                            fontWeight = FontWeight.Bold,
+                            color = scheme.onSurface,
+                            modifier = Modifier.padding(horizontal = 24.dp, vertical = 10.dp),
+                        )
+                    }
 
-                Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(4.dp))
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        FilledTonalButton(
+                            onClick = onDecline,
+                            shape = CircleShape,
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = scheme.errorContainer,
+                                contentColor = scheme.onErrorContainer,
+                            ),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Decline")
+                        }
+                        Button(
+                            onClick = onAccept,
+                            shape = CircleShape,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Accept")
+                        }
+                    }
+
                     FilledTonalButton(
-                        onClick = onDecline,
+                        onClick = onTrustAndAccept,
                         shape = CircleShape,
                         colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = scheme.errorContainer,
-                            contentColor = scheme.onErrorContainer,
+                            containerColor = scheme.secondaryContainer,
+                            contentColor = scheme.onSecondaryContainer,
                         ),
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Decline")
+                        Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Trust Device & Accept")
                     }
-                    Button(
-                        onClick = onAccept,
-                        shape = CircleShape,
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Accept")
-                    }
-                }
-
-                FilledTonalButton(
-                    onClick = onTrustAndAccept,
-                    shape = CircleShape,
-                    colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = scheme.secondaryContainer,
-                        contentColor = scheme.onSecondaryContainer,
-                    ),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Trust Device & Accept")
                 }
             }
         }
