@@ -726,6 +726,7 @@ internal fun TvSendScreen(
                                         when {
                                             activePeer?.isWatch == true -> TvWatchGlyph(90.dp, scheme.onPrimaryContainer, scheme.primaryContainer)
                                             activePeer?.isTv == true -> TvGlyph(68.dp, scheme.onPrimaryContainer, scheme.primaryContainer)
+                                            activePeer?.isDesktop == true -> DesktopGlyph(70.dp, scheme.onPrimaryContainer, scheme.primaryContainer)
                                             else -> PhoneGlyph(82.dp, scheme.onPrimaryContainer, scheme.primaryContainer)
                                         }
                                     }
@@ -1094,6 +1095,7 @@ private fun TvPeerCard(
             when {
                 peer.isWatch -> TvWatchGlyph(badgeSize * 0.78f, glyphTint, badgeBg)
                 peer.isTv -> TvGlyph(badgeSize * 0.58f, glyphTint, badgeBg)
+                peer.isDesktop -> DesktopGlyph(badgeSize * 0.60f, glyphTint, badgeBg)
                 else -> PhoneGlyph(badgeSize * 0.70f, glyphTint, badgeBg)
             }
         }
@@ -1101,6 +1103,7 @@ private fun TvPeerCard(
         val subtitleText = when {
             peer.isWatch -> "Wear OS"
             peer.isTv -> "Android TV"
+            peer.isDesktop -> tvUiTr("Masaüstü PC", "Desktop PC")
             else -> tvUiTr("Göndermek için tıkla", "Click to send")
         }
 
