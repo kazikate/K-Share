@@ -28,7 +28,14 @@ compose.desktop {
             packageVersion = "1.0.0"
             description = "Fast, encrypted local file sharing across Phone, Watch, TV and PC"
             vendor = "kazikate"
-            includeAllModules = true
+
+            modules(
+                "java.desktop",
+                "java.logging",
+                "jdk.crypto.ec",
+                "jdk.localedata",
+                "jdk.unsupported",
+            )
 
             windows {
                 menuGroup = "K-Share"
