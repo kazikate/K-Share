@@ -615,6 +615,83 @@ internal fun ExpressiveIndeterminateWavyRing(
 }
 
 @Composable
+internal fun ExpressiveDeterminateWavyRing(
+    progress: Float,
+    wavePhase: Float,
+    activeColor: Color,
+    trackColor: Color,
+    strokeWidth: Dp = 6.dp,
+    modifier: Modifier = Modifier,
+) {
+    val smoothProgress by animateFloatAsState(
+        targetValue = progress.coerceIn(0f, 1f),
+        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+        label = "detWavyProgress",
+    )
+
+    Canvas(modifier = modifier) {
+        val strokePx = strokeWidth.toPx()
+        val amp = strokePx * 0.52f
+        val radius = (size.minDimension / 2f) - strokePx - amp
+        if (radius <= 0f) return@Canvas
+
+        val cx = size.width / 2f
+        val cy = size.height / 2f
+
+        if (smoothProgress <= 0.005f) {
+            drawArc(
+                color = trackColor,
+                startAngle = -90f,
+                sweepAngle = 360f,
+                useCenter = false,
+                topLeft = Offset(cx - radius, cy - radius),
+                size = Size(radius * 2f, radius * 2f),
+                style = Stroke(width = strokePx * 0.72f, cap = StrokeCap.Round),
+            )
+            return@Canvas
+        }
+
+        val startDeg = -90f
+        val sweepDeg = smoothProgress * 360f
+        val gapDeg = minOf(12f, (360f - sweepDeg) / 2f)
+
+        val trackSweep = (360f - sweepDeg - gapDeg * 2f).coerceAtLeast(0f)
+        if (trackSweep > 2f) {
+            drawArc(
+                color = trackColor,
+                startAngle = startDeg + sweepDeg + gapDeg,
+                sweepAngle = trackSweep,
+                useCenter = false,
+                topLeft = Offset(cx - radius, cy - radius),
+                size = Size(radius * 2f, radius * 2f),
+                style = Stroke(width = strokePx * 0.72f, cap = StrokeCap.Round),
+            )
+        }
+
+        val isClosed = smoothProgress >= 0.995f
+        val path = Path()
+        val steps = (sweepDeg * 1.4f).toInt().coerceIn(28, 360)
+        val waveCount = 24f
+        for (i in 0..steps) {
+            val frac = i.toFloat() / steps.toFloat()
+            val deg = startDeg + sweepDeg * frac
+            val rad = Math.toRadians(deg.toDouble())
+            val edgeFade = if (isClosed) 1f else minOf(frac * 8f, (1f - frac) * 8f, 1f)
+            val r = radius + sin(rad * waveCount + wavePhase).toFloat() * amp * edgeFade
+            val x = cx + cos(rad).toFloat() * r
+            val y = cy + sin(rad).toFloat() * r
+            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+
+        drawPath(
+            path = path,
+            color = activeColor,
+            style = Stroke(width = strokePx, cap = StrokeCap.Round),
+        )
+    }
+}
+
+@Composable
 internal fun DesktopIncomingOverlay(
     request: IncomingRequest?,
     onAccept: () -> Unit,
