@@ -247,10 +247,10 @@ val generateInstallerAssets by tasks.registering {
                 val escBanner = bannerBmp.absolutePath.replace("&", "&amp;")
                 val vars = buildString {
                     if (!raw.contains("WixUIDialogBmp")) {
-                        appendLine("    <WixVariable Id=""WixUIDialogBmp"" Value=""$escDialog""/>")
+                        appendLine("    <WixVariable Id=\"WixUIDialogBmp\" Value=\"$escDialog\"/>")
                     }
                     if (!raw.contains("WixUIBannerBmp")) {
-                        appendLine("    <WixVariable Id=""WixUIBannerBmp"" Value=""$escBanner""/>")
+                        appendLine("    <WixVariable Id=\"WixUIBannerBmp\" Value=\"$escBanner\"/>")
                     }
                 }
                 val patched = raw.replace("</Product>", "$vars  </Product>")
