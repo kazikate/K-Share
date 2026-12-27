@@ -17,11 +17,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -241,17 +240,27 @@ internal fun ReceiveScreen(
                 )
             }
 
-            LazyColumn(
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(2),
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                items(state.transfers, key = { it.id }) { item ->
+                itemsIndexed(
+                    items = state.transfers,
+                    key = { _, item -> item.id },
+                    span = { index, _ ->
+                        val isOddLast = state.transfers.size % 2 == 1 && index == state.transfers.lastIndex
+                        GridItemSpan(if (isOddLast) 2 else 1)
+                    },
+                ) { _, item ->
                     IncomingTransferRow(
                         item = item,
                         badgeSpin = badgeSpin,
                         wavePhase = wavePhase,
                         onOpen = { item.file?.let(onOpenFile) },
                         onCancel = { onCancelItem(item.id) },
+                        modifier = Modifier.animateItem(),
                     )
                 }
             }
@@ -300,8 +309,19 @@ internal fun ReceiveScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    items(savedFiles, key = { it.file.absolutePath }) { file ->
-                        ReceivedFileCard(file = file, onOpen = { onOpenFile(file.file) })
+                    itemsIndexed(
+                        items = savedFiles,
+                        key = { _, file -> file.file.absolutePath },
+                        span = { index, _ ->
+                            val isOddLast = savedFiles.size % 2 == 1 && index == savedFiles.lastIndex
+                            GridItemSpan(if (isOddLast) 2 else 1)
+                        },
+                    ) { _, file ->
+                        ReceivedFileCard(
+                            file = file,
+                            onOpen = { onOpenFile(file.file) },
+                            modifier = Modifier.animateItem(),
+                        )
                     }
                 }
             }
@@ -316,11 +336,13 @@ private fun IncomingTransferRow(
     wavePhase: Float,
     onOpen: () -> Unit,
     onCancel: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
     Surface(
         shape = RoundedCornerShape(22.dp),
         color = scheme.surfaceContainerLow,
+        modifier = modifier,
     ) {
         Column(
             modifier = Modifier
@@ -384,6 +406,7 @@ private fun IncomingTransferRow(
 private fun ReceivedFileCard(
     file: ReceivedFile,
     onOpen: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
     val hoverSource = remember { MutableInteractionSource() }
@@ -399,7 +422,7 @@ private fun ReceivedFileCard(
     Surface(
         shape = cardShape,
         color = cardBg,
-        modifier = Modifier
+        modifier = modifier
             .clip(cardShape)
             .hoverable(hoverSource)
             .clickable(onClick = onOpen),
