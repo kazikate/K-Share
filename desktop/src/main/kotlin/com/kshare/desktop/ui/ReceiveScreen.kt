@@ -1,6 +1,7 @@
 package com.kshare.desktop.ui
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
@@ -260,7 +261,11 @@ internal fun ReceiveScreen(
                         wavePhase = wavePhase,
                         onOpen = { item.file?.let(onOpenFile) },
                         onCancel = { onCancelItem(item.id) },
-                        modifier = Modifier.animateItem(),
+                        modifier = Modifier.animateItem(
+                            fadeInSpec = tween(200),
+                            fadeOutSpec = tween(150),
+                            placementSpec = null,
+                        ),
                     )
                 }
             }
@@ -320,7 +325,11 @@ internal fun ReceiveScreen(
                         ReceivedFileCard(
                             file = file,
                             onOpen = { onOpenFile(file.file) },
-                            modifier = Modifier.animateItem(),
+                            modifier = Modifier.animateItem(
+                                fadeInSpec = tween(200),
+                                fadeOutSpec = tween(150),
+                                placementSpec = null,
+                            ),
                         )
                     }
                 }
