@@ -2,7 +2,7 @@ name: Build Release (Private Artifact)
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, feat/desktop ]
   pull_request:
     branches: [ main ]
   workflow_dispatch:
