@@ -48,6 +48,9 @@ jobs:
           $appDir = "desktop\build\compose\binaries\main\app\K-Share"
           Compress-Archive -Path "$appDir\*" -DestinationPath "desktop\build\K-Share-Desktop-Windows-Portable.zip" -Force
 
+      - name: Build ARM64 JAR for Phone (Termux)
+        run: .\gradlew.bat :desktop:packageArm64Jar -PdesktopTarget=linux-arm64 --stacktrace
+
       - name: Upload EXE Installer
         uses: actions/upload-artifact@v4
         with:
@@ -61,3 +64,10 @@ jobs:
           name: K-Share-Windows-Portable
           path: desktop/build/K-Share-Desktop-Windows-Portable.zip
           retention-days: 14
+
+      - name: Upload ARM64 JAR
+        uses: actions/upload-artifact@v4
+        with:
+          name: K-Share-Phone-Termux-JAR
+          path: desktop/build/libs/K-Share-Linux-ARM64.jar
+          retention-days: 7
