@@ -30,28 +30,93 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
+internal fun buildRoundedCookiePath(
+    size: Size,
+    lobes: Int = 9,
+    innerRadiusRatio: Float = 0.855f,
+): Path {
+    val cx = size.width / 2f
+    val cy = size.height / 2f
+    val outerR = size.minDimension * 0.495f
+    val innerR = outerR * innerRadiusRatio
+    val n = lobes * 2
+
+    val pts = Array(n) { i ->
+        val angle = (2.0 * PI * i) / n - PI / 2.0
+        val r = if (i % 2 == 0) outerR else innerR
+        Offset(
+            x = cx + r * cos(angle).toFloat(),
+            y = cy + r * sin(angle).toFloat(),
+        )
+    }
+
+    fun mid(a: Offset, b: Offset) = Offset((a.x + b.x) / 2f, (a.y + b.y) / 2f)
+
+    val path = Path()
+    val start = mid(pts[n - 1], pts[0])
+    path.moveTo(start.x, start.y)
+    for (i in 0 until n) {
+        val curr = pts[i]
+        val next = pts[(i + 1) % n]
+        val end = mid(curr, next)
+        path.quadraticTo(curr.x, curr.y, end.x, end.y)
+    }
+    path.close()
+    return path
+}
+
 internal val Cookie9SidedShape: Shape = object : Shape {
     override fun createOutline(
         size: Size,
         layoutDirection: LayoutDirection,
         density: Density,
-    ): Outline {
+    ): Outline = Outline.Generic(buildRoundedCookiePath(size, lobes = 9, innerRadiusRatio = 0.855f))
+}
+
+@Composable
+internal fun MorphingLoadingIndicator(
+    color: Color,
+    containerColor: Color,
+    phase: Float,
+    rotationDeg: Float,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier) {
         val cx = size.width / 2f
         val cy = size.height / 2f
-        val baseR = size.minDimension * 0.462f
-        val amp = size.minDimension * 0.036f
-        val lobes = 9
-        val steps = 180
+        drawCircle(
+            color = containerColor,
+            radius = size.minDimension * 0.49f,
+            center = Offset(cx, cy),
+        )
+
+        val morph = (sin(phase.toDouble()).toFloat() + 1f) / 2f
+        val lobes = 7
+        val innerRatio = 0.72f + morph * 0.14f
+        val outerR = size.minDimension * 0.34f
+        val innerR = outerR * innerRatio
+        val n = lobes * 2
+        val rotRad = rotationDeg * (PI / 180.0)
+
+        val pts = Array(n) { i ->
+            val angle = (2.0 * PI * i) / n + rotRad
+            val r = if (i % 2 == 0) outerR else innerR
+            Offset(cx + r * cos(angle).toFloat(), cy + r * sin(angle).toFloat())
+        }
+
+        fun mid(a: Offset, b: Offset) = Offset((a.x + b.x) / 2f, (a.y + b.y) / 2f)
+
         val path = Path()
-        for (i in 0..steps) {
-            val theta = (2.0 * PI * i) / steps
-            val r = baseR + amp * cos(lobes * theta).toFloat()
-            val x = cx + r * cos(theta).toFloat()
-            val y = cy + r * sin(theta).toFloat()
-            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        val start = mid(pts[n - 1], pts[0])
+        path.moveTo(start.x, start.y)
+        for (i in 0 until n) {
+            val curr = pts[i]
+            val next = pts[(i + 1) % n]
+            val end = mid(curr, next)
+            path.quadraticTo(curr.x, curr.y, end.x, end.y)
         }
         path.close()
-        return Outline.Generic(path)
+        drawPath(path = path, color = color)
     }
 }
 
@@ -99,27 +164,34 @@ internal fun CircularWavyProgressRing(
     activeColor: Color,
     trackColor: Color,
     modifier: Modifier = Modifier,
-    strokeWidth: Dp = 5.5.dp,
+    strokeWidth: Dp = 6.dp,
 ) {
     Canvas(modifier) {
         val sw = strokeWidth.toPx()
         val cx = size.width / 2f
         val cy = size.height / 2f
         val baseR = (size.minDimension / 2f) - sw * 1.45f
-        val amp = sw * 0.52f
-        val waves = 12
-
-        drawCircle(
-            color = trackColor,
-            radius = baseR,
-            center = Offset(cx, cy),
-            style = Stroke(width = sw * 0.85f),
-        )
+        val amp = sw * 0.34f
+        val waves = 11
 
         val startDeg = if (progress == null) rotationDeg else -90f
-        val sweepDeg = if (progress == null) 250f else (360f * progress.coerceIn(0.02f, 1f))
-        val segments = (sweepDeg * 0.9f).toInt().coerceAtLeast(36)
+        val sweepDeg = if (progress == null) 245f else (360f * progress.coerceIn(0.03f, 1f))
+        val gapDeg = 14f
+        val trackSweep = (360f - sweepDeg - gapDeg * 2f).coerceAtLeast(0f)
 
+        if (trackSweep > 2f) {
+            drawArc(
+                color = trackColor,
+                startAngle = startDeg + sweepDeg + gapDeg,
+                sweepAngle = trackSweep,
+                useCenter = false,
+                topLeft = Offset(cx - baseR, cy - baseR),
+                size = Size(baseR * 2f, baseR * 2f),
+                style = Stroke(width = sw, cap = StrokeCap.Round),
+            )
+        }
+
+        val segments = (sweepDeg * 1.1f).toInt().coerceAtLeast(48)
         val path = Path()
         for (i in 0..segments) {
             val frac = i.toFloat() / segments.toFloat()
@@ -157,19 +229,31 @@ internal fun LinearWavyProgressBar(
         val cy = size.height / 2f
         val clamped = progress.coerceIn(0f, 1f)
         val activeEnd = (size.width * clamped).coerceAtLeast(sw)
+        val gap = 8.dp.toPx()
+        val trackStart = (activeEnd + gap).coerceAtMost(size.width - sw / 2f)
 
-        drawLine(
-            color = trackColor,
-            start = Offset(sw / 2f, cy),
-            end = Offset(size.width - sw / 2f, cy),
-            strokeWidth = sw,
-            cap = StrokeCap.Round,
-        )
+        if (trackStart < size.width - sw) {
+            drawLine(
+                color = trackColor,
+                start = Offset(trackStart, cy),
+                end = Offset(size.width - sw / 2f, cy),
+                strokeWidth = sw,
+                cap = StrokeCap.Round,
+            )
+        }
+
+        if (clamped < 0.98f) {
+            drawCircle(
+                color = activeColor,
+                radius = sw * 0.5f,
+                center = Offset(size.width - sw / 2f, cy),
+            )
+        }
 
         if (clamped > 0.005f) {
-            val amp = 2.6.dp.toPx()
-            val wavelength = 24.dp.toPx()
-            val steps = (activeEnd / 2.5f).toInt().coerceAtLeast(12)
+            val amp = 2.1.dp.toPx()
+            val wavelength = 28.dp.toPx()
+            val steps = (activeEnd / 2.2f).toInt().coerceAtLeast(16)
             val path = Path()
             for (i in 0..steps) {
                 val x = (sw / 2f) + (activeEnd - sw / 2f) * (i.toFloat() / steps.toFloat())
