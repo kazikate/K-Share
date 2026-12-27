@@ -27,6 +27,7 @@ import androidx.compose.ui.window.rememberWindowState
 import com.kshare.desktop.net.DesktopEngine
 import com.kshare.desktop.net.DesktopSettings
 import com.kshare.desktop.net.DesktopStatsStore
+import com.kshare.desktop.net.DesktopWebServer
 import com.kshare.desktop.ui.DesktopOsActions
 import java.awt.Dimension
 import java.awt.datatransfer.DataFlavor
@@ -55,12 +56,20 @@ fun main() = application {
     val settings = remember { DesktopSettings() }
     val statsStore = remember { DesktopStatsStore() }
     val engine = remember { DesktopEngine(settings, statsStore) }
+    val webServer = remember {
+        DesktopWebServer(
+            deviceNameProvider = { settings.state.value.deviceName },
+            downloadDirProvider = { settings.state.value.downloadDir },
+            onFileReceived = { engine.refreshSavedFiles() },
+        )
+    }
     val settingsState by settings.state.collectAsState()
 
     var windowVisible by remember { mutableStateOf(true) }
     var droppedFiles by remember { mutableStateOf<List<File>>(emptyList()) }
 
     fun exitCompletely() {
+        webServer.dispose()
         engine.stopAll()
         settings.dispose()
         exitApplication()
@@ -68,6 +77,7 @@ fun main() = application {
 
     DisposableEffect(Unit) {
         onDispose {
+            webServer.dispose()
             engine.stopAll()
             settings.dispose()
         }
@@ -148,6 +158,7 @@ fun main() = application {
             settings = settings,
             statsStore = statsStore,
             engine = engine,
+            webServer = webServer,
             externalDroppedFiles = droppedFiles,
             onConsumeExternalDrop = { droppedFiles = emptyList() },
         )
