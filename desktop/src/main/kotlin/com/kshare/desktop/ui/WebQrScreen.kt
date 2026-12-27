@@ -1,5 +1,17 @@
 package com.kshare.desktop.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -94,7 +106,6 @@ internal fun WebQrScreen(
         modifier = Modifier.fillMaxSize(),
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        // SOL SÜTUN: Tam ortadan %50 / %50 (Üst: Gönderilecekler, Alt: Web'den Gelenler)
         Column(
             modifier = Modifier
                 .weight(0.52f)
@@ -120,7 +131,6 @@ internal fun WebQrScreen(
             )
         }
 
-        // SAĞ SÜTUN: Üst QR + SHA/PIN + Stop, Orta Settings, Alt Access Requests
         Column(
             modifier = Modifier
                 .weight(0.48f)
@@ -274,7 +284,9 @@ private fun WebSharedFilesCard(
                         Surface(
                             shape = RoundedCornerShape(18.dp),
                             color = scheme.surfaceContainerHigh,
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .animateItem(),
                         ) {
                             Row(
                                 modifier = Modifier
@@ -373,7 +385,11 @@ private fun WebReceivedFilesCard(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     items(items, key = { it.id }) { item ->
-                        WebReceivedRow(item = item, onOpenFile = onOpenFile)
+                        WebReceivedRow(
+                            item = item,
+                            onOpenFile = onOpenFile,
+                            modifier = Modifier.animateItem(),
+                        )
                     }
                 }
             }
@@ -385,6 +401,7 @@ private fun WebReceivedFilesCard(
 private fun WebReceivedRow(
     item: WebReceivedItem,
     onOpenFile: (File) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
     var copied by remember { mutableStateOf(false) }
@@ -399,7 +416,7 @@ private fun WebReceivedRow(
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = scheme.surfaceContainerHigh,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
     ) {
         Row(
             modifier = Modifier
@@ -512,7 +529,6 @@ private fun WebQrHeroCard(
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            // Üst Satır: Sol "Web QR", Sağda [Link] + [Sayaç]
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -527,50 +543,64 @@ private fun WebQrHeroCard(
 
                 Spacer(Modifier.weight(1f))
 
-                if (state.running && state.url.isNotBlank()) {
-                    Surface(
-                        shape = CircleShape,
-                        color = scheme.surfaceContainerHigh,
-                        modifier = Modifier
-                            .weight(2.2f, fill = false)
-                            .clip(CircleShape)
-                            .clickable {
-                                copyTextToClipboard(state.url)
-                                copiedUrl = true
-                            },
+                AnimatedVisibility(
+                    visible = state.running && state.url.isNotBlank(),
+                    enter = fadeIn(tween(200)) + expandHorizontally(
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioLowBouncy,
+                            stiffness = Spring.StiffnessMediumLow,
+                        ),
+                        expandFrom = Alignment.End,
+                    ),
+                    exit = fadeOut(tween(150)) + shrinkHorizontally(shrinkTowards = Alignment.End),
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        Surface(
+                            shape = CircleShape,
+                            color = scheme.surfaceContainerHigh,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable {
+                                    copyTextToClipboard(state.url)
+                                    copiedUrl = true
+                                },
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    text = if (copiedUrl) "Copied!" else state.url,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                    color = if (copiedUrl) scheme.primary else scheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Icon(
+                                    imageVector = if (copiedUrl) Icons.Filled.Check else Icons.Rounded.ContentCopy,
+                                    contentDescription = "Copy URL",
+                                    tint = scheme.primary,
+                                    modifier = Modifier.size(13.dp),
+                                )
+                            }
+                        }
+
+                        Surface(
+                            shape = CircleShape,
+                            color = scheme.secondaryContainer,
                         ) {
                             Text(
-                                text = if (copiedUrl) "Copied!" else state.url,
-                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                                color = if (copiedUrl) scheme.primary else scheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Icon(
-                                imageVector = if (copiedUrl) Icons.Filled.Check else Icons.Rounded.ContentCopy,
-                                contentDescription = "Copy URL",
-                                tint = scheme.primary,
-                                modifier = Modifier.size(13.dp),
+                                text = timerText,
+                                style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace),
+                                fontWeight = FontWeight.Bold,
+                                color = scheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                             )
                         }
-                    }
-
-                    Surface(
-                        shape = CircleShape,
-                        color = scheme.secondaryContainer,
-                    ) {
-                        Text(
-                            text = timerText,
-                            style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace),
-                            fontWeight = FontWeight.Bold,
-                            color = scheme.onSecondaryContainer,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                        )
                     }
                 }
             }
@@ -583,7 +613,6 @@ private fun WebQrHeroCard(
                 )
             }
 
-            // Orta Satır: QR Kodu + SHA-256 / PIN Bilgisi yan yana
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -616,7 +645,16 @@ private fun WebQrHeroCard(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    if (state.config.pinEnabled && state.pinCode.isNotBlank()) {
+                    AnimatedVisibility(
+                        visible = state.config.pinEnabled && state.pinCode.isNotBlank(),
+                        enter = fadeIn(tween(200)) + expandVertically(
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioLowBouncy,
+                                stiffness = Spring.StiffnessMediumLow,
+                            ),
+                        ) + scaleIn(initialScale = 0.92f),
+                        exit = fadeOut(tween(150)) + shrinkVertically() + scaleOut(targetScale = 0.94f),
+                    ) {
                         Surface(
                             shape = RoundedCornerShape(14.dp),
                             color = scheme.secondaryContainer,
@@ -671,23 +709,41 @@ private fun WebQrHeroCard(
                                     color = scheme.onSurface,
                                 )
                             }
-                            Text(
-                                text = state.sha256Fingerprint
-                                    ?: "Enable HTTPS below to encrypt traffic and display the certificate SHA-256 fingerprint.",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontFamily = if (state.sha256Fingerprint != null) FontFamily.Monospace else FontFamily.Default,
-                                    lineHeight = 14.sp,
+                            AnimatedVisibility(
+                                visible = state.sha256Fingerprint != null,
+                                enter = fadeIn(tween(220)) + expandVertically(
+                                    animationSpec = spring(
+                                        dampingRatio = Spring.DampingRatioLowBouncy,
+                                        stiffness = Spring.StiffnessMediumLow,
+                                    ),
                                 ),
-                                color = scheme.onSurfaceVariant,
-                                maxLines = 4,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                                exit = fadeOut(tween(150)) + shrinkVertically(),
+                            ) {
+                                Text(
+                                    text = state.sha256Fingerprint.orEmpty(),
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = FontFamily.Monospace,
+                                        lineHeight = 14.sp,
+                                    ),
+                                    color = scheme.onSurfaceVariant,
+                                    maxLines = 4,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            if (state.sha256Fingerprint == null) {
+                                Text(
+                                    text = "Enable HTTPS below to encrypt traffic and display the certificate SHA-256 fingerprint.",
+                                    style = MaterialTheme.typography.labelSmall.copy(lineHeight = 14.sp),
+                                    color = scheme.onSurfaceVariant,
+                                    maxLines = 3,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                     }
                 }
             }
 
-            // Alt Satır: Tam genişlikte Stop / Start Server butonu
             if (state.running) {
                 FilledTonalButton(
                     onClick = onStopServer,
@@ -879,7 +935,9 @@ private fun WebQrAccessRequestsCard(
                         Surface(
                             shape = RoundedCornerShape(16.dp),
                             color = scheme.surfaceContainerHigh,
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .animateItem(),
                         ) {
                             Row(
                                 modifier = Modifier
