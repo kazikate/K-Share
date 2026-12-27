@@ -1,0 +1,49 @@
+name: Build Desktop (Windows)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["feat/desktop"]
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Ensure WiX 3 for jpackage
+        shell: pwsh
+        run: |
+          if (-not (Get-Command candle.exe -ErrorAction SilentlyContinue)) {
+            choco install wixtoolset --version=3.14.1 -y --no-progress
+            $wixBin = Get-ChildItem "C:\Program Files (x86)\WiX Toolset*\bin" -Directory -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
+            if ($wixBin) {
+              $wixBin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+            }
+          }
+
+      - name: Build Windows Portable, MSI and EXE
+        run: .\gradlew.bat :desktop:createDistributable :desktop:packageMsi :desktop:packageExe --stacktrace
+
+      - name: Pack Portable ZIP
+        shell: pwsh
+        run: |
+          $appDir = "desktop\build\compose\binaries\main\app\K-Share"
+          Compress-Archive -Path "$appDir\*" -DestinationPath "desktop\build\K-Share-Desktop-Windows-Portable.zip" -Force
+
+      - name: Upload Windows Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: kshare-desktop-windows
+          path: |
+            desktop/build/compose/binaries/main/msi/*.msi
+            desktop/build/compose/binaries/main/exe/*.exe
+            desktop/build/K-Share-Desktop-Windows-Portable.zip
+          retention-days: 14
