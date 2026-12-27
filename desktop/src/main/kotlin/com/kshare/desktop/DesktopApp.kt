@@ -1,13 +1,31 @@
 package com.kshare.desktop
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,32 +45,31 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Android
-import androidx.compose.material.icons.rounded.BarChart
-import androidx.compose.material.icons.rounded.Bolt
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudUpload
-import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.InsertDriveFile
-import androidx.compose.material.icons.rounded.QrCode2
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Send
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Smartphone
-import androidx.compose.material.icons.rounded.Tv
-import androidx.compose.material.icons.rounded.Upload
-import androidx.compose.material.icons.rounded.Watch
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -64,36 +81,40 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.sin
 
-enum class DesktopTab(val label: String, val icon: ImageVector) {
-    Receive("Receive", Icons.Rounded.Download),
-    Send("Send", Icons.Rounded.Upload),
-    Stats("Stats", Icons.Rounded.BarChart),
-    Settings("Settings", Icons.Rounded.Settings),
+enum class DesktopTab(val label: String) {
+    Receive("Receive"),
+    Send("Send"),
+    Stats("Stats"),
+    Settings("Settings"),
 }
 
 enum class SendDemoState {
@@ -110,7 +131,6 @@ data class DemoPeer(
     val name: String,
     val subtitle: String,
     val kind: DeviceKind,
-    val trusted: Boolean = true,
 )
 
 data class DemoFile(
@@ -121,34 +141,26 @@ data class DemoFile(
     val progress: Float = 1f,
 )
 
-private val KShareDarkColors = darkColorScheme(
-    primary = Color(0xFFD0BCFF),
-    onPrimary = Color(0xFF2E1F52),
-    primaryContainer = Color(0xFF47376E),
-    onPrimaryContainer = Color(0xFFEADDFF),
-    secondary = Color(0xFFF6B7D4),
-    onSecondary = Color(0xFF471C32),
-    secondaryContainer = Color(0xFF342D3F),
-    onSecondaryContainer = Color(0xFFE8DEF8),
-    tertiary = Color(0xFFF9B8D8),
-    onTertiary = Color(0xFF471931),
-    background = Color(0xFF0A090E),
-    onBackground = Color(0xFFE8E2EE),
-    surface = Color(0xFF14121A),
-    onSurface = Color(0xFFE8E2EE),
-    surfaceVariant = Color(0xFF211E2B),
-    onSurfaceVariant = Color(0xFFB8B0C4),
-    outline = Color(0xFF3B3548),
-    error = Color(0xFFF2B8B5),
+private enum class DesktopSettingsTab(val label: String, val icon: ImageVector) {
+    Appearance("Appearance", Icons.Filled.Star),
+    Transfer("Transfer", Icons.Filled.Settings),
+    Security("Security", Icons.Filled.Lock),
+    Identity("Device Identity", Icons.Filled.Edit),
+    Updates("Updates & About", Icons.Filled.Info),
+}
+
+private enum class SegmentPos { Single, Top, Middle, Bottom }
+
+private val KShareAmoledDarkScheme = darkColorScheme().copy(
+    background = Color.Black,
+    surface = Color.Black,
+    surfaceDim = Color.Black,
 )
 
-private val SurfaceCard = Color(0xFF16131D)
-private val SurfaceCardElevated = Color(0xFF201C2A)
-
 private val samplePeers = listOf(
-    DemoPeer("watch7", "Kazikate's Watch7", "Wear OS • LAN", DeviceKind.Watch, trusted = true),
-    DemoPeer("s25fe", "Kazikate's Galaxy", "Android Phone • LAN", DeviceKind.Phone, trusted = true),
-    DemoPeer("tv", "Living Room TV", "Google TV • LAN", DeviceKind.Tv, trusted = true),
+    DemoPeer("watch7", "Kazikate's Watch7", "Wear OS", DeviceKind.Watch),
+    DemoPeer("s25fe", "Kazikate's Galaxy", "Android Phone", DeviceKind.Phone),
+    DemoPeer("tv", "Living Room TV", "Android TV", DeviceKind.Tv),
 )
 
 private val sampleReceivedFiles = listOf(
@@ -162,9 +174,9 @@ private val sampleReceivedFiles = listOf(
 
 private val sampleSelectedFiles = listOf(
     DemoFile("wear-debug-universal.apk", "8.4 MB", isApk = true, progress = 1f),
-    DemoFile("app-tv-release.apk", "18.6 MB", isApk = true, progress = 0.72f),
-    DemoFile("HybridTheory_Cover.png", "3.2 MB", isImage = true, progress = 0.25f),
-    DemoFile("kshare_backup.zip", "142 MB", progress = 0f),
+    DemoFile("app-tv-release.apk", "18.6 MB", isApk = true, progress = 0.74f),
+    DemoFile("HybridTheory_Cover.png", "3.2 MB", isImage = true, progress = 0.42f),
+    DemoFile("kshare_backup.zip", "142 MB", progress = 0.18f),
 )
 
 @Composable
@@ -172,12 +184,14 @@ fun DesktopPreviewHost(
     initialTab: DesktopTab = DesktopTab.Receive,
     sendDemo: SendDemoState = SendDemoState.Empty,
     droppedFileNames: List<String> = emptyList(),
+    forceNavExpanded: Boolean = false,
 ) {
-    MaterialTheme(colorScheme = KShareDarkColors) {
+    MaterialTheme(colorScheme = KShareAmoledDarkScheme) {
         KShareDesktopApp(
             initialTab = initialTab,
             initialSendState = if (droppedFileNames.isNotEmpty()) SendDemoState.FilesSelected else sendDemo,
             droppedFileNames = droppedFileNames,
+            forceNavExpanded = forceNavExpanded,
         )
     }
 }
@@ -187,11 +201,12 @@ fun KShareDesktopApp(
     initialTab: DesktopTab = DesktopTab.Receive,
     initialSendState: SendDemoState = SendDemoState.Empty,
     droppedFileNames: List<String> = emptyList(),
+    forceNavExpanded: Boolean = false,
 ) {
     var selectedTab by remember(initialTab) { mutableStateOf(initialTab) }
     var sendState by remember(initialSendState) { mutableStateOf(initialSendState) }
     var selectedPeer by remember { mutableStateOf(samplePeers.first()) }
-    var sendAndInstall by remember { mutableStateOf(true) }
+    var paused by remember { mutableStateOf(false) }
 
     val activeFiles = remember(droppedFileNames) {
         if (droppedFileNames.isEmpty()) {
@@ -208,6 +223,26 @@ fun KShareDesktopApp(
         }
     }
 
+    val spinTransition = rememberInfiniteTransition(label = "globalSpin")
+    val badgeSpin by spinTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(durationMillis = 22_000, easing = LinearEasing)),
+        label = "badgeSpin",
+    )
+    val wavePhase by spinTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = (2.0 * PI).toFloat(),
+        animationSpec = infiniteRepeatable(tween(durationMillis = 1400, easing = LinearEasing)),
+        label = "wavePhase",
+    )
+    val ringRotation by spinTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(durationMillis = 2200, easing = LinearEasing)),
+        label = "ringRotation",
+    )
+
     Surface(
         modifier = Modifier.fillMaxSize(),
         color = MaterialTheme.colorScheme.background,
@@ -216,11 +251,14 @@ fun KShareDesktopApp(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(horizontal = 20.dp, vertical = 18.dp),
-            horizontalArrangement = Arrangement.spacedBy(20.dp),
+            horizontalArrangement = Arrangement.spacedBy(18.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            FloatingPillNavBar(
+            FloatingExpandablePillNavBar(
                 selectedTab = selectedTab,
+                deviceName = "Kazikate's PC",
+                badgeSpin = badgeSpin,
+                forceExpanded = forceNavExpanded,
                 onSelect = { selectedTab = it },
             )
 
@@ -230,18 +268,21 @@ fun KShareDesktopApp(
                     .fillMaxHeight(),
             ) {
                 when (selectedTab) {
-                    DesktopTab.Receive -> ReceiveScreen()
+                    DesktopTab.Receive -> ReceiveScreen(badgeSpin = badgeSpin)
                     DesktopTab.Send -> SendScreen(
                         sendState = sendState,
                         selectedPeer = selectedPeer,
                         files = activeFiles,
-                        sendAndInstall = sendAndInstall,
-                        onToggleSendAndInstall = { sendAndInstall = it },
+                        badgeSpin = badgeSpin,
+                        wavePhase = wavePhase,
+                        ringRotation = ringRotation,
+                        paused = paused,
+                        onTogglePause = { paused = !paused },
                         onSelectPeer = { selectedPeer = it },
                         onChangeState = { sendState = it },
                     )
                     DesktopTab.Stats -> StatsScreen()
-                    DesktopTab.Settings -> SettingsScreen()
+                    DesktopTab.Settings -> SettingsScreen(badgeSpin = badgeSpin)
                 }
             }
         }
@@ -249,81 +290,179 @@ fun KShareDesktopApp(
 }
 
 @Composable
-private fun FloatingPillNavBar(
+private fun FloatingExpandablePillNavBar(
     selectedTab: DesktopTab,
+    deviceName: String,
+    badgeSpin: Float,
+    forceExpanded: Boolean,
     onSelect: (DesktopTab) -> Unit,
 ) {
+    val scheme = MaterialTheme.colorScheme
+    val hoverSource = remember { MutableInteractionSource() }
+    val isHovered by hoverSource.collectIsHoveredAsState()
+    val expanded = forceExpanded || isHovered
+
+    val railWidth by animateDpAsState(
+        targetValue = if (expanded) 206.dp else 72.dp,
+        animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow),
+        label = "desktopRailWidth",
+    )
+    val labelAlpha by animateFloatAsState(
+        targetValue = if (expanded) 1f else 0f,
+        animationSpec = tween(durationMillis = 160),
+        label = "desktopRailLabelAlpha",
+    )
+
     Surface(
-        shape = RoundedCornerShape(36.dp),
-        color = SurfaceCard,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
-        tonalElevation = 4.dp,
+        shape = RoundedCornerShape(34.dp),
+        color = scheme.surfaceContainerLow,
+        modifier = Modifier
+            .width(railWidth)
+            .clipToBounds()
+            .hoverable(hoverSource),
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 14.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalAlignment = Alignment.Start,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Box(
+            Row(
                 modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primaryContainer),
-                contentAlignment = Alignment.Center,
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Bolt,
-                    contentDescription = "K-Share",
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(24.dp),
-                )
-            }
-
-            Spacer(modifier = Modifier.height(4.dp))
-
-            DesktopTab.entries.forEach { tab ->
-                val selected = tab == selectedTab
-                val bgColor = if (selected) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    Color.Transparent
+                Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                rotationZ = badgeSpin
+                                shape = Cookie9SidedShape
+                                clip = true
+                            }
+                            .background(scheme.primaryContainer),
+                    )
+                    KShareLogoGlyph(24.dp, scheme.onPrimaryContainer)
                 }
-                val iconTint = if (selected) {
-                    MaterialTheme.colorScheme.onPrimary
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                }
-                Box(
+
+                Column(
                     modifier = Modifier
-                        .size(46.dp)
-                        .clip(CircleShape)
-                        .background(bgColor)
-                        .clickable { onSelect(tab) },
-                    contentAlignment = Alignment.Center,
+                        .padding(start = 12.dp)
+                        .graphicsLayer { alpha = labelAlpha },
                 ) {
-                    Icon(
-                        imageVector = tab.icon,
-                        contentDescription = tab.label,
-                        tint = iconTint,
-                        modifier = Modifier.size(22.dp),
+                    Text(
+                        text = "K-Share",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = scheme.onSurface,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Clip,
+                    )
+                    Text(
+                        text = deviceName,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = scheme.primary,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
+            }
+
+            Spacer(Modifier.height(4.dp))
+
+            DesktopTab.entries.forEach { tab ->
+                DesktopNavPillItem(
+                    tab = tab,
+                    selected = tab == selectedTab,
+                    labelAlpha = labelAlpha,
+                    onClick = { onSelect(tab) },
+                )
             }
         }
     }
 }
 
 @Composable
-private fun ReceiveScreen() {
+private fun DesktopNavPillItem(
+    tab: DesktopTab,
+    selected: Boolean,
+    labelAlpha: Float,
+    onClick: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val itemHoverSource = remember { MutableInteractionSource() }
+    val itemHovered by itemHoverSource.collectIsHoveredAsState()
+
+    val bg by animateColorAsState(
+        targetValue = when {
+            selected && itemHovered -> scheme.primary
+            selected -> scheme.primaryContainer
+            itemHovered -> scheme.primaryContainer.copy(alpha = 0.55f)
+            else -> Color.Transparent
+        },
+        label = "navItemBg",
+    )
+    val tint by animateColorAsState(
+        targetValue = when {
+            selected && itemHovered -> scheme.onPrimary
+            selected -> scheme.onPrimaryContainer
+            itemHovered -> scheme.onPrimaryContainer
+            else -> scheme.onSurfaceVariant
+        },
+        label = "navItemTint",
+    )
+
+    Surface(
+        shape = CircleShape,
+        color = bg,
+        modifier = Modifier
+            .fillMaxWidth()
+            .hoverable(itemHoverSource)
+            .clickable(onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            when (tab) {
+                DesktopTab.Receive -> DesktopReceiveGlyph(20.dp, tint)
+                DesktopTab.Send -> DesktopSendGlyph(20.dp, tint)
+                DesktopTab.Stats -> StatsBarGlyph(20.dp, tint)
+                DesktopTab.Settings -> Icon(Icons.Filled.Settings, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
+            }
+            Text(
+                text = tab.label,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = if (selected || itemHovered) FontWeight.SemiBold else FontWeight.Medium,
+                color = tint,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Clip,
+                modifier = Modifier
+                    .padding(start = 14.dp)
+                    .graphicsLayer { alpha = labelAlpha },
+            )
+        }
+    }
+}
+
+@Composable
+private fun ReceiveScreen(badgeSpin: Float) {
+    val scheme = MaterialTheme.colorScheme
+
     Column(
         modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(18.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(28.dp),
-            color = SurfaceCard,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+            color = scheme.surfaceContainerLow,
         ) {
             Row(
                 modifier = Modifier
@@ -332,11 +471,19 @@ private fun ReceiveScreen() {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(20.dp),
             ) {
-                ExpressiveDeviceBadge(
-                    icon = Icons.Rounded.Computer,
-                    size = 76.dp,
-                    iconSize = 34.dp,
-                )
+                Box(Modifier.size(82.dp), contentAlignment = Alignment.Center) {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                rotationZ = badgeSpin
+                                shape = Cookie9SidedShape
+                                clip = true
+                            }
+                            .background(scheme.primaryContainer),
+                    )
+                    DesktopGlyph(48.dp, scheme.onPrimaryContainer, scheme.primaryContainer)
+                }
 
                 Column(
                     modifier = Modifier.weight(1f),
@@ -346,41 +493,45 @@ private fun ReceiveScreen() {
                         text = "Ready to Receive",
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        color = scheme.onSurface,
                     )
                     Text(
                         text = "Visible as: Kazikate's PC  •  LAN 192.168.1.42",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = scheme.onSurfaceVariant,
                     )
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     FilledTonalButton(
                         onClick = {},
-                        shape = RoundedCornerShape(50),
+                        shape = CircleShape,
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = scheme.secondaryContainer,
+                            contentColor = scheme.onSecondaryContainer,
+                        ),
                         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
                     ) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
                         Text("Refresh")
                     }
                     FilledTonalButton(
                         onClick = {},
-                        shape = RoundedCornerShape(50),
+                        shape = CircleShape,
                         colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            containerColor = scheme.primaryContainer,
+                            contentColor = scheme.onPrimaryContainer,
                         ),
                         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
                     ) {
-                        Icon(Icons.Rounded.QrCode2, contentDescription = null, modifier = Modifier.size(18.dp))
+                        QrCodeGlyph(18.dp, scheme.onPrimaryContainer)
                         Spacer(Modifier.width(8.dp))
-                        Text("Web / QR")
+                        Text("Web / Browser QR")
                     }
                     OutlinedButton(
                         onClick = {},
-                        shape = RoundedCornerShape(50),
+                        shape = CircleShape,
                         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
                     ) {
                         Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -392,28 +543,30 @@ private fun ReceiveScreen() {
         }
 
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 text = "Recently Received",
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
+                color = scheme.primary,
             )
             Text(
                 text = "${sampleReceivedFiles.size} files in Downloads/K-Share",
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = scheme.onSurfaceVariant,
             )
         }
 
         LazyVerticalGrid(
             columns = GridCells.Fixed(2),
             modifier = Modifier.weight(1f),
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             items(sampleReceivedFiles) { file ->
                 ReceivedFileCard(file)
@@ -424,10 +577,22 @@ private fun ReceiveScreen() {
 
 @Composable
 private fun ReceivedFileCard(file: DemoFile) {
+    val scheme = MaterialTheme.colorScheme
+    val hoverSource = remember { MutableInteractionSource() }
+    val hovered by hoverSource.collectIsHoveredAsState()
+
+    val cardBg by animateColorAsState(
+        targetValue = if (hovered) scheme.primaryContainer else scheme.surfaceContainerLow,
+        label = "recvCardBg",
+    )
+    val tint = if (hovered) scheme.onPrimaryContainer else scheme.onSurface
+
     Surface(
         shape = RoundedCornerShape(22.dp),
-        color = SurfaceCard,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
+        color = cardBg,
+        modifier = Modifier
+            .hoverable(hoverSource)
+            .clickable {},
     ) {
         Row(
             modifier = Modifier
@@ -440,7 +605,7 @@ private fun ReceivedFileCard(file: DemoFile) {
                 modifier = Modifier
                     .size(44.dp)
                     .clip(RoundedCornerShape(14.dp))
-                    .background(SurfaceCardElevated),
+                    .background(if (hovered) scheme.primary else scheme.surfaceContainerHigh),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
@@ -450,7 +615,7 @@ private fun ReceivedFileCard(file: DemoFile) {
                         else -> Icons.Rounded.InsertDriveFile
                     },
                     contentDescription = null,
-                    tint = if (file.isApk) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
+                    tint = if (hovered) scheme.onPrimary else scheme.primary,
                     modifier = Modifier.size(22.dp),
                 )
             }
@@ -458,24 +623,30 @@ private fun ReceivedFileCard(file: DemoFile) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = file.name,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.Medium,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = tint,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     text = file.size,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = tint.copy(alpha = 0.75f),
                 )
             }
 
-            FilledTonalButton(
-                onClick = {},
-                shape = RoundedCornerShape(50),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+            Surface(
+                shape = CircleShape,
+                color = if (hovered) scheme.primary else scheme.secondaryContainer,
             ) {
-                Text("Open", fontSize = 13.sp)
+                Text(
+                    text = "Open",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (hovered) scheme.onPrimary else scheme.onSecondaryContainer,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                )
             }
         }
     }
@@ -486,25 +657,33 @@ private fun SendScreen(
     sendState: SendDemoState,
     selectedPeer: DemoPeer,
     files: List<DemoFile>,
-    sendAndInstall: Boolean,
-    onToggleSendAndInstall: (Boolean) -> Unit,
+    badgeSpin: Float,
+    wavePhase: Float,
+    ringRotation: Float,
+    paused: Boolean,
+    onTogglePause: () -> Unit,
     onSelectPeer: (DemoPeer) -> Unit,
     onChangeState: (SendDemoState) -> Unit,
 ) {
+    val scheme = MaterialTheme.colorScheme
+
     Column(
         modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f),
             shape = RoundedCornerShape(28.dp),
-            color = SurfaceCard,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+            color = scheme.surfaceContainerLow,
         ) {
             AnimatedContent(
                 targetState = sendState,
+                transitionSpec = {
+                    (fadeIn(tween(220)) + scaleIn(spring(dampingRatio = 0.78f, stiffness = 360f), initialScale = 0.94f)) togetherWith
+                        (fadeOut(tween(150)) + scaleOut(tween(150), targetScale = 0.96f))
+                },
                 label = "send_stage",
             ) { stage ->
                 when (stage) {
@@ -514,8 +693,6 @@ private fun SendScreen(
                     SendDemoState.FilesSelected -> SendFilesSelectedPane(
                         files = files,
                         selectedPeer = selectedPeer,
-                        sendAndInstall = sendAndInstall,
-                        onToggleSendAndInstall = onToggleSendAndInstall,
                         onClear = { onChangeState(SendDemoState.Empty) },
                         onSend = { onChangeState(SendDemoState.Connecting) },
                     )
@@ -525,6 +702,11 @@ private fun SendScreen(
                         peer = selectedPeer,
                         files = files,
                         isTransferring = stage == SendDemoState.Transferring,
+                        badgeSpin = badgeSpin,
+                        wavePhase = wavePhase,
+                        ringRotation = ringRotation,
+                        paused = paused,
+                        onTogglePause = onTogglePause,
                         onCancel = { onChangeState(SendDemoState.FilesSelected) },
                     )
                 }
@@ -534,6 +716,7 @@ private fun SendScreen(
         NearbyDevicesBottomBar(
             peers = samplePeers,
             selectedPeer = selectedPeer,
+            badgeSpin = badgeSpin,
             onSelectPeer = onSelectPeer,
         )
     }
@@ -543,7 +726,8 @@ private fun SendScreen(
 private fun SendEmptyDropZone(
     onPickFiles: () -> Unit,
 ) {
-    val dashColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+    val scheme = MaterialTheme.colorScheme
+    val dashColor = scheme.primary.copy(alpha = 0.42f)
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -569,26 +753,27 @@ private fun SendEmptyDropZone(
                 modifier = Modifier
                     .size(72.dp)
                     .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primaryContainer),
+                    .background(scheme.primaryContainer),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     imageVector = Icons.Rounded.CloudUpload,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
+                    tint = scheme.onPrimaryContainer,
                     modifier = Modifier.size(34.dp),
                 )
             }
 
             Text(
-                text = "Drag and drop files or APKs here",
+                text = "Drag and drop files here",
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
+                color = scheme.onSurface,
             )
             Text(
                 text = "Or drop directly onto a device in the bar below for instant transfer",
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = scheme.onSurfaceVariant,
             )
 
             Spacer(modifier = Modifier.height(6.dp))
@@ -596,7 +781,7 @@ private fun SendEmptyDropZone(
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Button(
                     onClick = onPickFiles,
-                    shape = RoundedCornerShape(50),
+                    shape = CircleShape,
                     contentPadding = PaddingValues(horizontal = 22.dp, vertical = 14.dp),
                 ) {
                     Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -605,10 +790,10 @@ private fun SendEmptyDropZone(
                 }
                 FilledTonalButton(
                     onClick = {},
-                    shape = RoundedCornerShape(50),
+                    shape = CircleShape,
                     colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = MaterialTheme.colorScheme.secondary,
-                        contentColor = MaterialTheme.colorScheme.onSecondary,
+                        containerColor = scheme.tertiaryContainer,
+                        contentColor = scheme.onTertiaryContainer,
                     ),
                     contentPadding = PaddingValues(horizontal = 22.dp, vertical = 14.dp),
                 ) {
@@ -616,12 +801,16 @@ private fun SendEmptyDropZone(
                     Spacer(Modifier.width(8.dp))
                     Text("Paste Clipboard (Ctrl+V)")
                 }
-                OutlinedButton(
+                FilledTonalButton(
                     onClick = {},
-                    shape = RoundedCornerShape(50),
+                    shape = CircleShape,
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = scheme.secondaryContainer,
+                        contentColor = scheme.onSecondaryContainer,
+                    ),
                     contentPadding = PaddingValues(horizontal = 22.dp, vertical = 14.dp),
                 ) {
-                    Icon(Icons.Rounded.QrCode2, contentDescription = null, modifier = Modifier.size(18.dp))
+                    QrCodeGlyph(18.dp, scheme.onSecondaryContainer)
                     Spacer(Modifier.width(8.dp))
                     Text("Web QR")
                 }
@@ -634,12 +823,10 @@ private fun SendEmptyDropZone(
 private fun SendFilesSelectedPane(
     files: List<DemoFile>,
     selectedPeer: DemoPeer,
-    sendAndInstall: Boolean,
-    onToggleSendAndInstall: (Boolean) -> Unit,
     onClear: () -> Unit,
     onSend: () -> Unit,
 ) {
-    val hasApk = files.any { it.isApk }
+    val scheme = MaterialTheme.colorScheme
 
     Column(
         modifier = Modifier
@@ -650,44 +837,30 @@ private fun SendFilesSelectedPane(
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "${files.size} items ready to send",
+                    text = "Selected Files (${files.size})",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
+                    color = scheme.onSurface,
                 )
                 Text(
                     text = "Target: ${selectedPeer.name} (${selectedPeer.subtitle})",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = scheme.onSurfaceVariant,
                 )
             }
 
-            if (hasApk) {
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = SurfaceCardElevated,
-                ) {
-                    Row(
-                        modifier = Modifier.padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Android,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Text("Send & Install APK", style = MaterialTheme.typography.labelLarge)
-                        Switch(checked = sendAndInstall, onCheckedChange = onToggleSendAndInstall)
-                    }
-                }
-            }
-
-            OutlinedButton(onClick = onClear, shape = RoundedCornerShape(50)) {
+            FilledTonalButton(
+                onClick = onClear,
+                shape = CircleShape,
+                colors = ButtonDefaults.filledTonalButtonColors(
+                    containerColor = scheme.errorContainer,
+                    contentColor = scheme.onErrorContainer,
+                ),
+            ) {
                 Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("Clear")
@@ -695,7 +868,7 @@ private fun SendFilesSelectedPane(
 
             Button(
                 onClick = onSend,
-                shape = RoundedCornerShape(50),
+                shape = CircleShape,
                 contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
             ) {
                 Icon(Icons.Rounded.Send, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -707,13 +880,13 @@ private fun SendFilesSelectedPane(
         LazyVerticalGrid(
             columns = GridCells.Fixed(2),
             modifier = Modifier.weight(1f),
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             items(files) { file ->
                 Surface(
                     shape = RoundedCornerShape(20.dp),
-                    color = SurfaceCardElevated,
+                    color = scheme.surfaceContainerHigh,
                 ) {
                     Row(
                         modifier = Modifier
@@ -722,35 +895,44 @@ private fun SendFilesSelectedPane(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Icon(
-                            imageVector = when {
-                                file.isApk -> Icons.Rounded.Android
-                                file.isImage -> Icons.Rounded.Image
-                                else -> Icons.Rounded.InsertDriveFile
-                            },
-                            contentDescription = null,
-                            tint = if (file.isApk) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(26.dp),
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(scheme.primaryContainer),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = when {
+                                    file.isApk -> Icons.Rounded.Android
+                                    file.isImage -> Icons.Rounded.Image
+                                    else -> Icons.Rounded.InsertDriveFile
+                                },
+                                contentDescription = null,
+                                tint = scheme.onPrimaryContainer,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = file.name,
-                                style = MaterialTheme.typography.bodyLarge,
+                                style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Medium,
+                                color = scheme.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
                                 text = file.size,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = scheme.onSurfaceVariant,
                             )
                         }
                         IconButton(onClick = {}) {
                             Icon(
-                                imageVector = Icons.Rounded.Close,
+                                imageVector = Icons.Filled.Close,
                                 contentDescription = "Remove",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                tint = scheme.onSurfaceVariant,
                             )
                         }
                     }
@@ -765,16 +947,17 @@ private fun SendActiveTransferPane(
     peer: DemoPeer,
     files: List<DemoFile>,
     isTransferring: Boolean,
+    badgeSpin: Float,
+    wavePhase: Float,
+    ringRotation: Float,
+    paused: Boolean,
+    onTogglePause: () -> Unit,
     onCancel: () -> Unit,
 ) {
-    val badgeSize by animateDpAsState(
-        targetValue = if (isTransferring) 118.dp else 156.dp,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessLow,
-        ),
-        label = "badge_size",
-    )
+    val scheme = MaterialTheme.colorScheme
+    val overallProgress = remember(files) {
+        if (files.isEmpty()) 0f else (files.sumOf { it.progress.toDouble() } / files.size).toFloat().coerceIn(0f, 1f)
+    }
 
     if (!isTransferring) {
         Box(
@@ -785,29 +968,81 @@ private fun SendActiveTransferPane(
         ) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                verticalArrangement = Arrangement.Center,
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    ConnectingSpringRings(ringSize = 230.dp)
-                    ExpressiveDeviceBadge(
-                        icon = peer.kind.toIcon(),
-                        size = badgeSize,
-                        iconSize = 58.dp,
+                Box(
+                    modifier = Modifier.size(196.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularWavyProgressRing(
+                        progress = null,
+                        wavePhase = wavePhase,
+                        rotationDeg = ringRotation,
+                        activeColor = scheme.primary,
+                        trackColor = scheme.surfaceContainerHighest,
+                        strokeWidth = 6.dp,
+                        modifier = Modifier.size(192.dp),
+                    )
+                    PeerCookieBadge(
+                        kind = peer.kind,
+                        size = 136.dp,
+                        badgeSpin = badgeSpin,
+                        badgeBg = scheme.primaryContainer,
+                        glyphTint = scheme.onPrimaryContainer,
                     )
                 }
 
+                Spacer(Modifier.height(16.dp))
+
                 Text(
-                    text = "Connecting to ${peer.name}...",
-                    style = MaterialTheme.typography.headlineSmall,
+                    text = peer.name,
+                    style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
+                    color = scheme.onSurface,
                 )
+                Spacer(Modifier.height(2.dp))
                 Text(
-                    text = "KSL2 Handshake • Verification Code: 482 910",
+                    text = "Connecting…",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.primary,
+                    color = scheme.onSurfaceVariant,
                 )
 
-                OutlinedButton(onClick = onCancel, shape = RoundedCornerShape(50)) {
+                Spacer(Modifier.height(14.dp))
+
+                Surface(
+                    shape = CircleShape,
+                    color = scheme.secondaryContainer,
+                ) {
+                    Text(
+                        text = "482 910",
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontFamily = FontFamily.Monospace,
+                            letterSpacing = 3.sp,
+                        ),
+                        fontWeight = FontWeight.Bold,
+                        color = scheme.onSecondaryContainer,
+                        modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp),
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "Verify this code matches the other device",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant,
+                )
+
+                Spacer(Modifier.height(18.dp))
+
+                FilledTonalButton(
+                    onClick = onCancel,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = scheme.errorContainer,
+                        contentColor = scheme.onErrorContainer,
+                    ),
+                ) {
+                    Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
                     Text("Cancel")
                 }
             }
@@ -816,16 +1051,16 @@ private fun SendActiveTransferPane(
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(24.dp),
-            horizontalArrangement = Arrangement.spacedBy(24.dp),
+                .padding(22.dp),
+            horizontalArrangement = Arrangement.spacedBy(22.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Surface(
                 modifier = Modifier
-                    .width(300.dp)
+                    .width(310.dp)
                     .fillMaxHeight(),
                 shape = RoundedCornerShape(24.dp),
-                color = SurfaceCardElevated,
+                color = scheme.surfaceContainerHigh,
             ) {
                 Column(
                     modifier = Modifier
@@ -834,32 +1069,82 @@ private fun SendActiveTransferPane(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                 ) {
-                    ExpressiveDeviceBadge(
-                        icon = peer.kind.toIcon(),
-                        size = badgeSize,
-                        iconSize = 46.dp,
-                    )
+                    Box(
+                        modifier = Modifier.size(172.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularWavyProgressRing(
+                            progress = overallProgress,
+                            wavePhase = wavePhase,
+                            rotationDeg = 0f,
+                            activeColor = scheme.primary,
+                            trackColor = scheme.surfaceContainerHighest,
+                            strokeWidth = 6.dp,
+                            modifier = Modifier.size(168.dp),
+                        )
+                        PeerCookieBadge(
+                            kind = peer.kind,
+                            size = 118.dp,
+                            badgeSpin = badgeSpin,
+                            badgeBg = scheme.primaryContainer,
+                            glyphTint = scheme.onPrimaryContainer,
+                        )
+                    }
+
                     Spacer(Modifier.height(16.dp))
+
                     Text(
                         text = peer.name,
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
+                        color = scheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = "Sending via V3E (3 streams)",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(Modifier.height(14.dp))
-                    Text(
-                        text = "64.8 MB/s  •  4s left",
+                        text = "Overall Progress · %${(overallProgress * 100).toInt()}",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = scheme.primary,
                     )
-                    Spacer(Modifier.height(16.dp))
-                    OutlinedButton(onClick = onCancel, shape = RoundedCornerShape(50)) {
-                        Text("Cancel Transfer")
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "64.8 MB/s  •  V3E (3 streams)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                    )
+
+                    Spacer(Modifier.height(18.dp))
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        FilledTonalButton(
+                            onClick = onTogglePause,
+                            shape = CircleShape,
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = scheme.primaryContainer,
+                                contentColor = scheme.onPrimaryContainer,
+                            ),
+                        ) {
+                            if (paused) {
+                                Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                            } else {
+                                PauseGlyph(16.dp, scheme.onPrimaryContainer)
+                            }
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (paused) "Resume" else "Pause")
+                        }
+                        FilledTonalButton(
+                            onClick = onCancel,
+                            shape = CircleShape,
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = scheme.errorContainer,
+                                contentColor = scheme.onErrorContainer,
+                            ),
+                        ) {
+                            Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Cancel")
+                        }
                     }
                 }
             }
@@ -870,62 +1155,78 @@ private fun SendActiveTransferPane(
                     .fillMaxHeight(),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text(
-                    text = "Sending Files (${files.size})",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
+                val doneCount = files.count { it.progress >= 1f }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = if (paused) "Transfer Paused" else "Sending Files",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = scheme.onSurface,
+                    )
+                    Text(
+                        text = "$doneCount / ${files.size}",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = scheme.primary,
+                    )
+                }
+
                 LazyColumn(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     items(files) { file ->
+                        val finished = file.progress >= 1f
                         Surface(
-                            shape = RoundedCornerShape(18.dp),
-                            color = SurfaceCardElevated,
+                            shape = RoundedCornerShape(20.dp),
+                            color = scheme.surfaceContainerHigh,
                         ) {
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(16.dp),
+                                    .padding(14.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
-                                    Text(
-                                        text = file.name,
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        fontWeight = FontWeight.Medium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    Spacer(Modifier.width(12.dp))
-                                    if (file.progress >= 1f) {
+                                    if (finished) {
                                         Icon(
-                                            imageVector = Icons.Rounded.CheckCircle,
+                                            imageVector = Icons.Filled.CheckCircle,
                                             contentDescription = "Done",
-                                            tint = MaterialTheme.colorScheme.primary,
+                                            tint = scheme.primary,
                                             modifier = Modifier.size(20.dp),
                                         )
-                                    } else {
+                                    }
+                                    Column(Modifier.weight(1f)) {
                                         Text(
-                                            text = "${(file.progress * 100).toInt()}% • ${file.size}",
+                                            text = file.name,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = scheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = if (finished) "${file.size} · Completed" else "${file.size} · %${(file.progress * 100).toInt()}",
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            color = scheme.onSurfaceVariant,
                                         )
                                     }
                                 }
-                                LinearProgressIndicator(
-                                    progress = { file.progress },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(8.dp)
-                                        .clip(RoundedCornerShape(50)),
-                                )
+                                if (!finished) {
+                                    LinearWavyProgressBar(
+                                        progress = file.progress,
+                                        wavePhase = wavePhase,
+                                        activeColor = scheme.primary,
+                                        trackColor = scheme.surfaceContainerHighest,
+                                    )
+                                }
                             }
                         }
                     }
@@ -939,32 +1240,38 @@ private fun SendActiveTransferPane(
 private fun NearbyDevicesBottomBar(
     peers: List<DemoPeer>,
     selectedPeer: DemoPeer,
+    badgeSpin: Float,
     onSelectPeer: (DemoPeer) -> Unit,
 ) {
+    val scheme = MaterialTheme.colorScheme
+
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .height(104.dp),
+            .height(102.dp),
         shape = RoundedCornerShape(26.dp),
-        color = SurfaceCard,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+        color = scheme.surfaceContainerLow,
     ) {
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+                .padding(horizontal = 14.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             FilledTonalButton(
                 onClick = {},
                 modifier = Modifier.fillMaxHeight(),
                 shape = RoundedCornerShape(20.dp),
+                colors = ButtonDefaults.filledTonalButtonColors(
+                    containerColor = scheme.secondaryContainer,
+                    contentColor = scheme.onSecondaryContainer,
+                ),
                 contentPadding = PaddingValues(horizontal = 18.dp),
             ) {
                 Icon(Icons.Rounded.Wifi, contentDescription = null, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("Scan LAN")
+                Text("Scan")
             }
 
             LazyRow(
@@ -973,43 +1280,12 @@ private fun NearbyDevicesBottomBar(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 items(peers) { peer ->
-                    val selected = peer.id == selectedPeer.id
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxHeight()
-                            .clickable { onSelectPeer(peer) },
-                        shape = RoundedCornerShape(20.dp),
-                        color = if (selected) MaterialTheme.colorScheme.primaryContainer else SurfaceCardElevated,
-                        border = if (selected) {
-                            BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
-                        } else {
-                            null
-                        },
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            ExpressiveDeviceBadge(
-                                icon = peer.kind.toIcon(),
-                                size = 48.dp,
-                                iconSize = 22.dp,
-                            )
-                            Column {
-                                Text(
-                                    text = peer.name,
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                                Text(
-                                    text = peer.subtitle,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
+                    DesktopPeerCard(
+                        peer = peer,
+                        selected = peer.id == selectedPeer.id,
+                        badgeSpin = badgeSpin,
+                        onClick = { onSelectPeer(peer) },
+                    )
                 }
             }
         }
@@ -1017,12 +1293,104 @@ private fun NearbyDevicesBottomBar(
 }
 
 @Composable
+private fun DesktopPeerCard(
+    peer: DemoPeer,
+    selected: Boolean,
+    badgeSpin: Float,
+    onClick: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val hoverSource = remember { MutableInteractionSource() }
+    val hovered by hoverSource.collectIsHoveredAsState()
+    val highlighted = selected || hovered
+
+    val cardBg by animateColorAsState(
+        targetValue = if (highlighted) scheme.primaryContainer else scheme.surfaceContainerHigh,
+        label = "peerCardBg",
+    )
+    val badgeBg by animateColorAsState(
+        targetValue = if (highlighted) scheme.primary else scheme.primaryContainer,
+        label = "peerBadgeBg",
+    )
+    val glyphTint by animateColorAsState(
+        targetValue = if (highlighted) scheme.onPrimary else scheme.onPrimaryContainer,
+        label = "peerGlyphTint",
+    )
+    val textTint = if (highlighted) scheme.onPrimaryContainer else scheme.onSurface
+
+    Surface(
+        modifier = Modifier
+            .fillMaxHeight()
+            .hoverable(hoverSource)
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(22.dp),
+        color = cardBg,
+        border = if (selected) BorderStroke(1.5.dp, scheme.primary) else null,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            PeerCookieBadge(
+                kind = peer.kind,
+                size = 50.dp,
+                badgeSpin = badgeSpin,
+                badgeBg = badgeBg,
+                glyphTint = glyphTint,
+            )
+            Column {
+                Text(
+                    text = peer.name,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = textTint,
+                )
+                Text(
+                    text = peer.subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = textTint.copy(alpha = 0.78f),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PeerCookieBadge(
+    kind: DeviceKind,
+    size: Dp,
+    badgeSpin: Float,
+    badgeBg: Color,
+    glyphTint: Color,
+) {
+    Box(Modifier.size(size), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    rotationZ = badgeSpin
+                    shape = Cookie9SidedShape
+                    clip = true
+                }
+                .background(badgeBg),
+        )
+        when (kind) {
+            DeviceKind.Watch -> WatchGlyph(size * 0.76f, glyphTint, badgeBg)
+            DeviceKind.Tv -> TvGlyph(size * 0.56f, glyphTint, badgeBg)
+            DeviceKind.Phone -> PhoneGlyph(size * 0.68f, glyphTint, badgeBg)
+        }
+    }
+}
+
+@Composable
 private fun StatsScreen() {
+    val scheme = MaterialTheme.colorScheme
     val days = listOf("Mon" to 0.14f, "Tue" to 0.78f, "Wed" to 0.28f, "Thu" to 0.20f, "Fri" to 0.42f, "Sat" to 0.94f, "Sun" to 0.16f)
 
     Column(
         modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1032,27 +1400,35 @@ private fun StatsScreen() {
             Column {
                 Text(
                     text = "Transfer Statistics",
-                    style = MaterialTheme.typography.headlineSmall,
+                    style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
+                    color = scheme.onSurface,
                 )
                 Text(
-                    text = "All-time desktop bridge summary",
+                    text = "All-time summary",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = scheme.onSurfaceVariant,
                 )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = {}, shape = RoundedCornerShape(50)) { Text("All") }
-                FilledTonalButton(onClick = {}, shape = RoundedCornerShape(50)) { Text("Daily") }
+                Button(onClick = {}, shape = CircleShape) { Text("All") }
                 FilledTonalButton(
                     onClick = {},
-                    shape = RoundedCornerShape(50),
+                    shape = CircleShape,
                     colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = Color(0xFF4A1E24),
-                        contentColor = Color(0xFFFFB4AB),
+                        containerColor = scheme.surfaceContainerHigh,
+                        contentColor = scheme.onSurface,
+                    ),
+                ) { Text("Daily") }
+                FilledTonalButton(
+                    onClick = {},
+                    shape = CircleShape,
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = scheme.errorContainer,
+                        contentColor = scheme.onErrorContainer,
                     ),
                 ) {
-                    Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("Reset")
                 }
@@ -1061,30 +1437,30 @@ private fun StatsScreen() {
 
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             StatMetricCard(
                 title = "Data Transferred",
                 value = "2.84 GB",
                 subtitle = "114 transfers",
-                containerColor = Color(0xFF3E3554),
-                contentColor = Color(0xFFF3ECFF),
+                containerColor = scheme.primaryContainer,
+                contentColor = scheme.onPrimaryContainer,
                 modifier = Modifier.weight(1f),
             )
             StatMetricCard(
                 title = "Average Speed",
                 value = "48.2 MB/s",
                 subtitle = "Peak: 92.4 MB/s (Ethernet)",
-                containerColor = Color(0xFF2E293A),
-                contentColor = Color(0xFFE8E2EE),
+                containerColor = scheme.secondaryContainer,
+                contentColor = scheme.onSecondaryContainer,
                 modifier = Modifier.weight(1f),
             )
             StatMetricCard(
                 title = "Success Rate",
                 value = "%96",
-                subtitle = "110 ✓  •  4 ✗",
-                containerColor = Color(0xFFF6B7D4),
-                contentColor = Color(0xFF3D1428),
+                subtitle = "110 ✓ · 4 ✕",
+                containerColor = scheme.tertiaryContainer,
+                contentColor = scheme.onTertiaryContainer,
                 modifier = Modifier.weight(1f),
             )
         }
@@ -1093,15 +1469,14 @@ private fun StatsScreen() {
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Surface(
                 modifier = Modifier
                     .weight(0.6f)
                     .fillMaxHeight(),
                 shape = RoundedCornerShape(26.dp),
-                color = SurfaceCard,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)),
+                color = scheme.surfaceContainerLow,
             ) {
                 Column(
                     modifier = Modifier
@@ -1110,19 +1485,21 @@ private fun StatsScreen() {
                     verticalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
-                        text = "Last 7 Days",
-                        style = MaterialTheme.typography.titleMedium,
+                        text = "Last 7 Days (Select a day for details)",
+                        style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
+                        color = scheme.onSurface,
                     )
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
                             .padding(top = 18.dp),
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.Bottom,
                     ) {
                         days.forEach { (day, ratio) ->
+                            val barColor = lerp(scheme.primaryContainer.copy(alpha = 0.55f), scheme.primary, ratio)
                             Column(
                                 modifier = Modifier
                                     .weight(1f)
@@ -1132,19 +1509,16 @@ private fun StatsScreen() {
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .fillMaxWidth()
+                                        .fillMaxWidth(0.72f)
                                         .fillMaxHeight(ratio)
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(
-                                            if (ratio > 0.7f) MaterialTheme.colorScheme.primary
-                                            else SurfaceCardElevated,
-                                        ),
+                                        .clip(RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp, bottomStart = 6.dp, bottomEnd = 6.dp))
+                                        .background(barColor),
                                 )
-                                Spacer(Modifier.height(10.dp))
+                                Spacer(Modifier.height(8.dp))
                                 Text(
                                     text = day,
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = scheme.onSurfaceVariant,
                                 )
                             }
                         }
@@ -1156,15 +1530,14 @@ private fun StatsScreen() {
                 modifier = Modifier
                     .weight(0.4f)
                     .fillMaxHeight(),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f),
                     shape = RoundedCornerShape(26.dp),
-                    color = SurfaceCard,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)),
+                    color = scheme.surfaceContainerLow,
                 ) {
                     Column(
                         modifier = Modifier
@@ -1174,8 +1547,9 @@ private fun StatsScreen() {
                     ) {
                         Text(
                             text = "Device Breakdown",
-                            style = MaterialTheme.typography.titleMedium,
+                            style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
+                            color = scheme.onSurface,
                         )
                         DeviceStatRow("Kazikate's Galaxy", "1.62 GB", 0.72f)
                         DeviceStatRow("Living Room TV", "940 MB", 0.48f)
@@ -1188,8 +1562,7 @@ private fun StatsScreen() {
                         .fillMaxWidth()
                         .weight(0.85f),
                     shape = RoundedCornerShape(26.dp),
-                    color = SurfaceCard,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)),
+                    color = scheme.surfaceContainerLow,
                 ) {
                     Column(
                         modifier = Modifier
@@ -1199,23 +1572,17 @@ private fun StatsScreen() {
                     ) {
                         Text(
                             text = "Saturday Summary",
-                            style = MaterialTheme.typography.titleMedium,
+                            style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
+                            color = scheme.onSurface,
                         )
                         Text(
-                            text = "18 transfers • 920 MB total • 100% success",
+                            text = "18 transfers · 920 MB total · 100% success",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = scheme.onSurfaceVariant,
                         )
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = "• wear-release.apk → Watch7",
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                        Text(
-                            text = "• app-tv-debug.apk → Living Room TV",
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
+                        Text("• wear-release.apk → Watch7", style = MaterialTheme.typography.bodyMedium, color = scheme.onSurface)
+                        Text("• app-tv-debug.apk → Living Room TV", style = MaterialTheme.typography.bodyMedium, color = scheme.onSurface)
                     }
                 }
             }
@@ -1234,123 +1601,246 @@ private fun StatMetricCard(
 ) {
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(22.dp),
         color = containerColor,
     ) {
         Column(
-            modifier = Modifier.padding(20.dp),
+            modifier = Modifier.padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Text(text = title, style = MaterialTheme.typography.labelLarge, color = contentColor.copy(alpha = 0.8f))
-            Text(text = value, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = contentColor)
-            Text(text = subtitle, style = MaterialTheme.typography.bodySmall, color = contentColor.copy(alpha = 0.75f))
+            Text(text = title, style = MaterialTheme.typography.labelMedium, color = contentColor.copy(alpha = 0.85f))
+            Text(text = value, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = contentColor)
+            Text(text = subtitle, style = MaterialTheme.typography.bodySmall, color = contentColor.copy(alpha = 0.78f))
         }
     }
 }
 
 @Composable
 private fun DeviceStatRow(name: String, amount: String, progress: Float) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    val scheme = MaterialTheme.colorScheme
+    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Text(name, style = MaterialTheme.typography.bodyMedium)
-            Text(amount, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(name, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurface)
+            Text(amount, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
         }
         LinearProgressIndicator(
             progress = { progress },
             modifier = Modifier
                 .fillMaxWidth()
                 .height(7.dp)
-                .clip(RoundedCornerShape(50)),
+                .clip(CircleShape),
         )
     }
 }
 
 @Composable
-private fun SettingsScreen() {
-    var autoAcceptTrusted by remember { mutableStateOf(true) }
+private fun SettingsScreen(badgeSpin: Float) {
+    val scheme = MaterialTheme.colorScheme
+    var activeTab by remember { mutableStateOf(DesktopSettingsTab.Appearance) }
+    var themeMode by remember { mutableIntStateOf(2) }
+    var amoledBlack by remember { mutableStateOf(true) }
+    var parallelEnabled by remember { mutableStateOf(true) }
+    var statsEnabled by remember { mutableStateOf(true) }
     var minimizeToTray by remember { mutableStateOf(true) }
-    var sendAndInstallDefault by remember { mutableStateOf(true) }
-    var fixedWebPort by remember { mutableStateOf(false) }
+    var autoAccept by remember { mutableStateOf(false) }
+    var autoUpdate by remember { mutableStateOf(true) }
 
-    Column(
+    Row(
         modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Text(
-            text = "Desktop Settings",
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Bold,
-        )
-
-        Row(
+        Surface(
+            shape = RoundedCornerShape(28.dp),
+            color = scheme.surfaceContainerLow,
             modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                .width(220.dp)
+                .fillMaxHeight(),
         ) {
-            Surface(
+            Column(
                 modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight(),
-                shape = RoundedCornerShape(26.dp),
-                color = SurfaceCard,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)),
+                    .fillMaxSize()
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Column(
-                    modifier = Modifier.padding(22.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
-                    Text("Identity & Storage", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    SettingInfoTile("Device Name", "Kazikate's PC")
-                    SettingInfoTile("Download Folder", "C:\\Users\\Kazikate\\Downloads\\K-Share")
-                    SettingToggleTile(
-                        title = "Keep running in System Tray",
-                        subtitle = "Stay discoverable on LAN when window is closed",
-                        checked = minimizeToTray,
-                        onCheckedChange = { minimizeToTray = it },
-                    )
-                }
-            }
+                Text(
+                    text = "Settings",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = scheme.onSurface,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                )
 
-            Surface(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight(),
-                shape = RoundedCornerShape(26.dp),
-                color = SurfaceCard,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)),
-            ) {
-                Column(
-                    modifier = Modifier.padding(22.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Icon(Icons.Rounded.Security, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                        Text("Bridge & Protocol (V3E / KSL2)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                DesktopSettingsTab.entries.forEach { tab ->
+                    val selected = tab == activeTab
+                    val hoverSource = remember { MutableInteractionSource() }
+                    val hovered by hoverSource.collectIsHoveredAsState()
+                    val bg = when {
+                        selected && hovered -> scheme.primary
+                        selected -> scheme.primaryContainer
+                        hovered -> scheme.primaryContainer.copy(alpha = 0.55f)
+                        else -> Color.Transparent
                     }
-                    SettingToggleTile(
-                        title = "Auto-accept from Trusted Devices",
-                        subtitle = "Skip approval dialog for paired Watch, Phone, and TV",
-                        checked = autoAcceptTrusted,
-                        onCheckedChange = { autoAcceptTrusted = it },
+                    val tint = when {
+                        selected && hovered -> scheme.onPrimary
+                        selected || hovered -> scheme.onPrimaryContainer
+                        else -> scheme.onSurfaceVariant
+                    }
+                    Surface(
+                        shape = CircleShape,
+                        color = bg,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .hoverable(hoverSource)
+                            .clickable { activeTab = tab },
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(tab.icon, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
+                            Text(
+                                text = tab.label,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = if (selected || hovered) FontWeight.SemiBold else FontWeight.Medium,
+                                color = tint,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .verticalScroll(rememberScrollState())
+                .padding(vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            when (activeTab) {
+                DesktopSettingsTab.Appearance -> {
+                    Surface(
+                        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp, bottomStart = 6.dp, bottomEnd = 6.dp),
+                        color = scheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Text(
+                                text = "Theme",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = scheme.onSurface,
+                            )
+                            DesktopExpressiveThemePicker(
+                                labels = listOf("System", "Light", "Dark"),
+                                selectedIndex = themeMode,
+                                onSelect = { themeMode = it },
+                            )
+                        }
+                    }
+                    DesktopStackToggleRow(
+                        pos = SegmentPos.Bottom,
+                        title = "AMOLED Black",
+                        subtitle = "Use pure black background in dark theme",
+                        checked = amoledBlack,
+                        onToggle = { amoledBlack = !amoledBlack },
                     )
-                    SettingToggleTile(
-                        title = "Send & Install APKs by default",
-                        subtitle = "Trigger package installer on target Android / Wear / TV",
-                        checked = sendAndInstallDefault,
-                        onCheckedChange = { sendAndInstallDefault = it },
+                }
+
+                DesktopSettingsTab.Transfer -> {
+                    DesktopStackToggleRow(
+                        pos = SegmentPos.Top,
+                        title = "Parallel LAN transfers",
+                        subtitle = "Maximum Wi-Fi / Ethernet speed with 3 TCP streams",
+                        checked = parallelEnabled,
+                        onToggle = { parallelEnabled = !parallelEnabled },
                     )
-                    SettingToggleTile(
-                        title = "Fixed Web Share Port (8080)",
-                        subtitle = "Use a bookmarkable local URL for browser transfers",
-                        checked = fixedWebPort,
-                        onCheckedChange = { fixedWebPort = it },
+                    DesktopStackToggleRow(
+                        pos = SegmentPos.Middle,
+                        title = "Keep running in System Tray",
+                        subtitle = "Stay discoverable on LAN when the window is closed",
+                        checked = minimizeToTray,
+                        onToggle = { minimizeToTray = !minimizeToTray },
+                    )
+                    DesktopStackToggleRow(
+                        pos = SegmentPos.Middle,
+                        title = "Transfer Statistics",
+                        subtitle = "Track data volume, speed & success rate",
+                        checked = statsEnabled,
+                        onToggle = { statsEnabled = !statsEnabled },
+                    )
+                    DesktopStackActionRow(
+                        pos = SegmentPos.Bottom,
+                        title = "Download Folder",
+                        subtitle = "C:\\Users\\Kazikate\\Downloads\\K-Share",
+                        icon = Icons.Rounded.FolderOpen,
+                        onClick = {},
+                    )
+                }
+
+                DesktopSettingsTab.Security -> {
+                    DesktopStackToggleRow(
+                        pos = SegmentPos.Top,
+                        title = "Auto-accept incoming transfers",
+                        subtitle = "Accept files from paired devices without asking",
+                        checked = autoAccept,
+                        onToggle = { autoAccept = !autoAccept },
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomStart = 24.dp, bottomEnd = 24.dp),
+                        color = scheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = "Trusted Devices",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = scheme.onSurface,
+                            )
+                            Text(
+                                text = "No trusted devices yet.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = scheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+
+                DesktopSettingsTab.Identity -> {
+                    DesktopStackActionRow(
+                        pos = SegmentPos.Single,
+                        title = "Device Name",
+                        subtitle = "Kazikate's PC",
+                        icon = Icons.Filled.Edit,
+                        onClick = {},
+                    )
+                }
+
+                DesktopSettingsTab.Updates -> {
+                    DesktopAboutHeroCard(badgeSpin = badgeSpin)
+                    Spacer(Modifier.height(6.dp))
+                    DesktopStackToggleRow(
+                        pos = SegmentPos.Single,
+                        title = "Automatic Update Checks",
+                        subtitle = "Check once a day for new K-Share Desktop releases",
+                        checked = autoUpdate,
+                        onToggle = { autoUpdate = !autoUpdate },
                     )
                 }
             }
@@ -1359,109 +1849,223 @@ private fun SettingsScreen() {
 }
 
 @Composable
-private fun SettingInfoTile(title: String, value: String) {
-    Surface(
+private fun DesktopExpressiveThemePicker(
+    labels: List<String>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
-        color = SurfaceCardElevated,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Text(title, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.height(4.dp))
-            Text(value, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+        labels.forEachIndexed { index, label ->
+            val selected = selectedIndex == index
+            val startR by animateDpAsState(
+                targetValue = when {
+                    selected -> 24.dp
+                    index == 0 -> 20.dp
+                    else -> 8.dp
+                },
+                label = "themeStartR",
+            )
+            val endR by animateDpAsState(
+                targetValue = when {
+                    selected -> 24.dp
+                    index == labels.lastIndex -> 20.dp
+                    else -> 8.dp
+                },
+                label = "themeEndR",
+            )
+            val shape = RoundedCornerShape(
+                topStart = startR,
+                bottomStart = startR,
+                topEnd = endR,
+                bottomEnd = endR,
+            )
+            val fg = if (selected) scheme.onPrimary else scheme.onSurfaceVariant
+            Surface(
+                shape = shape,
+                color = if (selected) scheme.primary else scheme.surfaceContainerHighest,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(44.dp)
+                    .clickable { onSelect(index) },
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxSize(),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    AnimatedVisibility(
+                        visible = selected,
+                        enter = fadeIn() + expandHorizontally(),
+                        exit = fadeOut() + shrinkHorizontally(),
+                    ) {
+                        Row {
+                            Icon(Icons.Filled.Check, contentDescription = null, tint = fg, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                        }
+                    }
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        color = fg,
+                    )
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun SettingToggleTile(
+private fun DesktopStackToggleRow(
+    pos: SegmentPos,
     title: String,
     subtitle: String,
     checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
+    onToggle: () -> Unit,
 ) {
+    val scheme = MaterialTheme.colorScheme
+    val topR by animateDpAsState(
+        targetValue = if (checked || pos == SegmentPos.Single || pos == SegmentPos.Top) 24.dp else 6.dp,
+        label = "stackTopR",
+    )
+    val botR by animateDpAsState(
+        targetValue = if (checked || pos == SegmentPos.Single || pos == SegmentPos.Bottom) 24.dp else 6.dp,
+        label = "stackBotR",
+    )
+    val shape = RoundedCornerShape(topStart = topR, topEnd = topR, bottomStart = botR, bottomEnd = botR)
+
     Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
-        color = SurfaceCardElevated,
+        shape = shape,
+        color = scheme.surfaceContainerLow,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onToggle),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = scheme.onSurface)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+            }
+            Switch(
+                checked = checked,
+                onCheckedChange = null,
+                thumbContent = {
+                    Icon(
+                        imageVector = if (checked) Icons.Filled.Check else Icons.Filled.Close,
+                        contentDescription = null,
+                        modifier = Modifier.size(SwitchDefaults.IconSize),
+                    )
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun DesktopStackActionRow(
+    pos: SegmentPos,
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    onClick: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val topR = if (pos == SegmentPos.Single || pos == SegmentPos.Top) 24.dp else 6.dp
+    val botR = if (pos == SegmentPos.Single || pos == SegmentPos.Bottom) 24.dp else 6.dp
+    val shape = RoundedCornerShape(topStart = topR, topEnd = topR, bottomStart = botR, bottomEnd = botR)
+
+    Surface(
+        shape = shape,
+        color = scheme.surfaceContainerLow,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
-                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = scheme.onSurface)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
             }
-            Switch(checked = checked, onCheckedChange = onCheckedChange)
+            Icon(icon, contentDescription = null, tint = scheme.primary)
         }
     }
 }
 
 @Composable
-private fun ExpressiveDeviceBadge(
-    icon: ImageVector,
-    size: Dp,
-    iconSize: Dp,
-) {
-    val badgeColor = Color(0xFF4C3F69)
-    Box(
-        modifier = Modifier.size(size),
-        contentAlignment = Alignment.Center,
+private fun DesktopAboutHeroCard(badgeSpin: Float) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        shape = RoundedCornerShape(26.dp),
+        color = scheme.surfaceContainerHigh,
+        modifier = Modifier.fillMaxWidth(),
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val cx = this.size.width / 2f
-            val cy = this.size.height / 2f
-            val baseR = this.size.minDimension * 0.44f
-            val amp = this.size.minDimension * 0.055f
-            val lobes = 10
-            val steps = 120
-            val path = Path()
-            for (i in 0..steps) {
-                val theta = (2.0 * PI * i) / steps
-                val r = baseR + amp * cos(lobes * theta).toFloat()
-                val x = cx + r * cos(theta).toFloat()
-                val y = cy + r * sin(theta).toFloat()
-                if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 18.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(18.dp),
+        ) {
+            Box(Modifier.size(72.dp), contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            rotationZ = badgeSpin
+                            shape = Cookie9SidedShape
+                            clip = true
+                        }
+                        .background(scheme.primaryContainer),
+                )
+                KShareLogoGlyph(38.dp, scheme.onPrimaryContainer)
             }
-            path.close()
-            drawPath(path = path, color = badgeColor)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = "K-Share Desktop",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = scheme.onSurface,
+                    )
+                    Surface(shape = CircleShape, color = scheme.secondaryContainer) {
+                        Text(
+                            text = "v1.0.0",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = scheme.onSecondaryContainer,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                        )
+                    }
+                }
+                Text(
+                    text = "Fast, encrypted local file sharing across Phone, Watch, TV and PC",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant,
+                )
+                Text(
+                    text = "© 2026 kazikate",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = scheme.primary,
+                )
+            }
         }
-
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = Color(0xFFE6DCFA),
-            modifier = Modifier.size(iconSize),
-        )
     }
-}
-
-@Composable
-private fun ConnectingSpringRings(ringSize: Dp) {
-    val ringColor = MaterialTheme.colorScheme.primary
-    Canvas(modifier = Modifier.size(ringSize)) {
-        drawCircle(
-            color = ringColor.copy(alpha = 0.24f),
-            radius = size.minDimension * 0.48f,
-            style = Stroke(width = 3.dp.toPx()),
-        )
-        drawCircle(
-            color = ringColor.copy(alpha = 0.42f),
-            radius = size.minDimension * 0.39f,
-            style = Stroke(
-                width = 3.dp.toPx(),
-                pathEffect = PathEffect.dashPathEffect(floatArrayOf(24f, 16f), 0f),
-            ),
-        )
-    }
-}
-
-private fun DeviceKind.toIcon(): ImageVector = when (this) {
-    DeviceKind.Phone -> Icons.Rounded.Smartphone
-    DeviceKind.Watch -> Icons.Rounded.Watch
-    DeviceKind.Tv -> Icons.Rounded.Tv
 }
