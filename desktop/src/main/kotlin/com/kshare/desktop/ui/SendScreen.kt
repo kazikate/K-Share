@@ -174,8 +174,6 @@ internal fun SendScreen(
                         peerType = targetPeer?.type ?: PeerDeviceType.Phone,
                         verificationCode = state.outgoingCode,
                         badgeSpin = badgeSpin,
-                        wavePhase = wavePhase,
-                        ringRotation = ringRotation,
                         onCancel = onCancelTransfer,
                     )
                     SendViewMode.Transferring,
@@ -432,6 +430,7 @@ private fun SendFilesSelectedPane(
                 Surface(
                     shape = RoundedCornerShape(20.dp),
                     color = scheme.surfaceContainerHigh,
+                    modifier = Modifier.animateItem(),
                 ) {
                     Row(
                         modifier = Modifier
@@ -475,8 +474,6 @@ private fun SendConnectingPane(
     peerType: PeerDeviceType,
     verificationCode: String?,
     badgeSpin: Float,
-    wavePhase: Float,
-    ringRotation: Float,
     onCancel: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -490,19 +487,16 @@ private fun SendConnectingPane(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
-            Box(modifier = Modifier.size(196.dp), contentAlignment = Alignment.Center) {
-                CircularWavyProgressRing(
-                    progress = null,
-                    wavePhase = wavePhase,
-                    rotationDeg = ringRotation,
+            Box(modifier = Modifier.size(204.dp), contentAlignment = Alignment.Center) {
+                ExpressiveIndeterminateWavyRing(
                     activeColor = scheme.primary,
                     trackColor = scheme.secondaryContainer,
                     strokeWidth = 6.dp,
-                    modifier = Modifier.size(192.dp),
+                    modifier = Modifier.size(200.dp),
                 )
                 PeerCookieBadge(
                     type = peerType,
-                    size = 136.dp,
+                    size = 132.dp,
                     badgeSpin = badgeSpin,
                     badgeBg = scheme.primaryContainer,
                     glyphTint = scheme.onPrimaryContainer,
@@ -717,6 +711,7 @@ private fun SendTransferringPane(
                         badgeSpin = badgeSpin,
                         wavePhase = wavePhase,
                         onCancel = { onCancelItem(item.id) },
+                        modifier = Modifier.animateItem(),
                     )
                 }
             }
@@ -730,11 +725,13 @@ private fun SendFileProgressCard(
     badgeSpin: Float,
     wavePhase: Float,
     onCancel: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
     Surface(
         shape = RoundedCornerShape(22.dp),
         color = scheme.surfaceContainerHigh,
+        modifier = modifier,
     ) {
         Column(
             modifier = Modifier
@@ -853,6 +850,7 @@ private fun NearbyDevicesBottomBar(
                             selected = peer.deviceId == selectedPeerId,
                             badgeSpin = badgeSpin,
                             onClick = { onSelectPeer(peer) },
+                            modifier = Modifier.animateItem(),
                         )
                     }
                 }
@@ -867,6 +865,7 @@ private fun DesktopPeerCard(
     selected: Boolean,
     badgeSpin: Float,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
     val hoverSource = remember { MutableInteractionSource() }
@@ -889,7 +888,7 @@ private fun DesktopPeerCard(
     val cardShape = RoundedCornerShape(22.dp)
 
     Surface(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxHeight()
             .clip(cardShape)
             .hoverable(hoverSource)
