@@ -41,6 +41,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -393,11 +394,13 @@ private fun ReceivedFileCard(
         label = "recvCardBg",
     )
     val tint = if (hovered) scheme.onPrimaryContainer else scheme.onSurface
+    val cardShape = RoundedCornerShape(22.dp)
 
     Surface(
-        shape = RoundedCornerShape(22.dp),
+        shape = cardShape,
         color = cardBg,
         modifier = Modifier
+            .clip(cardShape)
             .hoverable(hoverSource)
             .clickable(onClick = onOpen),
     ) {
