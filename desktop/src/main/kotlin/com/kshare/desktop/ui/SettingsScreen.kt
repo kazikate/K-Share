@@ -1,0 +1,612 @@
+package com.kshare.desktop.ui
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.kshare.desktop.Cookie9SidedShape
+import com.kshare.desktop.DesktopSettingsTab
+import com.kshare.desktop.KShareLogoGlyph
+import com.kshare.desktop.net.DesktopSettingsState
+
+private enum class SegmentPos { Single, Top, Middle, Bottom }
+
+@Composable
+internal fun SettingsScreen(
+    initialTab: DesktopSettingsTab,
+    settingsState: DesktopSettingsState,
+    badgeSpin: Float,
+    onThemeModeChange: (Int) -> Unit,
+    onAmoledBlackChange: (Boolean) -> Unit,
+    onParallelChange: (Boolean) -> Unit,
+    onMinimizeToTrayChange: (Boolean) -> Unit,
+    onStatsEnabledChange: (Boolean) -> Unit,
+    onAutoAcceptChange: (Boolean) -> Unit,
+    onAutoUpdateChange: (Boolean) -> Unit,
+    onPickDownloadFolder: () -> Unit,
+    onUpdateDeviceName: (String) -> Unit,
+    onResetDeviceName: () -> Unit,
+    onRemoveTrustedPeer: (String) -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    var activeTab by remember(initialTab) { mutableStateOf(initialTab) }
+    var editingName by remember { mutableStateOf(false) }
+    var nameDraft by remember(settingsState.deviceName) { mutableStateOf(settingsState.deviceName) }
+
+    Row(
+        modifier = Modifier.fillMaxSize(),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Surface(
+            shape = RoundedCornerShape(28.dp),
+            color = scheme.surfaceContainerLow,
+            modifier = Modifier
+                .width(220.dp)
+                .fillMaxHeight(),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "Settings",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = scheme.onSurface,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                )
+
+                DesktopSettingsTab.entries.forEach { tab ->
+                    SettingsNavTabRow(
+                        tab = tab,
+                        selected = tab == activeTab,
+                        onClick = { activeTab = tab },
+                    )
+                }
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .verticalScroll(rememberScrollState())
+                .padding(vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            when (activeTab) {
+                DesktopSettingsTab.Appearance -> {
+                    Surface(
+                        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp, bottomStart = 6.dp, bottomEnd = 6.dp),
+                        color = scheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Text(
+                                text = "Theme",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = scheme.onSurface,
+                            )
+                            DesktopExpressiveThemePicker(
+                                labels = listOf("System", "Light", "Dark"),
+                                selectedIndex = settingsState.themeMode,
+                                onSelect = onThemeModeChange,
+                            )
+                        }
+                    }
+                    DesktopStackToggleRow(
+                        pos = SegmentPos.Bottom,
+                        title = "AMOLED Black",
+                        subtitle = "Use pure black background in dark theme",
+                        checked = settingsState.amoledBlack,
+                        onToggle = { onAmoledBlackChange(!settingsState.amoledBlack) },
+                    )
+                }
+
+                DesktopSettingsTab.Transfer -> {
+                    DesktopStackToggleRow(
+                        pos = SegmentPos.Top,
+                        title = "Parallel LAN transfers",
+                        subtitle = "Maximum Wi-Fi / Ethernet speed with 3 TCP streams",
+                        checked = settingsState.parallelEnabled,
+                        onToggle = { onParallelChange(!settingsState.parallelEnabled) },
+                    )
+                    DesktopStackToggleRow(
+                        pos = SegmentPos.Middle,
+                        title = "Keep running in System Tray",
+                        subtitle = "Stay discoverable on LAN when the window is closed",
+                        checked = settingsState.minimizeToTray,
+                        onToggle = { onMinimizeToTrayChange(!settingsState.minimizeToTray) },
+                    )
+                    DesktopStackToggleRow(
+                        pos = SegmentPos.Middle,
+                        title = "Transfer Statistics",
+                        subtitle = "Track data volume, speed & success rate",
+                        checked = settingsState.statsEnabled,
+                        onToggle = { onStatsEnabledChange(!settingsState.statsEnabled) },
+                    )
+                    DesktopStackActionRow(
+                        pos = SegmentPos.Bottom,
+                        title = "Download Folder",
+                        subtitle = settingsState.downloadDir.absolutePath,
+                        icon = Icons.Rounded.FolderOpen,
+                        onClick = onPickDownloadFolder,
+                    )
+                }
+
+                DesktopSettingsTab.Security -> {
+                    DesktopStackToggleRow(
+                        pos = SegmentPos.Top,
+                        title = "Auto-accept incoming transfers",
+                        subtitle = "Accept files from paired devices without asking",
+                        checked = settingsState.autoAccept,
+                        onToggle = { onAutoAcceptChange(!settingsState.autoAccept) },
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomStart = 24.dp, bottomEnd = 24.dp),
+                        color = scheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Text(
+                                text = "Trusted Devices",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = scheme.onSurface,
+                            )
+                            if (settingsState.trustedPeers.isEmpty()) {
+                                Text(
+                                    text = "No trusted devices yet.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = scheme.onSurfaceVariant,
+                                )
+                            } else {
+                                settingsState.trustedPeers.forEach { peer ->
+                                    val shortId = peer.deviceId.substringAfter(':', peer.deviceId).takeLast(4)
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Text(
+                                            text = "${peer.name} · $shortId",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = scheme.onSurface,
+                                        )
+                                        FilledTonalButton(
+                                            onClick = { onRemoveTrustedPeer(peer.deviceId) },
+                                            shape = CircleShape,
+                                            colors = ButtonDefaults.filledTonalButtonColors(
+                                                containerColor = scheme.errorContainer,
+                                                contentColor = scheme.onErrorContainer,
+                                            ),
+                                        ) {
+                                            Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("Remove")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                DesktopSettingsTab.Identity -> {
+                    DesktopStackActionRow(
+                        pos = if (editingName) SegmentPos.Top else SegmentPos.Single,
+                        title = "Device Name",
+                        subtitle = settingsState.deviceName,
+                        icon = Icons.Filled.Edit,
+                        onClick = {
+                            nameDraft = settingsState.deviceName
+                            editingName = !editingName
+                        },
+                    )
+                    if (editingName) {
+                        Surface(
+                            shape = RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomStart = 24.dp, bottomEnd = 24.dp),
+                            color = scheme.surfaceContainerLow,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                OutlinedTextField(
+                                    value = nameDraft,
+                                    onValueChange = { nameDraft = it.take(32) },
+                                    singleLine = true,
+                                    label = { Text("Visible name on LAN") },
+                                    shape = RoundedCornerShape(18.dp),
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    FilledTonalButton(
+                                        onClick = {
+                                            onResetDeviceName()
+                                            editingName = false
+                                        },
+                                        shape = CircleShape,
+                                    ) {
+                                        Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Reset")
+                                    }
+                                    FilledTonalButton(
+                                        onClick = { editingName = false },
+                                        shape = CircleShape,
+                                    ) {
+                                        Text("Cancel")
+                                    }
+                                    Button(
+                                        onClick = {
+                                            onUpdateDeviceName(nameDraft)
+                                            editingName = false
+                                        },
+                                        shape = CircleShape,
+                                    ) {
+                                        Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Save")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                DesktopSettingsTab.Updates -> {
+                    DesktopAboutHeroCard(badgeSpin = badgeSpin)
+                    Spacer(Modifier.height(6.dp))
+                    DesktopStackToggleRow(
+                        pos = SegmentPos.Single,
+                        title = "Automatic Update Checks",
+                        subtitle = "Check once a day for new K-Share Desktop releases",
+                        checked = settingsState.autoUpdate,
+                        onToggle = { onAutoUpdateChange(!settingsState.autoUpdate) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsNavTabRow(
+    tab: DesktopSettingsTab,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val hoverSource = remember { MutableInteractionSource() }
+    val hovered by hoverSource.collectIsHoveredAsState()
+    val bg = when {
+        selected && hovered -> scheme.primary
+        selected -> scheme.primaryContainer
+        hovered -> scheme.primaryContainer.copy(alpha = 0.55f)
+        else -> Color.Transparent
+    }
+    val tint = when {
+        selected && hovered -> scheme.onPrimary
+        selected || hovered -> scheme.onPrimaryContainer
+        else -> scheme.onSurfaceVariant
+    }
+
+    Surface(
+        shape = CircleShape,
+        color = bg,
+        modifier = Modifier
+            .fillMaxWidth()
+            .hoverable(hoverSource)
+            .clickable(onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(tab.icon, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
+            Text(
+                text = tab.label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (selected || hovered) FontWeight.SemiBold else FontWeight.Medium,
+                color = tint,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun DesktopExpressiveThemePicker(
+    labels: List<String>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        labels.forEachIndexed { index, label ->
+            val selected = selectedIndex == index
+            val startR by animateDpAsState(
+                targetValue = when {
+                    selected -> 24.dp
+                    index == 0 -> 20.dp
+                    else -> 8.dp
+                },
+                label = "themeStartR",
+            )
+            val endR by animateDpAsState(
+                targetValue = when {
+                    selected -> 24.dp
+                    index == labels.lastIndex -> 20.dp
+                    else -> 8.dp
+                },
+                label = "themeEndR",
+            )
+            val shape = RoundedCornerShape(
+                topStart = startR,
+                bottomStart = startR,
+                topEnd = endR,
+                bottomEnd = endR,
+            )
+            val fg = if (selected) scheme.onPrimary else scheme.onSurfaceVariant
+            Surface(
+                shape = shape,
+                color = if (selected) scheme.primary else scheme.surfaceContainerHighest,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(44.dp)
+                    .clickable { onSelect(index) },
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxSize(),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    AnimatedVisibility(
+                        visible = selected,
+                        enter = fadeIn() + expandHorizontally(),
+                        exit = fadeOut() + shrinkHorizontally(),
+                    ) {
+                        Row {
+                            Icon(Icons.Filled.Check, contentDescription = null, tint = fg, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                        }
+                    }
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        color = fg,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DesktopStackToggleRow(
+    pos: SegmentPos,
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onToggle: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val topR by animateDpAsState(
+        targetValue = if (checked || pos == SegmentPos.Single || pos == SegmentPos.Top) 24.dp else 6.dp,
+        label = "stackTopR",
+    )
+    val botR by animateDpAsState(
+        targetValue = if (checked || pos == SegmentPos.Single || pos == SegmentPos.Bottom) 24.dp else 6.dp,
+        label = "stackBotR",
+    )
+    val shape = RoundedCornerShape(topStart = topR, topEnd = topR, bottomStart = botR, bottomEnd = botR)
+
+    Surface(
+        shape = shape,
+        color = scheme.surfaceContainerLow,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onToggle),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = scheme.onSurface)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+            }
+            Switch(
+                checked = checked,
+                onCheckedChange = null,
+                thumbContent = {
+                    Icon(
+                        imageVector = if (checked) Icons.Filled.Check else Icons.Filled.Close,
+                        contentDescription = null,
+                        modifier = Modifier.size(SwitchDefaults.IconSize),
+                    )
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun DesktopStackActionRow(
+    pos: SegmentPos,
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    onClick: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val topR = if (pos == SegmentPos.Single || pos == SegmentPos.Top) 24.dp else 6.dp
+    val botR = if (pos == SegmentPos.Single || pos == SegmentPos.Bottom) 24.dp else 6.dp
+    val shape = RoundedCornerShape(topStart = topR, topEnd = topR, bottomStart = botR, bottomEnd = botR)
+
+    Surface(
+        shape = shape,
+        color = scheme.surfaceContainerLow,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = scheme.onSurface)
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Icon(icon, contentDescription = null, tint = scheme.primary)
+        }
+    }
+}
+
+@Composable
+private fun DesktopAboutHeroCard(badgeSpin: Float) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        shape = RoundedCornerShape(26.dp),
+        color = scheme.surfaceContainerHigh,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 18.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(18.dp),
+        ) {
+            Box(Modifier.size(72.dp), contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            rotationZ = badgeSpin
+                            shape = Cookie9SidedShape
+                            clip = true
+                        }
+                        .background(scheme.primaryContainer),
+                )
+                KShareLogoGlyph(38.dp, scheme.onPrimaryContainer)
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = "K-Share Desktop",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = scheme.onSurface,
+                    )
+                    Surface(shape = CircleShape, color = scheme.secondaryContainer) {
+                        Text(
+                            text = "v1.0.0",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = scheme.onSecondaryContainer,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                        )
+                    }
+                }
+                Text(
+                    text = "Fast, encrypted local file sharing across Phone, Watch, TV and PC",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant,
+                )
+                Text(
+                    text = "© 2026 kazikate",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = scheme.primary,
+                )
+            }
+        }
+    }
+}
