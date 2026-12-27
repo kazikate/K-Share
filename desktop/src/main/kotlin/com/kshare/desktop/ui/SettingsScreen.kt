@@ -51,6 +51,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -360,6 +361,7 @@ private fun SettingsNavTabRow(
         color = bg,
         modifier = Modifier
             .fillMaxWidth()
+            .clip(CircleShape)
             .hoverable(hoverSource)
             .clickable(onClick = onClick),
     ) {
@@ -425,6 +427,7 @@ private fun DesktopExpressiveThemePicker(
                 modifier = Modifier
                     .weight(1f)
                     .height(44.dp)
+                    .clip(shape)
                     .clickable { onSelect(index) },
             ) {
                 Row(
@@ -478,6 +481,7 @@ private fun DesktopStackToggleRow(
         color = scheme.surfaceContainerLow,
         modifier = Modifier
             .fillMaxWidth()
+            .clip(shape)
             .clickable(onClick = onToggle),
     ) {
         Row(
@@ -524,6 +528,7 @@ private fun DesktopStackActionRow(
         color = scheme.surfaceContainerLow,
         modifier = Modifier
             .fillMaxWidth()
+            .clip(shape)
             .clickable(onClick = onClick),
     ) {
         Row(
