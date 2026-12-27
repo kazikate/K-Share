@@ -1,7 +1,6 @@
 package com.kshare.desktop.ui
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
@@ -855,7 +854,7 @@ private fun NearbyDevicesBottomBar(
                     .fillMaxHeight(),
                 contentAlignment = Alignment.CenterStart,
             ) {
-                AnimatedVisibility(
+                androidx.compose.animation.AnimatedVisibility(
                     visible = peers.isEmpty(),
                     enter = fadeIn(tween(220)),
                     exit = fadeOut(tween(150)),
