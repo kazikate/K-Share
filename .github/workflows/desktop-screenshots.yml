@@ -4,11 +4,6 @@ on:
   workflow_dispatch:
   push:
     branches: ["feat/desktop"]
-    paths:
-      - "desktop/**"
-      - "settings.gradle.kts"
-      - "build.gradle.kts"
-      - "gradle/libs.versions.toml"
 
 jobs:
   screenshots:
