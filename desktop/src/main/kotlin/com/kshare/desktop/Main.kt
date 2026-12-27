@@ -12,7 +12,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isCtrlPressed
@@ -36,6 +38,7 @@ import java.awt.dnd.DropTarget
 import java.awt.dnd.DropTargetAdapter
 import java.awt.dnd.DropTargetDropEvent
 import java.io.File
+import javax.imageio.ImageIO
 
 private object KShareAppIconPainter : Painter() {
     override val intrinsicSize = Size(128f, 128f)
@@ -52,6 +55,16 @@ private object KShareAppIconPainter : Painter() {
     }
 }
 
+private fun loadKShareAppIconPainter(): Painter {
+    val bmp = runCatching {
+        KShareAppIconPainter::class.java
+            .getResourceAsStream("/installer/kshare.png")
+            ?.use { ImageIO.read(it) }
+            ?.toComposeImageBitmap()
+    }.getOrNull()
+    return if (bmp != null) BitmapPainter(bmp) else KShareAppIconPainter
+}
+
 fun main() = application {
     val settings = remember { DesktopSettings() }
     val statsStore = remember { DesktopStatsStore() }
@@ -64,6 +77,7 @@ fun main() = application {
         )
     }
     val settingsState by settings.state.collectAsState()
+    val appIcon = remember { loadKShareAppIconPainter() }
 
     var windowVisible by remember { mutableStateOf(true) }
     var droppedFiles by remember { mutableStateOf<List<File>>(emptyList()) }
@@ -85,7 +99,7 @@ fun main() = application {
 
     if (isTraySupported) {
         Tray(
-            icon = KShareAppIconPainter,
+            icon = appIcon,
             tooltip = "K-Share · ${settingsState.deviceName}",
             onAction = { windowVisible = true },
             menu = {
@@ -109,7 +123,7 @@ fun main() = application {
         },
         visible = windowVisible,
         title = "K-Share",
-        icon = KShareAppIconPainter,
+        icon = appIcon,
         state = windowState,
         onPreviewKeyEvent = { ev ->
             if (ev.type == KeyEventType.KeyDown && ev.isCtrlPressed && ev.key == Key.V) {
