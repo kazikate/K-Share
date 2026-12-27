@@ -19,6 +19,7 @@ internal class DesktopLanDiscovery(
     private val lastSeen = ConcurrentHashMap<String, Long>()
     @Volatile private var advRunning = false
     @Volatile private var discRunning = false
+    @Volatile private var advListenSocket: DatagramSocket? = null
     @Volatile private var listenSocket: DatagramSocket? = null
     private var advThread: Thread? = null
     private var discThread: Thread? = null
@@ -36,6 +37,7 @@ internal class DesktopLanDiscovery(
         advThread = Thread({
             var boundSock: DatagramSocket? = null
             var fallbackSock: DatagramSocket? = null
+            var probeSock: DatagramSocket? = null
             try {
                 val bindIp = findLocalLanIp()
                 boundSock = runCatching {
@@ -48,24 +50,72 @@ internal class DesktopLanDiscovery(
 
                 fallbackSock = DatagramSocket().apply { broadcast = true }
 
-                while (advRunning) {
-                    val activeIp = bindIp ?: findLocalLanIp()
-                    val targets = collectBroadcastAddresses(activeIp)
-                    for (addr in targets) {
-                        val packet = DatagramPacket(payload, payload.size, addr, DesktopProtocol.UDP_PORT)
-                        val sent = boundSock?.let { runCatching { it.send(packet); true }.getOrDefault(false) } ?: false
-                        if (!sent) {
-                            runCatching { fallbackSock.send(packet) }
+                probeSock = runCatching {
+                    DatagramSocket(null).apply {
+                        reuseAddress = true
+                        broadcast = true
+                        bind(InetSocketAddress(DesktopProtocol.UDP_PORT))
+                        soTimeout = 400
+                    }
+                }.getOrNull()
+                advListenSocket = probeSock
+
+                val rxBuf = ByteArray(256)
+                var lastBeaconMs = 0L
+
+                fun sendUnicastReply(targetAddr: InetAddress, targetPort: Int) {
+                    val replyPkt = DatagramPacket(payload, payload.size, targetAddr, targetPort)
+                    val sent = boundSock?.let { runCatching { it.send(replyPkt); true }.getOrDefault(false) } ?: false
+                    if (!sent) {
+                        val viaProbe = probeSock?.let { runCatching { it.send(replyPkt); true }.getOrDefault(false) } ?: false
+                        if (!viaProbe) {
+                            runCatching { fallbackSock.send(replyPkt) }
                         }
                     }
-                    try {
-                        Thread.sleep(DesktopProtocol.UDP_BEACON_INTERVAL_MS)
-                    } catch (_: InterruptedException) {
-                        break
+                }
+
+                while (advRunning) {
+                    val now = System.currentTimeMillis()
+                    if (now - lastBeaconMs >= DesktopProtocol.UDP_BEACON_INTERVAL_MS) {
+                        lastBeaconMs = now
+                        val activeIp = bindIp ?: findLocalLanIp()
+                        val targets = collectBroadcastAddresses(activeIp)
+                        for (addr in targets) {
+                            val packet = DatagramPacket(payload, payload.size, addr, DesktopProtocol.UDP_PORT)
+                            val sent = boundSock?.let { runCatching { it.send(packet); true }.getOrDefault(false) } ?: false
+                            if (!sent) {
+                                runCatching { fallbackSock.send(packet) }
+                            }
+                        }
+                    }
+
+                    if (probeSock != null && !probeSock.isClosed) {
+                        try {
+                            val pkt = DatagramPacket(rxBuf, rxBuf.size)
+                            probeSock.receive(pkt)
+                            val text = String(pkt.data, pkt.offset, pkt.length, StandardCharsets.UTF_8)
+                            if (isProbeFromOtherDevice(text)) {
+                                sendUnicastReply(pkt.address, pkt.port)
+                                if (pkt.port != DesktopProtocol.UDP_PORT) {
+                                    sendUnicastReply(pkt.address, DesktopProtocol.UDP_PORT)
+                                }
+                            }
+                        } catch (_: SocketTimeoutException) {
+                        } catch (_: Exception) {
+                            if (!advRunning) break
+                        }
+                    } else {
+                        try {
+                            Thread.sleep(400L)
+                        } catch (_: InterruptedException) {
+                            break
+                        }
                     }
                 }
             } catch (_: Exception) {
             } finally {
+                if (advListenSocket === probeSock) advListenSocket = null
+                runCatching { probeSock?.close() }
                 runCatching { boundSock?.close() }
                 runCatching { fallbackSock?.close() }
             }
@@ -78,6 +128,8 @@ internal class DesktopLanDiscovery(
     @Synchronized
     fun stopAdvertising() {
         advRunning = false
+        runCatching { advListenSocket?.close() }
+        advListenSocket = null
         advThread?.interrupt()
         advThread = null
     }
@@ -86,19 +138,46 @@ internal class DesktopLanDiscovery(
     fun startDiscovery() {
         stopDiscovery()
         discRunning = true
+        val probePayload = "$UDP_PROBE_MAGIC|$myDeviceId".toByteArray(StandardCharsets.UTF_8)
+
         discThread = Thread({
             var sock: DatagramSocket? = null
+            var boundProbeSock: DatagramSocket? = null
             try {
                 sock = DatagramSocket(null).apply {
                     reuseAddress = true
                     broadcast = true
                     bind(InetSocketAddress(DesktopProtocol.UDP_PORT))
-                    soTimeout = 1_500
+                    soTimeout = 600
                 }
                 listenSocket = sock
+
+                val bindIp = findLocalLanIp()
+                boundProbeSock = runCatching {
+                    if (!bindIp.isNullOrBlank()) {
+                        DatagramSocket(InetSocketAddress(InetAddress.getByName(bindIp), 0)).apply {
+                            broadcast = true
+                        }
+                    } else {
+                        null
+                    }
+                }.getOrNull()
+
                 val buf = ByteArray(512)
+                var lastProbeMs = 0L
 
                 while (discRunning && !sock.isClosed) {
+                    val nowBefore = System.currentTimeMillis()
+                    if (nowBefore - lastProbeMs >= UDP_PROBE_INTERVAL_MS) {
+                        lastProbeMs = nowBefore
+                        val activeIp = bindIp ?: findLocalLanIp()
+                        for (addr in collectBroadcastAddresses(activeIp)) {
+                            val pkt = DatagramPacket(probePayload, probePayload.size, addr, DesktopProtocol.UDP_PORT)
+                            runCatching { sock.send(pkt) }
+                            boundProbeSock?.let { runCatching { it.send(pkt) } }
+                        }
+                    }
+
                     try {
                         val pkt = DatagramPacket(buf, buf.size)
                         sock.receive(pkt)
@@ -130,6 +209,7 @@ internal class DesktopLanDiscovery(
             } catch (_: Exception) {
             } finally {
                 if (listenSocket === sock) listenSocket = null
+                runCatching { boundProbeSock?.close() }
                 runCatching { sock?.close() }
             }
         }, "kshare-desktop-lan-disc").apply {
@@ -153,6 +233,13 @@ internal class DesktopLanDiscovery(
         stopDiscovery()
     }
 
+    private fun isProbeFromOtherDevice(raw: String): Boolean {
+        val parts = raw.split('|', limit = 3)
+        if (parts.size < 2 || parts[0] != UDP_PROBE_MAGIC) return false
+        val senderId = parts[1].trim()
+        return senderId.isNotEmpty() && senderId != myDeviceId
+    }
+
     private fun parseUdpBeacon(raw: String, host: String): LanPeer? {
         val parts = raw.split('|', limit = 4)
         if (parts.size < 4 || parts[0] != DesktopProtocol.UDP_MAGIC) return null
@@ -170,6 +257,9 @@ internal class DesktopLanDiscovery(
     }
 
     companion object {
+        private const val UDP_PROBE_MAGIC = "KSLAN2_PROBE"
+        private const val UDP_PROBE_INTERVAL_MS = 1_500L
+
         private val VIRTUAL_HINTS = listOf(
             "virtual", "vmware", "vbox", "vethernet", "wsl", "hyper-v",
             "docker", "br-", "tun", "tap", "tailscale", "zerotier", "hamachi",
