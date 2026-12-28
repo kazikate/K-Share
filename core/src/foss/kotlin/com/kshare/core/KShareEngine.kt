@@ -4,6 +4,7 @@ import android.app.UiModeManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.net.Network
 import android.net.Uri
 import android.provider.OpenableColumns
 import java.io.BufferedInputStream
@@ -45,6 +46,7 @@ class KShareEngine(context: Context, var deviceName: String) {
         val host: String,
         val port: Int,
         val isTv: Boolean = false,
+        val isDesktop: Boolean = false,
     )
 
     private val app = context.applicationContext
@@ -52,7 +54,11 @@ class KShareEngine(context: Context, var deviceName: String) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val saver = FileSaver(app)
     private val resumeStore = ResumeStore(app)
-    private val wifi = WifiKeeper(app)
+    @Volatile private var latestWifiNetwork: Network? = null
+    private val wifi = WifiKeeper(app) { network ->
+        latestWifiNetwork = network
+        if (lanTouched) lanDiscovery.onWifiNetworkChanged(network)
+    }
     private val secureRandom: SecureRandom by lazy { SecureRandom() }
 
     private val isWatchDevice: Boolean =
@@ -171,8 +177,20 @@ class KShareEngine(context: Context, var deviceName: String) {
             val lan = lanPeers[devId]
             val direct = directLanPeers[devId]
             when {
-                lan != null -> Peer(devId, lan.name, lan.isWatch, isTv = lan.deviceId.startsWith("T:"))
-                direct != null -> Peer(devId, direct.name, false, isTv = direct.isTv)
+                lan != null -> Peer(
+                    id = devId,
+                    name = lan.name,
+                    isWatch = lan.isWatch,
+                    isTv = lan.deviceId.startsWith("T:"),
+                    isDesktop = lan.isDesktop || lan.deviceId.startsWith("D:"),
+                )
+                direct != null -> Peer(
+                    id = devId,
+                    name = direct.name,
+                    isWatch = false,
+                    isTv = direct.isTv,
+                    isDesktop = direct.isDesktop,
+                )
                 else -> null
             }
         }
@@ -296,9 +314,10 @@ class KShareEngine(context: Context, var deviceName: String) {
     fun startDiscovery() {
         reset()
         sending = true
-        wifi.start()
         lanTouched = true
+        lanDiscovery.onWifiNetworkChanged(latestWifiNetwork)
         lanDiscovery.startDiscovery()
+        wifi.start()
         _state.update { s -> if (s.stage == Stage.Idle) s.copy(stage = Stage.Discovering) else s }
     }
 
@@ -306,13 +325,14 @@ class KShareEngine(context: Context, var deviceName: String) {
         val safeId = deviceId.trim().ifEmpty { "P:lan_${host}_$port" }
         val safeName = name.trim().ifEmpty { host }
         val isTv = safeId.startsWith("T:")
-        directLanPeers[safeId] = DirectLanTarget(safeId, safeName, host, port, isTv)
+        val isDesktop = safeId.startsWith("D:")
+        directLanPeers[safeId] = DirectLanTarget(safeId, safeName, host, port, isTv, isDesktop)
         peerOrder.add(safeId)
         if (_state.value.stage == Stage.Idle) {
             _state.update { it.copy(stage = Stage.Discovering) }
         }
         publishPeers()
-        return Peer(safeId, safeName, false, isTv = isTv)
+        return Peer(safeId, safeName, false, isTv = isTv, isDesktop = isDesktop)
     }
 
     fun sendDirectLan(host: String, port: Int, deviceId: String, name: String, uris: List<Uri>) {
@@ -481,6 +501,7 @@ class KShareEngine(context: Context, var deviceName: String) {
             lanControlServer = server
             _lanListenEndpoint.value = LanListenEndpoint(bindIp, server.localPort, myDeviceId)
             lanTouched = true
+            lanDiscovery.onWifiNetworkChanged(latestWifiNetwork)
             lanDiscovery.startAdvertising(deviceName, server.localPort)
             _state.update { s -> if (s.stage == Stage.Idle) s.copy(stage = Stage.Advertising) else s }
 

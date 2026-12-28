@@ -528,6 +528,7 @@ fun WearPeerStage(
     peerName: String?,
     isWatch: Boolean = false,
     isTv: Boolean = false,
+    isDesktop: Boolean = false,
     progress: Float,
     slow: Boolean,
     error: String?,
@@ -542,7 +543,7 @@ fun WearPeerStage(
     val finished = phase == WPhase.NotFound || phase == WPhase.Done
     val searching = phase == WPhase.Searching
     HeroListScreen(
-        icon = { PeerIcon(phase, isWatch, isTv, progress, 1f) },
+        icon = { PeerIcon(phase, isWatch, isTv, isDesktop, progress, 1f) },
         text = { PeerText(phase, peerName, progress, slow, error, verificationCode) },
         wifiEnabled = !transferring || slow,
         compact = searching || transferring || finished,
@@ -657,7 +658,7 @@ private fun PeerText(
 }
 
 @Composable
-private fun PeerIcon(phase: WPhase, isWatch: Boolean, isTv: Boolean, progress: Float, k: Float) {
+private fun PeerIcon(phase: WPhase, isWatch: Boolean, isTv: Boolean, isDesktop: Boolean, progress: Float, k: Float) {
     val spatial = spring<Float>(dampingRatio = 0.45f, stiffness = 280f)
 
     val badgesNeeded = phase == WPhase.Found || phase == WPhase.Connecting ||
@@ -699,12 +700,12 @@ private fun PeerIcon(phase: WPhase, isWatch: Boolean, isTv: Boolean, progress: F
             visible = showBadge,
             enter = fadeIn() + scaleIn(animationSpec = spatial, initialScale = 0.15f),
             exit = fadeOut() + scaleOut(animationSpec = tween(250), targetScale = 0.6f),
-        ) { WearBadge(phase, isWatch, isTv, progress, k) }
+        ) { WearBadge(phase, isWatch, isTv, isDesktop, progress, k) }
     }
 }
 
 @Composable
-private fun WearBadge(phase: WPhase, isWatch: Boolean, isTv: Boolean, progress: Float, k: Float) {
+private fun WearBadge(phase: WPhase, isWatch: Boolean, isTv: Boolean, isDesktop: Boolean, progress: Float, k: Float) {
     val scheme = MaterialTheme.colorScheme
     val done = phase == WPhase.Done
     val container by animateColorAsState(
@@ -769,6 +770,7 @@ private fun WearBadge(phase: WPhase, isWatch: Boolean, isTv: Boolean, progress: 
                     d -> Icon(Icons.Filled.Check, contentDescription = null, tint = content, modifier = Modifier.size(64.dp * k))
                     isWatch -> PeerWatchGlyph(86.dp * k, content, container)
                     isTv -> WearTvGlyph(65.dp * k, content, container)
+                    isDesktop -> WearDesktopGlyph(68.dp * k, content, container)
                     else -> PhoneGlyph(80.dp * k, content, container)
                 }
             }

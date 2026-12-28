@@ -1,5 +1,7 @@
 package com.kshare.phone
 
+import android.app.Activity
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -15,11 +17,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import java.io.File
+import java.util.Locale
+
+private fun Activity.finishIsolated() {
+    if (isTaskRoot) finishAndRemoveTask() else finish()
+}
 
 /**
  * Diğer uygulamalardan (Samsung Dosyalarım, tarayıcılar vb.) "Birlikte aç" ile gelen
- * APK / APKS / XAPK / APKM dosyalarını şeffaf zemin üzerinde doğrudan K-Share Paket Yükleyici
- * BottomSheet'i ile kurar.
+ * APK / APKS / XAPK / APKM dosyalarını ana K-Share uygulamasını öne getirmeden
+ * doğrudan şeffaf zemin üzerinde kurar.
  */
 class ExternalInstallActivity : ComponentActivity() {
     private var request by mutableStateOf<InstallRequest?>(null)
@@ -32,7 +39,7 @@ class ExternalInstallActivity : ComponentActivity() {
         val settings = AppSettings(this)
         request = buildInstallRequest(intent, settings)
         if (request == null) {
-            finish()
+            finishIsolated()
             return
         }
 
@@ -43,7 +50,8 @@ class ExternalInstallActivity : ComponentActivity() {
                         PackageInstallSheet(
                             req = req,
                             settings = settings,
-                            onDismiss = { finish() },
+                            embeddedInActivity = true,
+                            onDismiss = { finishIsolated() },
                         )
                     }
                 }
@@ -62,9 +70,6 @@ class ExternalInstallActivity : ComponentActivity() {
         val uri = intent?.data ?: return null
         val name = resolveExternalDisplayName(this, uri, fallback = "package.apk")
         val file = if (uri.scheme == "file") uri.path?.let(::File) else null
-        // Kullanıcı özellikle "Birlikte aç -> K-Share Paket Yükleyici" seçtiği için
-        // Default/InstallerX modunda olsa bile kendi BottomSheet'imizi açıyoruz;
-        // Root / Shizuku / Dhizuku seçiliyse o arka ucu koruyoruz.
         val forced = when (settings.installerMode) {
             AppSettings.INSTALLER_ROOT,
             AppSettings.INSTALLER_SHIZUKU,
@@ -82,7 +87,7 @@ class ExternalInstallActivity : ComponentActivity() {
 
 /**
  * Diğer uygulamalardan "Birlikte aç" ile gelen metin / kod / log dosyalarını
- * doğrudan K-Share AMOLED Metin Görüntüleyici ile açar.
+ * ana K-Share uygulamasını açmadan doğrudan AMOLED Metin Görüntüleyici ile gösterir.
  */
 class ExternalTextViewerActivity : ComponentActivity() {
     private var source by mutableStateOf<PhoneTextSource?>(null)
@@ -93,7 +98,7 @@ class ExternalTextViewerActivity : ComponentActivity() {
 
         source = buildTextSource(intent)
         if (source == null) {
-            finish()
+            finishIsolated()
             return
         }
 
@@ -103,7 +108,7 @@ class ExternalTextViewerActivity : ComponentActivity() {
                 source?.let { src ->
                     PhoneTextViewerScreen(
                         source = src,
-                        onDismiss = { finish() },
+                        onDismiss = { finishIsolated() },
                     )
                 }
             }
@@ -122,6 +127,64 @@ class ExternalTextViewerActivity : ComponentActivity() {
         val name = resolveExternalDisplayName(this, uri, fallback = "document.txt")
         val file = if (uri.scheme == "file") uri.path?.let(::File) else null
         return PhoneTextSource(name = name, uri = uri, file = file)
+    }
+}
+
+/**
+ * Android TV dosya yöneticilerinden "Birlikte aç -> K-Share Media" ile gelen
+ * görsel ve videoları ana K-Share uygulamasını başlatmadan doğrudan oynatır.
+ */
+class ExternalMediaViewerActivity : ComponentActivity() {
+    private var mediaItem by mutableStateOf<TvMediaItem?>(null)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+
+        mediaItem = buildMediaItem(intent)
+        if (mediaItem == null) {
+            finishIsolated()
+            return
+        }
+
+        val settings = AppSettings(this)
+        setContent {
+            KShareTheme(settings) {
+                mediaItem?.let { item ->
+                    TvMediaViewerOverlay(
+                        items = listOf(item),
+                        initialIndex = 0,
+                        onShare = { uri ->
+                            val shareIntent = Intent(this@ExternalMediaViewerActivity, MainActivity::class.java).apply {
+                                action = Intent.ACTION_SEND
+                                type = if (item.isVideo) "video/*" else "image/*"
+                                putExtra(Intent.EXTRA_STREAM, uri)
+                                clipData = ClipData.newRawUri(item.name, uri)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            runCatching { startActivity(shareIntent) }
+                            finishIsolated()
+                        },
+                        onDismiss = { finishIsolated() },
+                    )
+                }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val next = buildMediaItem(intent)
+        if (next != null) mediaItem = next
+    }
+
+    private fun buildMediaItem(intent: Intent?): TvMediaItem? {
+        val uri = intent?.data ?: return null
+        val name = resolveExternalDisplayName(this, uri, fallback = "media")
+        val mime = (intent.type ?: contentResolver.getType(uri)).orEmpty().lowercase(Locale.ROOT)
+        val isVideo = mime.startsWith("video/") || (!mime.startsWith("image/") && isVideoFile(name))
+        return TvMediaItem(uri = uri, name = name, isVideo = isVideo)
     }
 }
 

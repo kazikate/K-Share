@@ -123,10 +123,19 @@
             </intent-filter>
         </activity>
 
+        <!-- Bağımsız TV Medya Görüntüleyici (MainActivity'yi açmadan çalışır) -->
+        <activity
+            android:name=".ExternalMediaViewerActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode"
+            android:theme="@style/Theme.KShare.Viewer" />
+
         <!-- Sadece Android TV'de aktif olan sistem geneli "Birlikte aç" -> K-Share Medya Oynatıcı -->
         <activity-alias
             android:name=".TvMediaViewAlias"
-            android:targetActivity=".MainActivity"
+            android:targetActivity=".ExternalMediaViewerActivity"
             android:enabled="false"
             android:exported="true"
             android:label="K-Share Media">
@@ -146,8 +155,10 @@
             android:name=".ExternalInstallActivity"
             android:exported="true"
             android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode"
             android:label="@string/label_package_installer"
-            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            android:theme="@style/Theme.KShare.Translucent">
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -185,8 +196,10 @@
             android:name=".ExternalTextViewerActivity"
             android:exported="true"
             android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode"
             android:label="@string/label_text_viewer"
-            android:theme="@style/Theme.KShare.Splash">
+            android:theme="@style/Theme.KShare.Viewer">
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />

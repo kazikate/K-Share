@@ -1,6 +1,7 @@
 package com.kshare.core
 
 import android.content.Context
+import android.net.Network
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.os.Build
@@ -12,6 +13,7 @@ import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.SocketTimeoutException
 import java.nio.charset.StandardCharsets
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -20,12 +22,13 @@ internal data class LanPeer(
     val deviceId: String,
     val name: String,
     val isWatch: Boolean,
+    val isDesktop: Boolean = false,
     val host: String,
     val port: Int,
 )
 
 /**
- * Yerel ağda (LAN) hem mDNS / DNS-SD (_kshare._tcp.) hem de UDP Broadcast (45871)
+ * Yerel ağda (LAN) hem mDNS / DNS-SD (_kshare._tcp.) hem de UDP Broadcast + Aktif Probe (45871)
  * üzerinden cihaz duyurusu ve keşfi yapar. Tüm NsdManager IPC çağrıları arka plan
  * iş parçacığında sıralı çalışır; UI iş parçacığını bloklamaz.
  */
@@ -48,12 +51,32 @@ internal class LanDiscovery(
     private val infoCallbacks = ConcurrentHashMap<String, Any>()
     private val udpLastSeen = ConcurrentHashMap<String, Long>()
 
+    @Volatile private var activeWifiNetwork: Network? = null
     @Volatile private var registeredServiceName: String? = null
     @Volatile private var udpAdvRunning = false
     @Volatile private var udpDiscRunning = false
+    @Volatile private var udpAdvGen = 0
+    @Volatile private var udpDiscGen = 0
+    @Volatile private var udpAdvSocket: DatagramSocket? = null
     @Volatile private var udpListenSocket: DatagramSocket? = null
     private var udpAdvThread: Thread? = null
     private var udpDiscThread: Thread? = null
+    private var lastAdvName: String = "K-Share"
+    private var lastAdvPort: Int = 0
+
+    fun onWifiNetworkChanged(network: Network?) {
+        executor.execute {
+            activeWifiNetwork = network
+            if (network != null) {
+                if (udpDiscRunning) {
+                    startUdpDiscoveryInternal()
+                }
+                if (udpAdvRunning && lastAdvPort > 0) {
+                    startUdpAdvertisingInternal(lastAdvName, lastAdvPort)
+                }
+            }
+        }
+    }
 
     fun startAdvertising(deviceName: String, port: Int) {
         executor.execute {
@@ -96,35 +119,96 @@ internal class LanDiscovery(
                 runCatching { mgr.registerService(info, NsdManager.PROTOCOL_DNS_SD, listener) }
             }
 
-            // 2) UDP Broadcast duyurusu
+            // 2) UDP Broadcast duyurusu + Probe yanıtlayıcı
+            lastAdvName = deviceName
+            lastAdvPort = port
             udpAdvRunning = true
-            val safeName = deviceName.replace("|", " ").trim().take(32).ifEmpty { "K-Share" }
-            val payload = "$UDP_MAGIC|$myDeviceId|$port|$safeName".toByteArray(StandardCharsets.UTF_8)
-            udpAdvThread = Thread({
-                var sock: DatagramSocket? = null
-                try {
-                    sock = DatagramSocket().apply { broadcast = true }
-                    while (udpAdvRunning) {
-                        val targets = collectBroadcastAddresses()
+            startUdpAdvertisingInternal(deviceName, port)
+        }
+    }
+
+    private fun startUdpAdvertisingInternal(deviceName: String, port: Int) {
+        val gen = ++udpAdvGen
+        runCatching { udpAdvSocket?.close() }
+        udpAdvSocket = null
+        udpAdvThread?.interrupt()
+        udpAdvThread = null
+
+        val safeName = deviceName.replace("|", " ").trim().take(32).ifEmpty { "K-Share" }
+        val payload = "$UDP_MAGIC|$myDeviceId|$port|$safeName".toByteArray(StandardCharsets.UTF_8)
+        val wifiNet = activeWifiNetwork
+
+        udpAdvThread = Thread({
+            var sock: DatagramSocket? = null
+            var boundToUdpPort = false
+            try {
+                sock = try {
+                    DatagramSocket(null).apply {
+                        reuseAddress = true
+                        broadcast = true
+                        bind(InetSocketAddress(UDP_PORT))
+                        soTimeout = 500
+                    }.also { boundToUdpPort = true }
+                } catch (_: Exception) {
+                    DatagramSocket().apply {
+                        broadcast = true
+                        soTimeout = 500
+                    }
+                }
+                if (wifiNet != null) {
+                    runCatching { wifiNet.bindSocket(sock) }
+                }
+                udpAdvSocket = sock
+
+                val rxBuf = ByteArray(256)
+                var lastBeaconMs = 0L
+                while (udpAdvRunning && udpAdvGen == gen && !sock.isClosed) {
+                    val now = System.currentTimeMillis()
+                    if (now - lastBeaconMs >= UDP_BEACON_INTERVAL_MS) {
+                        lastBeaconMs = now
+                        val targets = collectBroadcastAddresses(findWifiIpv4())
                         for (addr in targets) {
                             runCatching {
                                 sock.send(DatagramPacket(payload, payload.size, addr, UDP_PORT))
                             }
                         }
+                    }
+
+                    if (boundToUdpPort) {
                         try {
-                            Thread.sleep(UDP_BEACON_INTERVAL_MS)
+                            val pkt = DatagramPacket(rxBuf, rxBuf.size)
+                            sock.receive(pkt)
+                            val text = String(pkt.data, pkt.offset, pkt.length, StandardCharsets.UTF_8)
+                            if (isProbeFromOtherDevice(text)) {
+                                runCatching {
+                                    sock.send(DatagramPacket(payload, payload.size, pkt.address, pkt.port))
+                                }
+                                if (pkt.port != UDP_PORT) {
+                                    runCatching {
+                                        sock.send(DatagramPacket(payload, payload.size, pkt.address, UDP_PORT))
+                                    }
+                                }
+                            }
+                        } catch (_: SocketTimeoutException) {
+                        } catch (_: Exception) {
+                            if (!udpAdvRunning || udpAdvGen != gen) break
+                        }
+                    } else {
+                        try {
+                            Thread.sleep(500L)
                         } catch (_: InterruptedException) {
                             break
                         }
                     }
-                } catch (_: Exception) {
-                } finally {
-                    runCatching { sock?.close() }
                 }
-            }, "kshare-lan-adv").apply {
-                isDaemon = true
-                start()
+            } catch (_: Exception) {
+            } finally {
+                if (udpAdvSocket === sock) udpAdvSocket = null
+                runCatching { sock?.close() }
             }
+        }, "kshare-lan-adv").apply {
+            isDaemon = true
+            start()
         }
     }
 
@@ -134,6 +218,10 @@ internal class LanDiscovery(
 
     private fun stopAdvertisingInternal() {
         udpAdvRunning = false
+        udpAdvGen++
+        lastAdvPort = 0
+        runCatching { udpAdvSocket?.close() }
+        udpAdvSocket = null
         udpAdvThread?.interrupt()
         udpAdvThread = null
 
@@ -185,56 +273,99 @@ internal class LanDiscovery(
                 runCatching { mgr.discoverServices(SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, listener) }
             }
 
-            // 2) UDP Broadcast dinleyicisi
+            // 2) UDP Broadcast dinleyicisi + wlan0 üzerinden Aktif Probe gönderici
             udpDiscRunning = true
-            udpDiscThread = Thread({
-                var sock: DatagramSocket? = null
-                try {
-                    sock = DatagramSocket(null).apply {
-                        reuseAddress = true
-                        broadcast = true
-                        bind(InetSocketAddress(UDP_PORT))
-                        soTimeout = 1_500
-                    }
-                    udpListenSocket = sock
-                    val buf = ByteArray(512)
-                    while (udpDiscRunning && !sock.isClosed) {
-                        try {
-                            val pkt = DatagramPacket(buf, buf.size)
-                            sock.receive(pkt)
-                            val host = (pkt.address as? Inet4Address)?.takeIf { !it.isLoopbackAddress }?.hostAddress
-                            if (host != null) {
-                                val text = String(pkt.data, pkt.offset, pkt.length, StandardCharsets.UTF_8)
-                                parseUdpBeacon(text, host)?.let { peer ->
-                                    udpLastSeen[peer.deviceId] = System.currentTimeMillis()
-                                    onPeerFound(peer)
-                                }
-                            }
-                        } catch (_: SocketTimeoutException) {
-                        } catch (_: Exception) {
-                            if (!udpDiscRunning) break
-                        }
+            startUdpDiscoveryInternal()
+        }
+    }
 
-                        val now = System.currentTimeMillis()
-                        val expired = udpLastSeen.entries
-                            .filter { now - it.value > UDP_PEER_TTL_MS }
-                            .map { it.key }
-                        for (devId in expired) {
-                            udpLastSeen.remove(devId)
-                            if (!serviceToDeviceId.containsValue(devId)) {
-                                onPeerLost(devId)
-                            }
+    private fun startUdpDiscoveryInternal() {
+        val gen = ++udpDiscGen
+        runCatching { udpListenSocket?.close() }
+        udpListenSocket = null
+        udpDiscThread?.interrupt()
+        udpDiscThread = null
+
+        val wifiNet = activeWifiNetwork
+        val probePayload = "$UDP_PROBE_MAGIC|$myDeviceId".toByteArray(StandardCharsets.UTF_8)
+
+        udpDiscThread = Thread({
+            var sock: DatagramSocket? = null
+            var boundProbeSock: DatagramSocket? = null
+            var boundProbeIp: String? = null
+            try {
+                sock = DatagramSocket(null).apply {
+                    reuseAddress = true
+                    broadcast = true
+                    bind(InetSocketAddress(UDP_PORT))
+                    soTimeout = 500
+                }
+                if (wifiNet != null) {
+                    runCatching { wifiNet.bindSocket(sock) }
+                }
+                udpListenSocket = sock
+                val buf = ByteArray(512)
+                var lastProbeMs = 0L
+
+                while (udpDiscRunning && udpDiscGen == gen && !sock.isClosed) {
+                    val nowBefore = System.currentTimeMillis()
+                    if (nowBefore - lastProbeMs >= UDP_PROBE_INTERVAL_MS) {
+                        lastProbeMs = nowBefore
+                        val currentWifiIp = findWifiIpv4()
+                        if (currentWifiIp != null && currentWifiIp != boundProbeIp) {
+                            runCatching { boundProbeSock?.close() }
+                            boundProbeSock = runCatching {
+                                DatagramSocket(InetSocketAddress(InetAddress.getByName(currentWifiIp), 0)).apply {
+                                    broadcast = true
+                                }.also { s ->
+                                    if (wifiNet != null) runCatching { wifiNet.bindSocket(s) }
+                                }
+                            }.getOrNull()
+                            boundProbeIp = if (boundProbeSock != null) currentWifiIp else null
+                        }
+                        for (addr in collectBroadcastAddresses(currentWifiIp)) {
+                            val pkt = DatagramPacket(probePayload, probePayload.size, addr, UDP_PORT)
+                            runCatching { sock.send(pkt) }
+                            boundProbeSock?.let { runCatching { it.send(pkt) } }
                         }
                     }
-                } catch (_: Exception) {
-                } finally {
-                    if (udpListenSocket === sock) udpListenSocket = null
-                    runCatching { sock?.close() }
+
+                    try {
+                        val pkt = DatagramPacket(buf, buf.size)
+                        sock.receive(pkt)
+                        val host = (pkt.address as? Inet4Address)?.takeIf { !it.isLoopbackAddress }?.hostAddress
+                        if (host != null) {
+                            val text = String(pkt.data, pkt.offset, pkt.length, StandardCharsets.UTF_8)
+                            parseUdpBeacon(text, host)?.let { peer ->
+                                udpLastSeen[peer.deviceId] = System.currentTimeMillis()
+                                onPeerFound(peer)
+                            }
+                        }
+                    } catch (_: SocketTimeoutException) {
+                    } catch (_: Exception) {
+                        if (!udpDiscRunning || udpDiscGen != gen) break
+                    }
+
+                    val now = System.currentTimeMillis()
+                    val expired = udpLastSeen.entries
+                        .filter { now - it.value > UDP_PEER_TTL_MS }
+                        .map { it.key }
+                    for (devId in expired) {
+                        udpLastSeen.remove(devId)
+                        if (!serviceToDeviceId.containsValue(devId)) {
+                            onPeerLost(devId)
+                        }
+                    }
                 }
-            }, "kshare-lan-disc").apply {
-                isDaemon = true
-                start()
+            } catch (_: Exception) {
+            } finally {
+                if (udpListenSocket === sock) udpListenSocket = null
+                runCatching { boundProbeSock?.close() }
+                runCatching { sock?.close() }
             }
+        }, "kshare-lan-disc").apply {
+            isDaemon = true
+            start()
         }
     }
 
@@ -244,6 +375,7 @@ internal class LanDiscovery(
 
     private fun stopDiscoveryInternal() {
         udpDiscRunning = false
+        udpDiscGen++
         runCatching { udpListenSocket?.close() }
         udpListenSocket = null
         udpDiscThread?.interrupt()
@@ -268,6 +400,13 @@ internal class LanDiscovery(
         }
     }
 
+    private fun isProbeFromOtherDevice(raw: String): Boolean {
+        val parts = raw.split('|', limit = 3)
+        if (parts.size < 2 || parts[0] != UDP_PROBE_MAGIC) return false
+        val senderId = parts[1].trim()
+        return senderId.isNotEmpty() && senderId != myDeviceId
+    }
+
     private fun parseUdpBeacon(raw: String, host: String): LanPeer? {
         val parts = raw.split('|', limit = 4)
         if (parts.size < 4 || parts[0] != UDP_MAGIC) return null
@@ -279,20 +418,67 @@ internal class LanDiscovery(
             deviceId = deviceId,
             name = name,
             isWatch = deviceId.startsWith("W:"),
+            isDesktop = deviceId.startsWith("D:"),
             host = host,
             port = port,
         )
     }
 
-    private fun collectBroadcastAddresses(): List<InetAddress> {
-        val out = LinkedHashSet<InetAddress>()
+    private fun findWifiIpv4(): String? {
+        var fallback: String? = null
         runCatching {
             val ifaces = NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
             for (ni in ifaces) {
-                if (!ni.isUp || ni.isLoopback) continue
+                if (!ni.isUp || ni.isLoopback || ni.isPointToPoint) continue
+                val name = ni.name.orEmpty().lowercase(Locale.ROOT)
+                val ipv4 = ni.inetAddresses.toList()
+                    .filterIsInstance<Inet4Address>()
+                    .firstOrNull { !it.isLoopbackAddress && it.isSiteLocalAddress }
+                    ?.hostAddress ?: continue
+                if ("wlan" in name || "wifi" in name || "eth" in name) return ipv4
+                if (fallback == null) fallback = ipv4
+            }
+        }
+        return fallback
+    }
+
+    private fun collectBroadcastAddresses(wifiIp: String? = null): List<InetAddress> {
+        val out = LinkedHashSet<InetAddress>()
+        if (!wifiIp.isNullOrBlank()) {
+            val octets = wifiIp.split('.')
+            if (octets.size == 4) {
+                runCatching { out += InetAddress.getByName("${octets[0]}.${octets[1]}.${octets[2]}.255") }
+            }
+        }
+        runCatching {
+            val ifaces = NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
+            for (ni in ifaces) {
+                if (!ni.isUp || ni.isLoopback || ni.isPointToPoint) continue
                 for (ia in ni.interfaceAddresses) {
                     val bcast = ia.broadcast
-                    if (bcast is Inet4Address) out += bcast
+                    if (bcast is Inet4Address) {
+                        out += bcast
+                        continue
+                    }
+                    val ipv4 = ia.address as? Inet4Address ?: continue
+                    if (ipv4.isLoopbackAddress || !ipv4.isSiteLocalAddress) continue
+                    val prefix = ia.networkPrefixLength.toInt()
+                    if (prefix in 1..30) {
+                        val bytes = ipv4.address
+                        val ipInt = ((bytes[0].toInt() and 0xFF) shl 24) or
+                            ((bytes[1].toInt() and 0xFF) shl 16) or
+                            ((bytes[2].toInt() and 0xFF) shl 8) or
+                            (bytes[3].toInt() and 0xFF)
+                        val mask = (-1) shl (32 - prefix)
+                        val bcastInt = ipInt or mask.inv()
+                        val bcastBytes = byteArrayOf(
+                            (bcastInt ushr 24).toByte(),
+                            (bcastInt ushr 16).toByte(),
+                            (bcastInt ushr 8).toByte(),
+                            bcastInt.toByte(),
+                        )
+                        runCatching { out += InetAddress.getByAddress(bcastBytes) }
+                    }
                 }
             }
         }
@@ -354,6 +540,7 @@ internal class LanDiscovery(
         val name = attrs[ATTR_NAME]?.toString(StandardCharsets.UTF_8)?.trim()
             ?.ifEmpty { info.serviceName } ?: info.serviceName
         val isWatch = deviceId.startsWith("W:")
+        val isDesktop = deviceId.startsWith("D:")
 
         val ipv4 = if (Build.VERSION.SDK_INT >= 34) {
             info.hostAddresses.filterIsInstance<Inet4Address>()
@@ -367,7 +554,7 @@ internal class LanDiscovery(
         if (port <= 0) return
 
         serviceToDeviceId[info.serviceName] = deviceId
-        onPeerFound(LanPeer(deviceId, name, isWatch, ipv4, port))
+        onPeerFound(LanPeer(deviceId, name, isWatch, isDesktop, ipv4, port))
     }
 
     private companion object {
@@ -379,7 +566,9 @@ internal class LanDiscovery(
         const val PROTOCOL_VER = "2"
         const val UDP_PORT = 45871
         const val UDP_MAGIC = "KSLAN2"
+        const val UDP_PROBE_MAGIC = "KSLAN2_PROBE"
         const val UDP_BEACON_INTERVAL_MS = 1_500L
+        const val UDP_PROBE_INTERVAL_MS = 1_500L
         const val UDP_PEER_TTL_MS = 6_000L
     }
 }

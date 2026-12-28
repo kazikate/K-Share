@@ -6,4 +6,4 @@ dependencyResolutionManagement {
     repositories { google(); mavenCentral() }
 }
 rootProject.name = "K-Share"
-include(":core", ":phone", ":wear")
+include(":core", ":phone", ":wear", ":desktop")
