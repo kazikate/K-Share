@@ -39,7 +39,16 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Gavel
+import androidx.compose.material.icons.rounded.NewReleases
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PrivacyTip
+import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -50,10 +59,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,8 +79,22 @@ import com.kshare.desktop.Cookie9SidedShape
 import com.kshare.desktop.DesktopSettingsTab
 import com.kshare.desktop.KShareLogoGlyph
 import com.kshare.desktop.net.DesktopSettingsState
+import java.net.HttpURLConnection
+import java.net.URL
+import java.nio.charset.StandardCharsets
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private enum class SegmentPos { Single, Top, Middle, Bottom }
+
+private const val APP_VERSION = "v1.0.0"
+private const val GITHUB_DEV_URL = "https://github.com/kazikate"
+private const val GITHUB_REPO_URL = "https://github.com/kazikate/K-Share"
+private const val GITHUB_RELEASES_URL = "https://github.com/kazikate/K-Share/releases"
+private const val GITHUB_ISSUES_URL = "https://github.com/kazikate/K-Share/issues"
+private const val GITHUB_LICENSE_URL = "https://github.com/kazikate/K-Share/blob/main/LICENSE"
+private const val GITHUB_LATEST_API = "https://api.github.com/repos/kazikate/K-Share/releases/latest"
 
 @Composable
 internal fun SettingsScreen(
@@ -89,9 +114,15 @@ internal fun SettingsScreen(
     onRemoveTrustedPeer: (String) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val scope = rememberCoroutineScope()
     var activeTab by remember(initialTab) { mutableStateOf(initialTab) }
     var editingName by remember { mutableStateOf(false) }
     var nameDraft by remember(settingsState.deviceName) { mutableStateOf(settingsState.deviceName) }
+
+    var showPrivacyDialog by remember { mutableStateOf(false) }
+    var showLicensesDialog by remember { mutableStateOf(false) }
+    var updateStatus by remember { mutableStateOf("Current version: $APP_VERSION · Click to check GitHub Releases") }
+    var checkingUpdate by remember { mutableStateOf(false) }
 
     Row(
         modifier = Modifier.fillMaxSize(),
@@ -344,19 +375,161 @@ internal fun SettingsScreen(
 
                     DesktopSettingsTab.Updates -> {
                         DesktopAboutHeroCard(badgeSpin = badgeSpin)
-                        Spacer(Modifier.height(6.dp))
+
+                        Spacer(Modifier.height(8.dp))
+
                         DesktopStackToggleRow(
-                            pos = SegmentPos.Single,
+                            pos = SegmentPos.Top,
                             title = "Automatic Update Checks",
                             subtitle = "Check once a day for new K-Share Desktop releases",
                             checked = settingsState.autoUpdate,
                             onToggle = { onAutoUpdateChange(!settingsState.autoUpdate) },
+                        )
+                        DesktopStackActionRow(
+                            pos = SegmentPos.Bottom,
+                            title = if (checkingUpdate) "Checking for Updates…" else "Check for Updates",
+                            subtitle = updateStatus,
+                            icon = Icons.Rounded.SystemUpdate,
+                            onClick = {
+                                if (!checkingUpdate) {
+                                    checkingUpdate = true
+                                    updateStatus = "Contacting GitHub Releases…"
+                                    scope.launch {
+                                        val latestTag = fetchLatestReleaseTag()
+                                        checkingUpdate = false
+                                        if (latestTag == null) {
+                                            updateStatus = "Could not reach GitHub · Opening Releases page…"
+                                            DesktopOsActions.openUrl(GITHUB_RELEASES_URL)
+                                        } else if (latestTag.equals(APP_VERSION, ignoreCase = true)) {
+                                            updateStatus = "You are up to date ($latestTag)"
+                                        } else {
+                                            updateStatus = "Latest release: $latestTag · Click Releases below to download"
+                                            DesktopOsActions.openUrl(GITHUB_RELEASES_URL)
+                                        }
+                                    }
+                                }
+                            },
+                        )
+
+                        Spacer(Modifier.height(8.dp))
+
+                        DesktopStackActionRow(
+                            pos = SegmentPos.Top,
+                            title = "Developer",
+                            subtitle = "kazikate · github.com/kazikate",
+                            icon = Icons.Rounded.Person,
+                            onClick = { DesktopOsActions.openUrl(GITHUB_DEV_URL) },
+                        )
+                        DesktopStackActionRow(
+                            pos = SegmentPos.Middle,
+                            title = "Source Code (GitHub)",
+                            subtitle = "github.com/kazikate/K-Share",
+                            icon = Icons.Rounded.Code,
+                            onClick = { DesktopOsActions.openUrl(GITHUB_REPO_URL) },
+                        )
+                        DesktopStackActionRow(
+                            pos = SegmentPos.Middle,
+                            title = "Releases & Changelog",
+                            subtitle = "Download Android, Wear OS, TV & Desktop builds",
+                            icon = Icons.Rounded.NewReleases,
+                            onClick = { DesktopOsActions.openUrl(GITHUB_RELEASES_URL) },
+                        )
+                        DesktopStackActionRow(
+                            pos = SegmentPos.Bottom,
+                            title = "Report an Issue / Feedback",
+                            subtitle = "Submit bugs or feature requests on GitHub Issues",
+                            icon = Icons.Rounded.BugReport,
+                            onClick = { DesktopOsActions.openUrl(GITHUB_ISSUES_URL) },
+                        )
+
+                        Spacer(Modifier.height(8.dp))
+
+                        DesktopStackActionRow(
+                            pos = SegmentPos.Top,
+                            title = "Privacy Policy",
+                            subtitle = "100% local LAN transfers · No servers, no analytics",
+                            icon = Icons.Rounded.PrivacyTip,
+                            onClick = { showPrivacyDialog = true },
+                        )
+                        DesktopStackActionRow(
+                            pos = SegmentPos.Middle,
+                            title = "Open Source Licenses",
+                            subtitle = "Kotlin, Compose Multiplatform, ZXing, Material Icons",
+                            icon = Icons.Rounded.Description,
+                            onClick = { showLicensesDialog = true },
+                        )
+                        DesktopStackActionRow(
+                            pos = SegmentPos.Bottom,
+                            title = "License",
+                            subtitle = "GNU General Public License v3.0 (GPLv3)",
+                            icon = Icons.Rounded.Gavel,
+                            onClick = { DesktopOsActions.openUrl(GITHUB_LICENSE_URL) },
                         )
                     }
                 }
             }
         }
     }
+
+    if (showPrivacyDialog) {
+        AlertDialog(
+            onDismissRequest = { showPrivacyDialog = false },
+            title = { Text("Privacy Policy", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "K-Share transfers files directly over your local Wi-Fi / Ethernet network using ephemeral ECDH (secp256r1) key exchange, ECDSA device identity pinning, and chunked AES-256-GCM encryption.\n\n" +
+                        "• Zero cloud relays or third-party servers\n" +
+                        "• Zero telemetry, ads, or analytics\n" +
+                        "• Settings, trusted device keys, and transfer statistics are stored strictly locally in ~/.kshare\n" +
+                        "• Internet access is only used when you check GitHub Releases for updates.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { showPrivacyDialog = false }) { Text("Close") }
+            },
+        )
+    }
+
+    if (showLicensesDialog) {
+        AlertDialog(
+            onDismissRequest = { showLicensesDialog = false },
+            title = { Text("Open Source Licenses", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "• K-Share — GNU General Public License v3.0 (GPLv3)\n" +
+                        "• Kotlin & kotlinx.coroutines — Apache License 2.0\n" +
+                        "• JetBrains Compose Multiplatform & Skiko — Apache License 2.0\n" +
+                        "• AndroidX Graphics Shapes — Apache License 2.0\n" +
+                        "• Google ZXing Core — Apache License 2.0\n" +
+                        "• Material Design Icons — Apache License 2.0",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { showLicensesDialog = false }) { Text("Close") }
+            },
+        )
+    }
+}
+
+private suspend fun fetchLatestReleaseTag(): String? = withContext(Dispatchers.IO) {
+    runCatching {
+        val conn = (URL(GITHUB_LATEST_API).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 5_000
+            readTimeout = 5_000
+            setRequestProperty("Accept", "application/vnd.github+json")
+            setRequestProperty("User-Agent", "K-Share-Desktop")
+        }
+        try {
+            if (conn.responseCode != 200) return@runCatching null
+            val body = conn.inputStream.use { it.readBytes().toString(StandardCharsets.UTF_8) }
+            Regex("\"tag_name\"\\s*:\\s*\"([^\"]+)\"").find(body)?.groupValues?.getOrNull(1)
+        } finally {
+            conn.disconnect()
+        }
+    }.getOrNull()
 }
 
 @Composable
@@ -618,7 +791,7 @@ private fun DesktopAboutHeroCard(badgeSpin: Float) {
                     )
                     Surface(shape = CircleShape, color = scheme.secondaryContainer) {
                         Text(
-                            text = "v1.0.0",
+                            text = APP_VERSION,
                             style = MaterialTheme.typography.labelMedium,
                             color = scheme.onSecondaryContainer,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
