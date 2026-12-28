@@ -239,14 +239,12 @@ fun writeWindowsIco(outFile: File) {
 fun readDefaultMainWxs(): String? {
     val wxsRelPath = "/modules/jdk.jpackage/jdk/jpackage/internal/resources/main.wxs"
 
-    // 1) Calisan JVM'in jrt:/ dosya sistemi
     runCatching {
         val jrt = FileSystems.getFileSystem(URI.create("jrt:/"))
         val p = jrt.getPath(wxsRelPath)
         if (Files.exists(p)) return Files.readString(p)
     }
 
-    // 2) JAVA_HOME uzerinden jrt:/ (Gradle farkli bir JDK ile calisiyorsa)
     val javaHome = System.getenv("JAVA_HOME")?.takeIf { it.isNotBlank() }
     if (javaHome != null) {
         runCatching {
@@ -267,7 +265,7 @@ val generateInstallerAssets by tasks.registering {
     val isWindowsHost = System.getProperty("os.name").orEmpty().lowercase().contains("win")
 
     inputs.property("displayVer", displayVer)
-    inputs.property("installerDesignRev", 3)
+    inputs.property("installerDesignRev", 4)
     inputs.dir(customDir).optional()
     outputs.dir(assetsDir)
 
@@ -284,6 +282,7 @@ val generateInstallerAssets by tasks.registering {
         } else {
             writeWindowsIco(icoFile)
         }
+        icoFile.copyTo(jpRes.resolve("K-Share.ico"), overwrite = true)
 
         // 1) Sol dikey kurulum banneri (493x312, sol 164px gorsel panel, sag taraf saf beyaz)
         val dialogBmp = jpRes.resolve("dialog.bmp")
@@ -331,7 +330,7 @@ val generateInstallerAssets by tasks.registering {
             g.color = Color(0x00, 0x00, 0x00, 72)
             g.fill(RoundRectangle2D.Double(46.0, 80.0, 72.0, 72.0, 32.0, 32.0))
 
-            // 4x supersampled keskin mavi K-Share ikonu (72x72, merkez: 82, 112)
+            // 4x supersampled keskin mavi K-Share ikonu (72x72)
             val crispIcon = renderCrispLauncherIcon(72, padRatio = 0.0)
             g.drawImage(crispIcon, 46, 76, null)
 
@@ -473,11 +472,79 @@ compose.desktop {
 
 tasks.withType<AbstractJPackageTask>().configureEach {
     dependsOn(generateInstallerAssets)
-    if (name.endsWith("Exe") || name.endsWith("Msi")) {
-        // Onemli: jpackage @args dosyasinda ters egik cizgi (\) kacis karakteri sayildigi icin / kullaniyoruz
-        val resPath = jpackageResDir.get().asFile.absolutePath.replace('\\', '/')
-        freeArgs.addAll("--resource-dir", resPath)
-        freeArgs.add("--verbose")
+}
+
+tasks.register("packageCustomExe") {
+    group = "distribution"
+    description = "Builds Windows EXE installer directly via jpackage with custom WiX dialog/banner resources."
+    dependsOn("createDistributable", generateInstallerAssets)
+
+    val appImageDir = layout.buildDirectory.dir("compose/binaries/main/app/K-Share")
+    val exeOutDir = layout.buildDirectory.dir("compose/binaries/main/exe")
+    val resDirProvider = jpackageResDir
+    val pkgVersion = ksharePackageVersion
+
+    doLast {
+        val appImg = appImageDir.get().asFile
+        if (!appImg.isDirectory) {
+            throw GradleException("App image not found: ${appImg.absolutePath}")
+        }
+        val resDir = resDirProvider.get().asFile
+        val mainWxs = resDir.resolve("main.wxs")
+        if (!mainWxs.isFile) {
+            throw GradleException("Patched main.wxs not found: ${mainWxs.absolutePath}")
+        }
+
+        val outDir = exeOutDir.get().asFile.apply { mkdirs() }
+        outDir.listFiles { f -> f.isFile && f.name.endsWith(".exe", ignoreCase = true) }
+            ?.forEach { it.delete() }
+
+        val javaHome = File(System.getProperty("java.home"))
+        val envJavaHome = System.getenv("JAVA_HOME")?.takeIf { it.isNotBlank() }?.let(::File)
+        val jpackageBin = listOfNotNull(
+            File(javaHome, "bin/jpackage.exe"),
+            File(javaHome, "bin/jpackage"),
+            envJavaHome?.let { File(it, "bin/jpackage.exe") },
+            envJavaHome?.let { File(it, "bin/jpackage") },
+        ).firstOrNull { it.isFile }
+            ?: throw GradleException("jpackage executable not found under ${javaHome.absolutePath}")
+
+        val cmd = listOf(
+            jpackageBin.absolutePath,
+            "--type", "exe",
+            "--name", "K-Share",
+            "--app-version", pkgVersion,
+            "--vendor", "kazikate",
+            "--description", "Fast, encrypted local file sharing across Phone, Watch, TV and PC",
+            "--app-image", appImg.absolutePath,
+            "--dest", outDir.absolutePath,
+            "--resource-dir", resDir.absolutePath,
+            "--win-dir-chooser",
+            "--win-per-user-install",
+            "--win-shortcut",
+            "--win-menu",
+            "--win-menu-group", "K-Share",
+            "--win-upgrade-uuid", "9B4E3E14-8A12-4F55-9F21-7A6B2D8C4E10",
+            "--verbose",
+        )
+
+        logger.lifecycle("K-Share installer: Running ${cmd.joinToString(" ")}")
+        val proc = ProcessBuilder(cmd).redirectErrorStream(true).start()
+        val output = StringBuilder()
+        proc.inputStream.bufferedReader().useLines { lines ->
+            lines.forEach { line ->
+                output.appendLine(line)
+                logger.lifecycle(line)
+            }
+        }
+        val exitCode = proc.waitFor()
+        if (exitCode != 0) {
+            throw GradleException("jpackage failed with exit code $exitCode")
+        }
+        val logText = output.toString()
+        if (!logText.contains("Using custom package resource") || !logText.contains("main.wxs")) {
+            throw GradleException("jpackage did not load custom main.wxs from ${resDir.absolutePath}")
+        }
     }
 }
 
