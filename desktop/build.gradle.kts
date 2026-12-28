@@ -1,69 +1,6 @@
-import java.awt.BasicStroke
-import java.awt.Color
-import java.awt.GradientPaint
-import java.awt.Graphics2D
-import java.awt.Rectangle
-import java.awt.RenderingHints
-import java.awt.geom.Arc2D
-import java.awt.geom.Ellipse2D
-import java.awt.geom.Path2D
-import java.awt.image.BufferedImage
-import java.io.File
-import java.net.URI
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
-import java.nio.file.FileSystems
-import java.nio.file.Files
-import javax.imageio.ImageIO
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.sin
-import org.gradle.jvm.tasks.Jar
-import org.jetbrains.compose.desktop.application.dsl.TargetFormat
-import org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask
-
-plugins {
-    alias(libs.plugins.kotlin.jvm)
-    alias(libs.plugins.compose.multiplatform)
-    alias(libs.plugins.kotlin.compose)
-}
-
-kotlin {
-    jvmToolchain(17)
-}
-
-val desktopTarget = providers.gradleProperty("desktopTarget").orNull
-
-dependencies {
-    implementation(
-        when (desktopTarget) {
-            "linux-arm64" -> compose.desktop.linux_arm64
-            else -> compose.desktop.currentOs
-        },
-    )
-    implementation(compose.material3)
-    implementation(compose.materialIconsExtended)
-    implementation(compose.ui)
-    implementation(compose.foundation)
-    implementation(libs.graphics.shapes)
-    implementation("com.google.zxing:core:3.5.3")
-}
-
-val installerAssetsDir = layout.buildDirectory.dir("installer-assets")
-val jpackageResDir = layout.buildDirectory.dir("installer-assets/jpackage-res")
-val generatedIconFile = layout.buildDirectory.file("installer-assets/kshare.ico")
-
-fun drawKShareBadge(g: Graphics2D, cx: Double, cy: Double, radius: Double, customLogo: BufferedImage?) {
-    if (customLogo != null) {
-        val size = (radius * 2.0).toInt().coerceAtLeast(1)
-        val x = (cx - radius).toInt()
-        val y = (cy - radius).toInt()
-        g.drawImage(customLogo, x, y, size, size, null)
-        return
-    }
-
+fun drawKShareBadge(g: Graphics2D, cx: Double, cy: Double, radius: Double) {
     val cookie = Path2D.Double()
-    val steps = 180
+    val steps = 240
     for (i in 0..steps) {
         val theta = (2.0 * PI * i) / steps
         val r = radius * (0.91 + 0.09 * cos(9.0 * theta))
@@ -89,16 +26,31 @@ fun drawKShareBadge(g: Graphics2D, cx: Double, cy: Double, radius: Double, custo
     g.fill(Ellipse2D.Double(cx - dotR, cy - dotR, dotR * 2.0, dotR * 2.0))
 }
 
-fun writeWindowsIco(outFile: File, customLogo: BufferedImage?) {
+fun renderCrispBadge(size: Int): BufferedImage {
+    // Kucuk ikon boyutlarinda (16-64px) kenar keskinligi icin supersampling
+    val scale = if (size <= 64) 4 else 2
+    val hiSize = size * scale
+    val hi = BufferedImage(hiSize, hiSize, BufferedImage.TYPE_INT_ARGB)
+    val hg = hi.createGraphics()
+    hg.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+    hg.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY)
+    hg.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE)
+    drawKShareBadge(hg, hiSize / 2.0, hiSize / 2.0, hiSize * 0.47)
+    hg.dispose()
+
+    val img = BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB)
+    val g = img.createGraphics()
+    g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC)
+    g.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY)
+    g.drawImage(hi, 0, 0, size, size, null)
+    g.dispose()
+    return img
+}
+
+fun writeWindowsIco(outFile: File) {
     val sizes = listOf(16, 32, 48, 64, 256)
     val dibs = sizes.map { s ->
-        val img = BufferedImage(s, s, BufferedImage.TYPE_INT_ARGB)
-        val g = img.createGraphics()
-        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
-        g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC)
-        g.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY)
-        drawKShareBadge(g, s / 2.0, s / 2.0, s * 0.47, customLogo)
-        g.dispose()
+        val img = renderCrispBadge(s)
 
         val xorSize = s * s * 4
         val andRowBytes = ((s + 31) / 32) * 4
@@ -167,35 +119,38 @@ val generateInstallerAssets by tasks.registering {
     val assetsDir = installerAssetsDir
     val resDir = jpackageResDir
     val customDir = layout.projectDirectory.dir("src/main/resources/installer")
+    val displayVer = "v$kshareVersionName"
 
+    inputs.property("displayVer", displayVer)
     inputs.dir(customDir).optional()
     outputs.dir(assetsDir)
 
     doLast {
         val outDir = assetsDir.get().asFile.apply { mkdirs() }
         val jpRes = resDir.get().asFile.apply { mkdirs() }
-        val customPngFile = customDir.file("kshare.png").asFile
         val customIcoFile = customDir.file("kshare.ico").asFile
         val customDialogFile = customDir.file("dialog.bmp").asFile
         val customBannerFile = customDir.file("banner.bmp").asFile
 
-        val customLogo = if (customPngFile.isFile) ImageIO.read(customPngFile) else null
-
+        // 1) Vektor tabanli yuksek cozunurluklu ICO (kshare.png yerine)
         val icoFile = outDir.resolve("kshare.ico")
         if (customIcoFile.isFile) {
             customIcoFile.copyTo(icoFile, overwrite = true)
         } else {
-            writeWindowsIco(icoFile, customLogo)
+            writeWindowsIco(icoFile)
         }
 
-        val dialogBmp = outDir.resolve("dialog.bmp")
+        // 2) Sol dikey banner (dialog.bmp: 493x312, sol 164px koyu mor)
+        val dialogBmp = jpRes.resolve("dialog.bmp")
         if (customDialogFile.isFile) {
             customDialogFile.copyTo(dialogBmp, overwrite = true)
         } else {
             val img = BufferedImage(493, 312, BufferedImage.TYPE_INT_RGB)
             val g = img.createGraphics()
             g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
-            g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC)
+            g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON)
+            g.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE)
+            g.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY)
 
             g.color = Color.WHITE
             g.fillRect(0, 0, 493, 312)
@@ -211,7 +166,21 @@ val generateInstallerAssets by tasks.registering {
             g.stroke = BasicStroke(8f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
             g.draw(Ellipse2D.Double(-18.0, 224.0, 130.0, 130.0))
 
-            drawKShareBadge(g, 82.0, 110.0, 44.0, null)
+            drawKShareBadge(g, 82.0, 108.0, 42.0)
+
+            val titleFont = java.awt.Font("SansSerif", java.awt.Font.BOLD, 20)
+            g.font = titleFont
+            g.color = Color(0xF5, 0xEE, 0xFF)
+            val title = "K-Share"
+            val tw = g.fontMetrics.stringWidth(title)
+            g.drawString(title, (164 - tw) / 2, 182)
+
+            val subFont = java.awt.Font("SansSerif", java.awt.Font.PLAIN, 11)
+            g.font = subFont
+            g.color = Color(0xCA, 0xC4, 0xD0)
+            val sub = "Desktop · $displayVer"
+            val sw = g.fontMetrics.stringWidth(sub)
+            g.drawString(sub, (164 - sw) / 2, 200)
 
             g.clip = null
             g.color = Color(0xE6, 0xE0, 0xE9)
@@ -220,72 +189,83 @@ val generateInstallerAssets by tasks.registering {
             ImageIO.write(img, "bmp", dialogBmp)
         }
 
-        val bannerBmp = outDir.resolve("banner.bmp")
+        // 3) Ust baslik bandi ve sag ust ikon (banner.bmp: 493x58)
+        val bannerBmp = jpRes.resolve("banner.bmp")
         if (customBannerFile.isFile) {
             customBannerFile.copyTo(bannerBmp, overwrite = true)
         } else {
             val img = BufferedImage(493, 58, BufferedImage.TYPE_INT_RGB)
             val g = img.createGraphics()
             g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
-            g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC)
+            g.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE)
+            g.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY)
 
             g.color = Color.WHITE
             g.fillRect(0, 0, 493, 58)
-            drawKShareBadge(g, 460.0, 29.0, 20.0, null)
+            drawKShareBadge(g, 460.0, 29.0, 20.0)
             g.color = Color(0xE6, 0xE0, 0xE9)
             g.fillRect(0, 57, 493, 1)
             g.dispose()
             ImageIO.write(img, "bmp", bannerBmp)
         }
 
-        runCatching {
+        // 4) main.wxs dosyasini yamala ve sonucu acikca logla
+        val patchResult = runCatching {
             val jrt = FileSystems.getFileSystem(URI.create("jrt:/"))
             val defaultWxs = jrt.getPath("/modules/jdk.jpackage/jdk/jpackage/internal/resources/main.wxs")
-            if (Files.exists(defaultWxs)) {
-                val raw = Files.readString(defaultWxs)
-                val escDialog = dialogBmp.absolutePath.replace("&", "&amp;")
-                val escBanner = bannerBmp.absolutePath.replace("&", "&amp;")
-                val vars = buildString {
-                    if (!raw.contains("WixUIDialogBmp")) {
-                        appendLine("    <WixVariable Id=\"WixUIDialogBmp\" Value=\"$escDialog\"/>")
-                    }
-                    if (!raw.contains("WixUIBannerBmp")) {
-                        appendLine("    <WixVariable Id=\"WixUIBannerBmp\" Value=\"$escBanner\"/>")
-                    }
-                }
-                val patched = raw.replace("</Product>", "$vars  </Product>")
-                jpRes.resolve("main.wxs").writeText(patched)
+            if (!Files.exists(defaultWxs)) {
+                logger.warn("K-Share installer: main.wxs not found at $defaultWxs")
+                return@runCatching
             }
-        }
-    }
-}
+            val raw = Files.readString(defaultWxs)
+            val escDialog = dialogBmp.absolutePath.replace("&", "&amp;")
+            val escBanner = bannerBmp.absolutePath.replace("&", "&amp;")
 
-compose.desktop {
-    application {
-        mainClass = "com.kshare.desktop.MainKt"
-        nativeDistributions {
-            targetFormats(TargetFormat.Msi, TargetFormat.Exe, TargetFormat.Deb, TargetFormat.Dmg)
-            packageName = "K-Share"
-            packageVersion = "1.0.0"
-            description = "Fast, encrypted local file sharing across Phone, Watch, TV and PC"
-            vendor = "kazikate"
+            val dialogVarLine = """    <WixVariable Id="WixUIDialogBmp" Value="$escDialog"/>"""
+            val bannerVarLine = """    <WixVariable Id="WixUIBannerBmp" Value="$escBanner"/>"""
 
-            modules(
-                "java.desktop",
-                "java.logging",
-                "jdk.crypto.ec",
-                "jdk.localedata",
-                "jdk.unsupported",
+            val dialogRe = Regex(
+                """<WixVariable\b[^>]*Id\s*=\s*"WixUIDialogBmp"[^>]*(?:/>|>.*?</WixVariable>)""",
+                RegexOption.DOT_MATCHES_ALL,
+            )
+            val bannerRe = Regex(
+                """<WixVariable\b[^>]*Id\s*=\s*"WixUIBannerBmp"[^>]*(?:/>|>.*?</WixVariable>)""",
+                RegexOption.DOT_MATCHES_ALL,
             )
 
-            windows {
-                menuGroup = "K-Share"
-                shortcut = true
-                dirChooser = true
-                perUserInstall = true
-                iconFile.set(generatedIconFile)
-                upgradeUuid = "9B4E3E14-8A12-4F55-9F21-7A6B2D8C4E10"
+            var patched = raw
+            val missing = mutableListOf<String>()
+
+            if (dialogRe.containsMatchIn(patched)) {
+                patched = dialogRe.replace(patched, Regex.escapeReplacement(dialogVarLine.trim()))
+            } else {
+                missing += dialogVarLine
             }
+
+            if (bannerRe.containsMatchIn(patched)) {
+                patched = bannerRe.replace(patched, Regex.escapeReplacement(bannerVarLine.trim()))
+            } else {
+                missing += bannerVarLine
+            }
+
+            if (missing.isNotEmpty()) {
+                val block = missing.joinToString(separator = "\n", postfix = "\n")
+                patched = when {
+                    patched.contains("</Product>") -> patched.replaceFirst("</Product>", "$block  </Product>")
+                    patched.contains("</Package>") -> patched.replaceFirst("</Package>", "$block  </Package>")
+                    else -> {
+                        logger.warn("K-Share installer: Could not find </Product> or </Package> in main.wxs")
+                        patched
+                    }
+                }
+            }
+
+            val outWxs = jpRes.resolve("main.wxs")
+            outWxs.writeText(patched)
+            logger.lifecycle("K-Share installer: Patched ${outWxs.absolutePath} (missingInjected=${missing.size})")
+        }
+        patchResult.onFailure { err ->
+            logger.warn("K-Share installer: Failed to patch main.wxs: ${err.message}")
         }
     }
 }
@@ -294,29 +274,6 @@ tasks.withType<AbstractJPackageTask>().configureEach {
     dependsOn(generateInstallerAssets)
     if (name.endsWith("Exe") || name.endsWith("Msi")) {
         freeArgs.addAll("--resource-dir", jpackageResDir.get().asFile.absolutePath)
+        freeArgs.add("--verbose")
     }
-}
-
-tasks.register<Jar>("packageArm64Jar") {
-    group = "distribution"
-    archiveFileName.set("K-Share-Linux-ARM64.jar")
-    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
-    manifest { attributes["Main-Class"] = "com.kshare.desktop.MainKt" }
-    from(sourceSets["main"].output)
-    dependsOn(configurations.runtimeClasspath)
-    from({
-        configurations.runtimeClasspath.get()
-            .filter { it.name.endsWith(".jar") }
-            .map { zipTree(it) }
-    })
-    exclude("META-INF/*.SF", "META-INF/*.DSA", "META-INF/*.RSA")
-}
-
-tasks.register<JavaExec>("captureScreenshots") {
-    group = "verification"
-    description = "Renders all K-Share Desktop screens to PNG files."
-    classpath = sourceSets["main"].runtimeClasspath
-    mainClass.set("com.kshare.desktop.ScreenshotRunnerKt")
-    args = listOf(layout.buildDirectory.dir("screenshots").get().asFile.absolutePath)
-    jvmArgs("-Dskiko.renderApi=SOFTWARE")
 }
