@@ -186,6 +186,7 @@ fun main() = application {
         )
     }
     val settingsState by settings.state.collectAsState()
+    val isTr = DesktopI18n.isTurkish(settingsState.languageMode)
     val appIcon: Painter = KShareAppIconPainter
 
     var windowVisible by remember { mutableStateOf(true) }
@@ -212,10 +213,19 @@ fun main() = application {
             tooltip = "K-Share · ${settingsState.deviceName}",
             onAction = { windowVisible = true },
             menu = {
-                Item("Open K-Share", onClick = { windowVisible = true })
-                Item("Open Downloads Folder", onClick = { DesktopOsActions.openFolder(settingsState.downloadDir) })
+                Item(
+                    text = if (isTr) "K-Share'i Aç" else "Open K-Share",
+                    onClick = { windowVisible = true },
+                )
+                Item(
+                    text = if (isTr) "İndirilenler Klasörünü Aç" else "Open Downloads Folder",
+                    onClick = { DesktopOsActions.openFolder(settingsState.downloadDir) },
+                )
                 Separator()
-                Item("Exit", onClick = ::exitCompletely)
+                Item(
+                    text = if (isTr) "Çıkış" else "Exit",
+                    onClick = ::exitCompletely,
+                )
             },
         )
     }
