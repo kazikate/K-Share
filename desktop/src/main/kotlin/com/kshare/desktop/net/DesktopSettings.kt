@@ -1,5 +1,6 @@
 package com.kshare.desktop.net
 
+import com.kshare.desktop.DesktopI18n
 import java.io.File
 import java.net.InetAddress
 import java.util.Properties
@@ -12,6 +13,7 @@ data class DesktopSettingsState(
     val deviceName: String = DesktopSettings.defaultDeviceName(),
     val downloadDir: File = DesktopStorage.defaultDownloadDir,
     val themeMode: Int = DesktopSettings.THEME_DARK,
+    val languageMode: Int = DesktopSettings.LANG_SYSTEM,
     val amoledBlack: Boolean = true,
     val parallelEnabled: Boolean = true,
     val minimizeToTray: Boolean = true,
@@ -31,6 +33,7 @@ class DesktopSettings {
     }
 
     init {
+        DesktopI18n.setMode(_state.value.languageMode)
         DesktopTrustedKeyStore.addListener(trustListener)
     }
 
@@ -51,6 +54,13 @@ class DesktopSettings {
     }
 
     fun updateThemeMode(mode: Int) = updateAndSave { it.copy(themeMode = mode.coerceIn(0, 2)) }
+
+    fun updateLanguageMode(mode: Int) {
+        val clamped = mode.coerceIn(LANG_SYSTEM, LANG_EN)
+        DesktopI18n.setMode(clamped)
+        updateAndSave { it.copy(languageMode = clamped) }
+    }
+
     fun updateAmoledBlack(enabled: Boolean) = updateAndSave { it.copy(amoledBlack = enabled) }
     fun updateParallelEnabled(enabled: Boolean) = updateAndSave { it.copy(parallelEnabled = enabled) }
     fun updateMinimizeToTray(enabled: Boolean) = updateAndSave { it.copy(minimizeToTray = enabled) }
@@ -78,10 +88,13 @@ class DesktopSettings {
         }
         val dirPath = props.getProperty("download_dir")?.trim().orEmpty()
         val downloadDir = if (dirPath.isNotEmpty()) File(dirPath).apply { mkdirs() } else DesktopStorage.defaultDownloadDir
+        val lang = props.getProperty("language_mode")?.toIntOrNull()?.coerceIn(LANG_SYSTEM, LANG_EN) ?: LANG_SYSTEM
+        DesktopI18n.setMode(lang)
         return DesktopSettingsState(
             deviceName = props.getProperty("device_name")?.trim()?.takeIf { it.isNotEmpty() } ?: defaultDeviceName(),
             downloadDir = downloadDir,
             themeMode = props.getProperty("theme_mode")?.toIntOrNull()?.coerceIn(0, 2) ?: THEME_DARK,
+            languageMode = lang,
             amoledBlack = props.getProperty("amoled_black")?.toBooleanStrictOrNull() ?: true,
             parallelEnabled = props.getProperty("parallel_enabled")?.toBooleanStrictOrNull() ?: true,
             minimizeToTray = props.getProperty("minimize_to_tray")?.toBooleanStrictOrNull() ?: true,
@@ -97,6 +110,7 @@ class DesktopSettings {
             setProperty("device_name", s.deviceName)
             setProperty("download_dir", s.downloadDir.absolutePath)
             setProperty("theme_mode", s.themeMode.toString())
+            setProperty("language_mode", s.languageMode.toString())
             setProperty("amoled_black", s.amoledBlack.toString())
             setProperty("parallel_enabled", s.parallelEnabled.toString())
             setProperty("minimize_to_tray", s.minimizeToTray.toString())
@@ -111,6 +125,10 @@ class DesktopSettings {
         const val THEME_SYSTEM = 0
         const val THEME_LIGHT = 1
         const val THEME_DARK = 2
+
+        const val LANG_SYSTEM = DesktopI18n.LANG_SYSTEM
+        const val LANG_TR = DesktopI18n.LANG_TR
+        const val LANG_EN = DesktopI18n.LANG_EN
 
         fun defaultDeviceName(): String {
             val host = System.getenv("COMPUTERNAME")?.takeIf { it.isNotBlank() }
