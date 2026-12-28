@@ -278,7 +278,7 @@ val generateInstallerAssets by tasks.registering {
     val isWindowsHost = System.getProperty("os.name").orEmpty().lowercase().contains("win")
 
     inputs.property("displayVer", displayVer)
-    inputs.property("installerDesignRev", 5)
+    inputs.property("installerDesignRev", 6)
     inputs.dir(customDir).optional()
     outputs.dir(assetsDir)
 
@@ -557,7 +557,7 @@ tasks.register("packageCustomExe") {
 
 tasks.register("packageCustomDeb") {
     group = "distribution"
-    description = "Builds Linux .deb package with crisp vector icon, menu shortcut and StartupWMClass."
+    description = "Builds Linux .deb package with crisp vector icon, rich metadata, AppStream and StartupWMClass."
     dependsOn("createDistributable", generateInstallerAssets)
 
     val appImageDir = layout.buildDirectory.dir("compose/binaries/main/app/K-Share")
@@ -571,10 +571,10 @@ tasks.register("packageCustomDeb") {
             throw GradleException("Linux app image not found: ${appImg.absolutePath}")
         }
 
-        // App-image icinde 512px PNG ikonun bulundugundan emin ol
+        // Varsayilan Java Duke ikonunu kosulsuz olarak bizim 512px mavi ikonla ez
         val embeddedIcon = File(appImg, "lib/K-Share.png")
         val generatedPng = pngIconProvider.get().asFile
-        if (!embeddedIcon.isFile && generatedPng.isFile) {
+        if (generatedPng.isFile) {
             embeddedIcon.parentFile?.mkdirs()
             generatedPng.copyTo(embeddedIcon, overwrite = true)
         }
@@ -615,7 +615,6 @@ tasks.register("packageCustomDeb") {
             ?.firstOrNull()
             ?: throw GradleException("No .deb file produced in ${outDir.absolutePath}")
 
-        // Dock / gorev cubugunda Java ikonu yerine K-Share ikonu gorunmesi icin StartupWMClass ekle
         val unpackDir = File(outDir, "_deb_repack").apply {
             deleteRecursively()
             mkdirs()
@@ -626,30 +625,105 @@ tasks.register("packageCustomDeb") {
                 .start()
                 .waitFor()
             if (unpackCode == 0) {
-                var modified = false
+                // 1) Paket icindeki ikonlari kesin olarak mavi K-Share ikonuyla degistir
+                if (generatedPng.isFile) {
+                    listOf(
+                        File(unpackDir, "opt/k-share/lib/K-Share.png"),
+                        File(unpackDir, "usr/share/icons/hicolor/512x512/apps/k-share.png"),
+                        File(unpackDir, "usr/share/pixmaps/k-share.png"),
+                    ).forEach { target ->
+                        target.parentFile?.mkdirs()
+                        generatedPng.copyTo(target, overwrite = true)
+                    }
+                }
+
+                // 2) .desktop dosyalarina kesin ikon yolu + StartupWMClass yaz
                 unpackDir.walkTopDown()
                     .filter { it.isFile && it.name.endsWith(".desktop") }
                     .forEach { df ->
-                        val text = df.readText()
-                        if (!text.contains("StartupWMClass=")) {
-                            df.writeText(text.trimEnd() + "\nStartupWMClass=com-kshare-desktop-MainKt\n")
-                            modified = true
-                            logger.lifecycle("K-Share Linux deb: Added StartupWMClass to ${df.relativeTo(unpackDir)}")
+                        val lines = df.readLines().filterNot {
+                            it.startsWith("Icon=") || it.startsWith("StartupWMClass=")
+                        }.toMutableList()
+                        lines.add("Icon=/opt/k-share/lib/K-Share.png")
+                        lines.add("StartupWMClass=com-kshare-desktop-MainKt")
+                        df.writeText(lines.joinToString("\n", postfix = "\n"))
+                    }
+
+                // 3) DEBIAN/control icine zengin cok satirli aciklama, Section ve Homepage ekle
+                val controlFile = File(unpackDir, "DEBIAN/control")
+                if (controlFile.isFile) {
+                    val rawLines = controlFile.readLines()
+                    val filtered = mutableListOf<String>()
+                    var skippingDesc = false
+                    for (line in rawLines) {
+                        if (skippingDesc) {
+                            if (line.startsWith(" ") || line.startsWith("\t")) continue
+                            skippingDesc = false
+                        }
+                        when {
+                            line.startsWith("Description:") -> skippingDesc = true
+                            line.startsWith("Homepage:") -> Unit
+                            line.startsWith("Section:") -> Unit
+                            else -> filtered.add(line)
                         }
                     }
-                if (modified) {
-                    val repacked = File(outDir, "${debFile.name}.tmp")
-                    val packCode = ProcessBuilder("dpkg-deb", "--root-owner-group", "-b", unpackDir.absolutePath, repacked.absolutePath)
-                        .redirectErrorStream(true)
-                        .start()
-                        .waitFor()
-                    if (packCode == 0 && repacked.isFile) {
-                        debFile.delete()
-                        repacked.renameTo(debFile)
-                    } else {
-                        repacked.delete()
-                        logger.warn("K-Share Linux deb: Repack failed (exit=$packCode), keeping original .deb")
-                    }
+                    filtered.add("Section: net")
+                    filtered.add("Homepage: https://github.com/kazikate/K-Share")
+                    filtered.add("Description: Fast, encrypted local file sharing across Phone, Watch, TV and PC")
+                    filtered.add(" K-Share lets you transfer files, folders, and text notes over your local")
+                    filtered.add(" Wi-Fi or Ethernet network with zero cloud uploads and full encryption.")
+                    filtered.add(" .")
+                    filtered.add(" Key features:")
+                    filtered.add("  * High-speed parallel multi-stream LAN transfers")
+                    filtered.add("  * End-to-end encrypted KSL2 handshake with trusted device pairing")
+                    filtered.add("  * Built-in Web QR Share for instant browser downloads and uploads")
+                    filtered.add("  * Cross-platform support: Android Phone, Wear OS, Android TV, Windows & Linux")
+                    controlFile.writeText(filtered.joinToString("\n", postfix = "\n"))
+                }
+
+                // 4) Ubuntu App Center / GNOME Software / KDE Discover icin AppStream metainfo
+                val metainfoFile = File(unpackDir, "usr/share/metainfo/com.kshare.desktop.metainfo.xml")
+                metainfoFile.parentFile?.mkdirs()
+                metainfoFile.writeText(
+                    """
+                    <?xml version="1.0" encoding="UTF-8"?>
+                    <component type="desktop-application">
+                      <id>com.kshare.desktop</id>
+                      <metadata_license>FSFAP</metadata_license>
+                      <project_license>GPL-3.0-or-later</project_license>
+                      <name>K-Share</name>
+                      <summary>Fast, encrypted local file sharing across Phone, Watch, TV and PC</summary>
+                      <description>
+                        <p>K-Share lets you share files, folders, and notes across your devices on the same local network without cloud servers or size limits.</p>
+                        <ul>
+                          <li>High-speed parallel multi-stream LAN transfers</li>
+                          <li>End-to-end encrypted KSL2 handshake with trusted device pairing</li>
+                          <li>Built-in Web QR Share for any phone or browser</li>
+                          <li>Seamless ecosystem across Android, Wear OS, Android TV, Windows, and Linux</li>
+                        </ul>
+                      </description>
+                      <url type="homepage">https://github.com/kazikate/K-Share</url>
+                      <url type="bugtracker">https://github.com/kazikate/K-Share/issues</url>
+                      <developer_name>kazikate</developer_name>
+                      <categories>
+                        <category>Network</category>
+                        <category>Utility</category>
+                      </categories>
+                    </component>
+                    """.trimIndent() + "\n",
+                )
+
+                val repacked = File(outDir, "${debFile.name}.tmp")
+                val packCode = ProcessBuilder("dpkg-deb", "--root-owner-group", "-b", unpackDir.absolutePath, repacked.absolutePath)
+                    .redirectErrorStream(true)
+                    .start()
+                    .waitFor()
+                if (packCode == 0 && repacked.isFile) {
+                    debFile.delete()
+                    repacked.renameTo(debFile)
+                } else {
+                    repacked.delete()
+                    logger.warn("K-Share Linux deb: Repack failed (exit=$packCode), keeping original .deb")
                 }
             }
         } finally {
