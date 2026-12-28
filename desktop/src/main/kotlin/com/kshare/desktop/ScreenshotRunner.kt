@@ -40,6 +40,7 @@ fun main(args: Array<String>) {
             DesktopPreviewHost(DesktopTab.Settings, initialSettingsTab = DesktopSettingsTab.Updates)
         },
         ShotSpec("13_nav_expanded.png") { DesktopPreviewHost(DesktopTab.Receive, forceNavExpanded = true) },
+        ShotSpec("14_web_qr.png") { DesktopPreviewHost(showWebQr = true) },
     )
 
     shots.forEach { spec ->
