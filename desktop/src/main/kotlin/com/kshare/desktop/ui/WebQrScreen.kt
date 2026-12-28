@@ -1,16 +1,25 @@
 package com.kshare.desktop.ui
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -52,6 +61,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -65,13 +75,17 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.unit.sp
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
@@ -111,74 +125,179 @@ internal fun WebQrScreen(
         268.dp
     }
 
-    Row(
-        modifier = Modifier.fillMaxSize(),
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        Column(
-            modifier = Modifier
-                .weight(0.46f)
-                .fillMaxHeight(),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val fontScale = minOf(maxWidth / 1080.dp, maxHeight / 680.dp).coerceIn(0.76f, 1.0f)
+        val widthBucket = (maxWidth.value / 28f).toInt()
+
+        Row(
+            modifier = Modifier.fillMaxSize(),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            WebSharedFilesCard(
-                files = state.sharedFiles,
-                onAddFiles = onAddFiles,
-                onRemoveFile = onRemoveFile,
-                onClearFiles = onClearFiles,
+            Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-            )
-
-            WebReceivedFilesCard(
-                items = state.receivedItems,
-                onOpenFile = onOpenFile,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-            )
-        }
-
-        Column(
-            modifier = Modifier
-                .weight(0.54f)
-                .fillMaxHeight(),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            WebQrHeroCard(
-                state = state,
-                onStartServer = onStartServer,
-                onStopServer = onStopServer,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.Bottom,
+                    .weight(0.46f)
+                    .fillMaxHeight(),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                WebQrSettingsCard(
-                    config = state.config,
-                    onUpdateConfig = onUpdateConfig,
+                WebSharedFilesCard(
+                    files = state.sharedFiles,
+                    fontScale = fontScale,
+                    widthBucket = widthBucket,
+                    onAddFiles = onAddFiles,
+                    onRemoveFile = onRemoveFile,
+                    onClearFiles = onClearFiles,
                     modifier = Modifier
-                        .weight(1f)
-                        .onSizeChanged { size ->
-                            if (size.height > 0) settingsHeightPx = size.height
-                        },
+                        .fillMaxWidth()
+                        .weight(1f),
                 )
 
-                WebQrAccessRequestsCard(
-                    clients = state.accessClients,
-                    onApprove = onApproveClient,
-                    onDeny = onDenyClient,
+                WebReceivedFilesCard(
+                    items = state.receivedItems,
+                    fontScale = fontScale,
+                    widthBucket = widthBucket,
+                    onOpenFile = onOpenFile,
                     modifier = Modifier
-                        .weight(1f)
-                        .height(syncedBottomHeight),
+                        .fillMaxWidth()
+                        .weight(1f),
                 )
             }
+
+            Column(
+                modifier = Modifier
+                    .weight(0.54f)
+                    .fillMaxHeight(),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                WebQrHeroCard(
+                    state = state,
+                    fontScale = fontScale,
+                    widthBucket = widthBucket,
+                    onStartServer = onStartServer,
+                    onStopServer = onStopServer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.Bottom,
+                ) {
+                    WebQrSettingsCard(
+                        config = state.config,
+                        fontScale = fontScale,
+                        widthBucket = widthBucket,
+                        onUpdateConfig = onUpdateConfig,
+                        modifier = Modifier
+                            .weight(1f)
+                            .onSizeChanged { size ->
+                                if (size.height > 0) settingsHeightPx = size.height
+                            },
+                    )
+
+                    WebQrAccessRequestsCard(
+                        clients = state.accessClients,
+                        fontScale = fontScale,
+                        widthBucket = widthBucket,
+                        onApprove = onApproveClient,
+                        onDeny = onDenyClient,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(syncedBottomHeight),
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun TextStyle.scaled(factor: Float): TextStyle {
+    val newFont = if (fontSize.isSpecified) (fontSize.value * factor).coerceAtLeast(9f).sp else fontSize
+    val newLine = if (lineHeight.isSpecified) (lineHeight.value * factor).coerceAtLeast(11.5f).sp else lineHeight
+    return copy(fontSize = newFont, lineHeight = newLine)
+}
+
+@Composable
+private fun AutoFitText(
+    text: String,
+    style: TextStyle,
+    color: Color,
+    fontScale: Float,
+    widthBucket: Int,
+    modifier: Modifier = Modifier,
+    fontWeight: FontWeight? = null,
+    minFontSize: TextUnit = 9.sp,
+    textAlign: TextAlign? = null,
+) {
+    val baseSp = (if (style.fontSize.isSpecified) style.fontSize.value else 14f) * fontScale
+    var shrinkFactor by remember(text, baseSp, widthBucket) { mutableFloatStateOf(1f) }
+    val resolvedSp = (baseSp * shrinkFactor).coerceAtLeast(minFontSize.value)
+    val resolvedLineHeight = if (style.lineHeight.isSpecified) {
+        (style.lineHeight.value * fontScale * shrinkFactor).coerceAtLeast(resolvedSp * 1.15f).sp
+    } else {
+        style.lineHeight
+    }
+
+    Text(
+        text = text,
+        style = style.copy(fontSize = resolvedSp.sp, lineHeight = resolvedLineHeight),
+        fontWeight = fontWeight,
+        color = color,
+        maxLines = 1,
+        softWrap = false,
+        overflow = TextOverflow.Ellipsis,
+        textAlign = textAlign,
+        onTextLayout = { layout ->
+            if (layout.hasVisualOverflow && resolvedSp > minFontSize.value + 0.1f) {
+                val minFactor = (minFontSize.value / baseSp.coerceAtLeast(1f)).coerceAtMost(1f)
+                val next = (shrinkFactor * 0.9f).coerceAtLeast(minFactor)
+                if (next < shrinkFactor - 0.005f) {
+                    shrinkFactor = next
+                }
+            }
+        },
+        modifier = modifier,
+    )
+}
+
+@Composable
+private fun WebSharedClearButton(
+    visible: Boolean,
+    fontScale: Float,
+    onClick: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(tween(220)) + expandHorizontally(
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioLowBouncy,
+                stiffness = Spring.StiffnessMediumLow,
+            ),
+        ) + scaleIn(initialScale = 0.88f, animationSpec = tween(220)),
+        exit = fadeOut(tween(150)) + shrinkHorizontally(tween(180)) + scaleOut(
+            targetScale = 0.88f,
+            animationSpec = tween(150),
+        ),
+    ) {
+        FilledTonalButton(
+            onClick = onClick,
+            shape = CircleShape,
+            colors = ButtonDefaults.filledTonalButtonColors(
+                containerColor = scheme.errorContainer,
+                contentColor = scheme.onErrorContainer,
+            ),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+        ) {
+            Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(4.dp))
+            Text(
+                text = "Clear",
+                style = MaterialTheme.typography.labelMedium.scaled(fontScale),
+                maxLines = 1,
+                softWrap = false,
+            )
         }
     }
 }
@@ -186,6 +305,8 @@ internal fun WebQrScreen(
 @Composable
 private fun WebSharedFilesCard(
     files: List<File>,
+    fontScale: Float,
+    widthBucket: Int,
     onAddFiles: () -> Unit,
     onRemoveFile: (File) -> Unit,
     onClearFiles: () -> Unit,
@@ -211,41 +332,32 @@ private fun WebSharedFilesCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text(
+                    AutoFitText(
                         text = "Shared Files (${files.size})",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = scheme.onSurface,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
+                        fontScale = fontScale,
+                        widthBucket = widthBucket,
                     )
-                    Text(
+                    AutoFitText(
                         text = "PC → Browser · Drag & drop files anywhere",
                         style = MaterialTheme.typography.bodySmall,
                         color = scheme.onSurfaceVariant,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
+                        fontScale = fontScale,
+                        widthBucket = widthBucket,
                     )
                 }
                 Spacer(Modifier.width(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (files.isNotEmpty()) {
-                        FilledTonalButton(
-                            onClick = onClearFiles,
-                            shape = CircleShape,
-                            colors = ButtonDefaults.filledTonalButtonColors(
-                                containerColor = scheme.errorContainer,
-                                contentColor = scheme.onErrorContainer,
-                            ),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        ) {
-                            Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Clear", style = MaterialTheme.typography.labelMedium)
-                        }
-                    }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    WebSharedClearButton(
+                        visible = files.isNotEmpty(),
+                        fontScale = fontScale,
+                        onClick = onClearFiles,
+                    )
                     Button(
                         onClick = onAddFiles,
                         shape = CircleShape,
@@ -253,100 +365,131 @@ private fun WebSharedFilesCard(
                     ) {
                         Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Add Files", style = MaterialTheme.typography.labelMedium)
+                        Text(
+                            text = "Add Files",
+                            style = MaterialTheme.typography.labelMedium.scaled(fontScale),
+                            maxLines = 1,
+                            softWrap = false,
+                        )
                     }
                 }
             }
 
-            if (files.isEmpty()) {
-                val dropShape = RoundedCornerShape(20.dp)
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                        .clip(dropShape)
-                        .clickable(onClick = onAddFiles),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        drawRoundRect(
-                            color = dashColor,
-                            cornerRadius = CornerRadius(20.dp.toPx(), 20.dp.toPx()),
-                            style = Stroke(
-                                width = 1.8.dp.toPx(),
-                                pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f), 0f),
-                            ),
-                        )
-                    }
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.padding(16.dp),
+            AnimatedContent(
+                targetState = files.isEmpty(),
+                transitionSpec = {
+                    (fadeIn(tween(240)) + scaleIn(
+                        initialScale = 0.96f,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioLowBouncy,
+                            stiffness = Spring.StiffnessMediumLow,
+                        ),
+                    )).togetherWith(
+                        fadeOut(tween(160)) + scaleOut(targetScale = 0.96f, animationSpec = tween(160)),
+                    )
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                label = "shared-files-state",
+            ) { isEmpty ->
+                if (isEmpty) {
+                    val dropShape = RoundedCornerShape(20.dp)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(dropShape)
+                            .clickable(onClick = onAddFiles),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.CloudUpload,
-                            contentDescription = null,
-                            tint = scheme.primary,
-                            modifier = Modifier.size(30.dp),
-                        )
-                        Text(
-                            text = "Drop files here or click Add Files",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = scheme.onSurface,
-                        )
-                        Text(
-                            text = "Files added here become downloadable in the browser",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = scheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center,
-                        )
-                    }
-                }
-            } else {
-                LazyColumn(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    items(files, key = { it.absolutePath }) { file ->
-                        Surface(
-                            shape = RoundedCornerShape(18.dp),
-                            color = scheme.surfaceContainerHigh,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .animateItem(),
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            drawRoundRect(
+                                color = dashColor,
+                                cornerRadius = CornerRadius(20.dp.toPx(), 20.dp.toPx()),
+                                style = Stroke(
+                                    width = 1.8.dp.toPx(),
+                                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f), 0f),
+                                ),
+                            )
+                        }
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(16.dp),
                         ) {
-                            Row(
+                            Icon(
+                                imageVector = Icons.Rounded.CloudUpload,
+                                contentDescription = null,
+                                tint = scheme.primary,
+                                modifier = Modifier.size(30.dp),
+                            )
+                            Text(
+                                text = "Drop files here or click Add Files",
+                                style = MaterialTheme.typography.titleSmall.scaled(fontScale),
+                                fontWeight = FontWeight.SemiBold,
+                                color = scheme.onSurface,
+                                textAlign = TextAlign.Center,
+                            )
+                            Text(
+                                text = "Files added here become downloadable in the browser",
+                                style = MaterialTheme.typography.bodySmall.scaled(fontScale),
+                                color = scheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(files, key = { it.absolutePath }) { file ->
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = scheme.surfaceContainerHigh,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    .animateItem(
+                                        fadeInSpec = tween(250),
+                                        placementSpec = spring(
+                                            dampingRatio = Spring.DampingRatioLowBouncy,
+                                            stiffness = Spring.StiffnessMediumLow,
+                                        ),
+                                        fadeOutSpec = tween(180),
+                                    ),
                             ) {
-                                FileTypeBadge(
-                                    fileName = file.name,
-                                    containerColor = scheme.primaryContainer,
-                                    iconTint = scheme.onPrimaryContainer,
-                                    size = 40.dp,
-                                    file = file,
-                                )
-                                Column(Modifier.weight(1f)) {
-                                    Text(
-                                        text = file.name,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = scheme.onSurface,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    FileTypeBadge(
+                                        fileName = file.name,
+                                        containerColor = scheme.primaryContainer,
+                                        iconTint = scheme.onPrimaryContainer,
+                                        size = 40.dp,
+                                        file = file,
                                     )
-                                    Text(
-                                        text = DesktopStatsStore.formatBytes(file.length()),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = scheme.onSurfaceVariant,
-                                    )
+                                    Column(Modifier.weight(1f)) {
+                                        AutoFitText(
+                                            text = file.name,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = scheme.onSurface,
+                                            fontScale = fontScale,
+                                            widthBucket = widthBucket,
+                                        )
+                                        Text(
+                                            text = DesktopStatsStore.formatBytes(file.length()),
+                                            style = MaterialTheme.typography.labelSmall.scaled(fontScale),
+                                            color = scheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                    MaterialCancelIconButton(onClick = { onRemoveFile(file) })
                                 }
-                                MaterialCancelIconButton(onClick = { onRemoveFile(file) })
                             }
                         }
                     }
@@ -359,6 +502,8 @@ private fun WebSharedFilesCard(
 @Composable
 private fun WebReceivedFilesCard(
     items: List<WebReceivedItem>,
+    fontScale: Float,
+    widthBucket: Int,
     onOpenFile: (File) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -375,57 +520,75 @@ private fun WebReceivedFilesCard(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(Modifier.fillMaxWidth()) {
-                    Text(
-                        text = "Received from Web (${items.size})",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = scheme.onSurface,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
-                    )
-                    Text(
-                        text = "Browser → PC · Uploaded files & text notes",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = scheme.onSurfaceVariant,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
-                    )
-                }
+            Column(Modifier.fillMaxWidth()) {
+                AutoFitText(
+                    text = "Received from Web (${items.size})",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = scheme.onSurface,
+                    fontScale = fontScale,
+                    widthBucket = widthBucket,
+                )
+                AutoFitText(
+                    text = "Browser → PC · Uploaded files & text notes",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant,
+                    fontScale = fontScale,
+                    widthBucket = widthBucket,
+                )
             }
 
-            if (items.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = "No uploads from browser yet.\nFiles and links sent from the web page will appear here.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = scheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
+            AnimatedContent(
+                targetState = items.isEmpty(),
+                transitionSpec = {
+                    (fadeIn(tween(240)) + scaleIn(
+                        initialScale = 0.96f,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioLowBouncy,
+                            stiffness = Spring.StiffnessMediumLow,
+                        ),
+                    )).togetherWith(
+                        fadeOut(tween(160)) + scaleOut(targetScale = 0.96f, animationSpec = tween(160)),
                     )
-                }
-            } else {
-                LazyColumn(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    items(items, key = { it.id }) { item ->
-                        WebReceivedRow(
-                            item = item,
-                            onOpenFile = onOpenFile,
-                            modifier = Modifier.animateItem(),
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                label = "received-files-state",
+            ) { isEmpty ->
+                if (isEmpty) {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "No uploads from browser yet.\nFiles and links sent from the web page will appear here.",
+                            style = MaterialTheme.typography.bodySmall.scaled(fontScale),
+                            color = scheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
                         )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(items, key = { it.id }) { item ->
+                            WebReceivedRow(
+                                item = item,
+                                fontScale = fontScale,
+                                widthBucket = widthBucket,
+                                onOpenFile = onOpenFile,
+                                modifier = Modifier.animateItem(
+                                    fadeInSpec = tween(260),
+                                    placementSpec = spring(
+                                        dampingRatio = Spring.DampingRatioLowBouncy,
+                                        stiffness = Spring.StiffnessMediumLow,
+                                    ),
+                                    fadeOutSpec = tween(180),
+                                ),
+                            )
+                        }
                     }
                 }
             }
@@ -436,6 +599,8 @@ private fun WebReceivedFilesCard(
 @Composable
 private fun WebReceivedRow(
     item: WebReceivedItem,
+    fontScale: Float,
+    widthBucket: Int,
     onOpenFile: (File) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -499,22 +664,20 @@ private fun WebReceivedRow(
             }
 
             Column(Modifier.weight(1f)) {
-                Text(
+                AutoFitText(
                     text = item.name,
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = scheme.onSurface,
-                    maxLines = 1,
-                    softWrap = false,
-                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
+                    fontScale = fontScale,
+                    widthBucket = widthBucket,
                 )
-                Text(
+                AutoFitText(
                     text = "${DesktopStatsStore.formatBytes(item.size)} · ${item.fromLabel}",
                     style = MaterialTheme.typography.labelSmall,
                     color = scheme.onSurfaceVariant,
-                    maxLines = 1,
-                    softWrap = false,
-                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
+                    fontScale = fontScale,
+                    widthBucket = widthBucket,
                 )
             }
 
@@ -524,24 +687,60 @@ private fun WebReceivedRow(
                     shape = CircleShape,
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                 ) {
-                    Text("Open", style = MaterialTheme.typography.labelMedium)
+                    Text("Open", style = MaterialTheme.typography.labelMedium.scaled(fontScale))
                 }
             } else if (item.noteText != null) {
+                val copyBg by animateColorAsState(
+                    targetValue = if (copied) scheme.primaryContainer else scheme.secondaryContainer,
+                    animationSpec = tween(220),
+                    label = "note-copy-bg",
+                )
+                val copyFg by animateColorAsState(
+                    targetValue = if (copied) scheme.onPrimaryContainer else scheme.onSecondaryContainer,
+                    animationSpec = tween(220),
+                    label = "note-copy-fg",
+                )
                 FilledTonalButton(
                     onClick = {
                         copyTextToClipboard(item.noteText)
                         copied = true
                     },
                     shape = CircleShape,
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = copyBg,
+                        contentColor = copyFg,
+                    ),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    modifier = Modifier.animateContentSize(
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMediumLow,
+                        ),
+                    ),
                 ) {
-                    Icon(
-                        imageVector = if (copied) Icons.Filled.Check else Icons.Rounded.ContentCopy,
-                        contentDescription = null,
-                        modifier = Modifier.size(14.dp),
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text(if (copied) "Copied" else "Copy", style = MaterialTheme.typography.labelMedium)
+                    AnimatedContent(
+                        targetState = copied,
+                        transitionSpec = {
+                            (fadeIn(tween(180)) + scaleIn(initialScale = 0.85f, animationSpec = tween(180)))
+                                .togetherWith(fadeOut(tween(130)) + scaleOut(targetScale = 0.85f, animationSpec = tween(130)))
+                        },
+                        label = "note-copy-content",
+                    ) { isCopied ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = if (isCopied) Icons.Filled.Check else Icons.Rounded.ContentCopy,
+                                contentDescription = null,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = if (isCopied) "Copied" else "Copy",
+                                style = MaterialTheme.typography.labelMedium.scaled(fontScale),
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -554,12 +753,25 @@ private fun WebQrHeaderStatusChips(
     url: String,
     timerText: String,
     copiedUrl: Boolean,
+    fontScale: Float,
+    widthBucket: Int,
     onCopyUrl: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val urlChipBg by animateColorAsState(
+        targetValue = if (copiedUrl) scheme.primaryContainer else scheme.surfaceContainerHigh,
+        animationSpec = tween(240),
+        label = "url-chip-bg",
+    )
+    val urlChipFg by animateColorAsState(
+        targetValue = if (copiedUrl) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+        animationSpec = tween(240),
+        label = "url-chip-fg",
+    )
+
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn(tween(200)) + expandHorizontally(
+        enter = fadeIn(tween(220)) + expandHorizontally(
             animationSpec = spring(
                 dampingRatio = Spring.DampingRatioLowBouncy,
                 stiffness = Spring.StiffnessMediumLow,
@@ -574,33 +786,48 @@ private fun WebQrHeaderStatusChips(
         ) {
             Surface(
                 shape = CircleShape,
-                color = scheme.surfaceContainerHigh,
+                color = urlChipBg,
                 modifier = Modifier
                     .weight(1f, fill = false)
+                    .animateContentSize(
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMediumLow,
+                        ),
+                    )
                     .clip(CircleShape)
                     .clickable(onClick = onCopyUrl),
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Text(
-                        text = if (copiedUrl) "Copied!" else url,
-                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                        color = if (copiedUrl) scheme.primary else scheme.onSurfaceVariant,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier
-                            .weight(1f, fill = false)
-                            .basicMarquee(iterations = Int.MAX_VALUE),
-                    )
-                    Icon(
-                        imageVector = if (copiedUrl) Icons.Filled.Check else Icons.Rounded.ContentCopy,
-                        contentDescription = "Copy URL",
-                        tint = scheme.onSurfaceVariant,
-                        modifier = Modifier.size(14.dp),
-                    )
+                AnimatedContent(
+                    targetState = copiedUrl,
+                    transitionSpec = {
+                        (fadeIn(tween(200)) + slideInVertically(tween(200)) { it / 3 })
+                            .togetherWith(fadeOut(tween(140)) + slideOutVertically(tween(140)) { -it / 3 })
+                    },
+                    label = "url-copy-label",
+                ) { isCopied ->
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        AutoFitText(
+                            text = if (isCopied) "Copied!" else url,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                            fontWeight = if (isCopied) FontWeight.SemiBold else FontWeight.Normal,
+                            color = urlChipFg,
+                            fontScale = fontScale,
+                            widthBucket = widthBucket,
+                            minFontSize = 8.5.sp,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        Icon(
+                            imageVector = if (isCopied) Icons.Filled.Check else Icons.Rounded.ContentCopy,
+                            contentDescription = "Copy URL",
+                            tint = urlChipFg,
+                            modifier = Modifier.size(14.dp),
+                        )
+                    }
                 }
             }
 
@@ -610,7 +837,7 @@ private fun WebQrHeaderStatusChips(
             ) {
                 Text(
                     text = timerText,
-                    style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace),
+                    style = MaterialTheme.typography.labelMedium.scaled(fontScale).copy(fontFamily = FontFamily.Monospace),
                     fontWeight = FontWeight.Bold,
                     color = scheme.onSurface,
                     maxLines = 1,
@@ -623,8 +850,124 @@ private fun WebQrHeaderStatusChips(
 }
 
 @Composable
+private fun WebQrErrorBanner(
+    error: String?,
+    fontScale: Float,
+) {
+    val scheme = MaterialTheme.colorScheme
+    var lastError by remember { mutableStateOf("") }
+    if (!error.isNullOrBlank()) lastError = error
+
+    AnimatedVisibility(
+        visible = !error.isNullOrBlank(),
+        enter = fadeIn(tween(200)) + expandVertically(
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioLowBouncy,
+                stiffness = Spring.StiffnessMediumLow,
+            ),
+        ),
+        exit = fadeOut(tween(150)) + shrinkVertically(tween(180)),
+    ) {
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = scheme.errorContainer,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(
+                text = lastError,
+                style = MaterialTheme.typography.bodySmall.scaled(fontScale),
+                color = scheme.onErrorContainer,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun WebQrPinCard(
+    visible: Boolean,
+    pinCode: String,
+    compactHeight: Boolean,
+    fontScale: Float,
+    widthBucket: Int,
+) {
+    val scheme = MaterialTheme.colorScheme
+    var lastPin by remember { mutableStateOf("") }
+    if (pinCode.isNotBlank()) lastPin = pinCode
+
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(tween(240)) + expandVertically(
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioLowBouncy,
+                stiffness = Spring.StiffnessMediumLow,
+            ),
+        ) + scaleIn(
+            initialScale = 0.94f,
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioLowBouncy,
+                stiffness = Spring.StiffnessMediumLow,
+            ),
+        ),
+        exit = fadeOut(tween(160)) + shrinkVertically(tween(200)) + scaleOut(
+            targetScale = 0.94f,
+            animationSpec = tween(160),
+        ),
+    ) {
+        Surface(
+            shape = RoundedCornerShape(if (compactHeight) 14.dp else 16.dp),
+            color = scheme.secondaryContainer,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(
+                        horizontal = if (compactHeight) 12.dp else 14.dp,
+                        vertical = if (compactHeight) 7.dp else 10.dp,
+                    ),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                AutoFitText(
+                    text = "6-Digit PIN",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = scheme.onSecondaryContainer,
+                    fontScale = fontScale,
+                    widthBucket = widthBucket,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                Spacer(Modifier.width(8.dp))
+                AnimatedContent(
+                    targetState = lastPin.chunked(3).joinToString(" "),
+                    transitionSpec = {
+                        (fadeIn(tween(200)) + slideInVertically(tween(200)) { it / 3 })
+                            .togetherWith(fadeOut(tween(140)) + slideOutVertically(tween(140)) { -it / 3 })
+                    },
+                    label = "pin-code-text",
+                ) { formattedPin ->
+                    Text(
+                        text = formattedPin,
+                        style = MaterialTheme.typography.titleMedium.scaled(fontScale).copy(
+                            fontFamily = FontFamily.Monospace,
+                            letterSpacing = (2f * fontScale).sp,
+                        ),
+                        fontWeight = FontWeight.Bold,
+                        color = scheme.onSecondaryContainer,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun WebQrHeroCard(
     state: WebQrState,
+    fontScale: Float,
+    widthBucket: Int,
     onStartServer: () -> Unit,
     onStopServer: () -> Unit,
     modifier: Modifier = Modifier,
@@ -642,6 +985,22 @@ private fun WebQrHeroCard(
     val mins = state.remainingSeconds / 60
     val secs = state.remainingSeconds % 60
     val timerText = String.format(Locale.US, "%02d:%02d", mins, secs)
+
+    val lockTint by animateColorAsState(
+        targetValue = if (state.config.httpsEnabled) ExpressiveOnGreen else scheme.onSurfaceVariant,
+        animationSpec = tween(250),
+        label = "https-lock-tint",
+    )
+    val serverBtnBg by animateColorAsState(
+        targetValue = if (state.running) scheme.errorContainer else scheme.primary,
+        animationSpec = tween(240),
+        label = "server-btn-bg",
+    )
+    val serverBtnFg by animateColorAsState(
+        targetValue = if (state.running) scheme.onErrorContainer else scheme.onPrimary,
+        animationSpec = tween(240),
+        label = "server-btn-fg",
+    )
 
     Surface(
         modifier = modifier,
@@ -661,7 +1020,7 @@ private fun WebQrHeroCard(
             ) {
                 Text(
                     text = "Web QR",
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleMedium.scaled(fontScale),
                     fontWeight = FontWeight.Bold,
                     color = scheme.onSurface,
                     maxLines = 1,
@@ -677,6 +1036,8 @@ private fun WebQrHeroCard(
                         url = state.url,
                         timerText = timerText,
                         copiedUrl = copiedUrl,
+                        fontScale = fontScale,
+                        widthBucket = widthBucket,
                         onCopyUrl = {
                             copyTextToClipboard(state.url)
                             copiedUrl = true
@@ -685,20 +1046,7 @@ private fun WebQrHeroCard(
                 }
             }
 
-            state.error?.let { err ->
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = scheme.errorContainer,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(
-                        text = err,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = scheme.onErrorContainer,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    )
-                }
-            }
+            WebQrErrorBanner(error = state.error, fontScale = fontScale)
 
             BoxWithConstraints(
                 modifier = Modifier
@@ -709,6 +1057,7 @@ private fun WebQrHeroCard(
                 val qrSize = minOf(maxHeight, maxWidth * 0.56f).coerceIn(112.dp, 320.dp)
                 val compactHeight = maxHeight < 210.dp
                 val showPin = state.config.pinEnabled && state.pinCode.isNotBlank()
+                val qrTarget = if (state.running && state.url.isNotBlank()) state.url else null
 
                 Row(
                     modifier = Modifier.fillMaxSize(),
@@ -726,18 +1075,42 @@ private fun WebQrHeroCard(
                                 .padding(if (compactHeight) 10.dp else 14.dp),
                             contentAlignment = Alignment.Center,
                         ) {
-                            if (state.running && state.url.isNotBlank()) {
-                                QrCodeCanvas(
-                                    content = state.url,
-                                    modifier = Modifier.fillMaxSize(),
-                                )
-                            } else {
-                                Text(
-                                    text = "Server Stopped",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = Color.DarkGray,
-                                    textAlign = TextAlign.Center,
-                                )
+                            AnimatedContent(
+                                targetState = qrTarget,
+                                transitionSpec = {
+                                    (fadeIn(tween(260)) + scaleIn(
+                                        initialScale = 0.92f,
+                                        animationSpec = spring(
+                                            dampingRatio = Spring.DampingRatioLowBouncy,
+                                            stiffness = Spring.StiffnessMediumLow,
+                                        ),
+                                    )).togetherWith(
+                                        fadeOut(tween(170)) + scaleOut(
+                                            targetScale = 0.92f,
+                                            animationSpec = tween(170),
+                                        ),
+                                    )
+                                },
+                                label = "qr-canvas-transition",
+                            ) { activeUrl ->
+                                if (activeUrl != null) {
+                                    QrCodeCanvas(
+                                        content = activeUrl,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                } else {
+                                    Box(
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = "Server Stopped",
+                                            style = MaterialTheme.typography.labelMedium.scaled(fontScale),
+                                            color = Color.DarkGray,
+                                            textAlign = TextAlign.Center,
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -756,7 +1129,13 @@ private fun WebQrHeroCard(
                             color = scheme.surfaceContainerHigh,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .weight(1f, fill = false),
+                                .weight(1f, fill = false)
+                                .animateContentSize(
+                                    animationSpec = spring(
+                                        dampingRatio = Spring.DampingRatioNoBouncy,
+                                        stiffness = Spring.StiffnessMediumLow,
+                                    ),
+                                ),
                         ) {
                             Column(
                                 modifier = Modifier.padding(
@@ -772,132 +1151,133 @@ private fun WebQrHeroCard(
                                     Icon(
                                         imageVector = Icons.Filled.Lock,
                                         contentDescription = null,
-                                        tint = if (state.config.httpsEnabled) ExpressiveOnGreen else scheme.onSurfaceVariant,
+                                        tint = lockTint,
                                         modifier = Modifier.size(16.dp),
                                     )
-                                    Text(
-                                        text = if (state.config.httpsEnabled) "HTTPS Encrypted" else "Local HTTP",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = scheme.onSurface,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
-                                    )
-                                }
-                                if (state.config.httpsEnabled && !state.sha256Fingerprint.isNullOrBlank()) {
-                                    Text(
-                                        text = "SHA-256 Fingerprint:",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = scheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                    )
-                                    if (compactHeight && showPin) {
-                                        Text(
-                                            text = state.sha256Fingerprint,
-                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                fontFamily = FontFamily.Monospace,
-                                            ),
-                                            color = scheme.primary,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .basicMarquee(iterations = Int.MAX_VALUE),
-                                        )
-                                    } else {
-                                        Text(
-                                            text = state.sha256Fingerprint,
-                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                fontFamily = FontFamily.Monospace,
-                                                lineHeight = 15.sp,
-                                            ),
-                                            color = scheme.primary,
-                                            maxLines = if (compactHeight) 2 else 3,
-                                            overflow = TextOverflow.Ellipsis,
+                                    AnimatedContent(
+                                        targetState = state.config.httpsEnabled,
+                                        transitionSpec = {
+                                            (fadeIn(tween(220)) + slideInVertically(tween(220)) { it / 3 })
+                                                .togetherWith(fadeOut(tween(150)) + slideOutVertically(tween(150)) { -it / 3 })
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                        label = "https-title-transition",
+                                    ) { isHttps ->
+                                        AutoFitText(
+                                            text = if (isHttps) "HTTPS Encrypted" else "Local HTTP",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = scheme.onSurface,
+                                            fontScale = fontScale,
+                                            widthBucket = widthBucket,
                                         )
                                     }
-                                } else {
-                                    Text(
-                                        text = "Scan the QR code with any phone or browser on the same Wi-Fi to share files.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = scheme.onSurfaceVariant,
-                                        maxLines = if (compactHeight && showPin) 2 else 4,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
+                                }
+
+                                AnimatedContent(
+                                    targetState = Triple(
+                                        state.config.httpsEnabled,
+                                        state.sha256Fingerprint,
+                                        compactHeight && showPin,
+                                    ),
+                                    transitionSpec = {
+                                        (fadeIn(tween(240)) + slideInVertically(tween(240)) { it / 5 })
+                                            .togetherWith(fadeOut(tween(160)))
+                                    },
+                                    label = "https-body-transition",
+                                ) { (isHttps, fingerprint, isCompactWithPin) ->
+                                    Column(
+                                        verticalArrangement = Arrangement.spacedBy(if (compactHeight) 2.dp else 4.dp),
+                                    ) {
+                                        if (isHttps && !fingerprint.isNullOrBlank()) {
+                                            Text(
+                                                text = "SHA-256 Fingerprint:",
+                                                style = MaterialTheme.typography.labelSmall.scaled(fontScale),
+                                                color = scheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                            )
+                                            if (isCompactWithPin) {
+                                                AutoFitText(
+                                                    text = fingerprint,
+                                                    style = MaterialTheme.typography.labelSmall.copy(
+                                                        fontFamily = FontFamily.Monospace,
+                                                    ),
+                                                    color = scheme.primary,
+                                                    fontScale = fontScale,
+                                                    widthBucket = widthBucket,
+                                                    minFontSize = 8.sp,
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                )
+                                            } else {
+                                                Text(
+                                                    text = fingerprint,
+                                                    style = MaterialTheme.typography.labelSmall.scaled(fontScale).copy(
+                                                        fontFamily = FontFamily.Monospace,
+                                                        lineHeight = (15f * fontScale).sp,
+                                                    ),
+                                                    color = scheme.primary,
+                                                    maxLines = if (compactHeight) 2 else 3,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        } else {
+                                            Text(
+                                                text = "Scan the QR code with any phone or browser on the same Wi-Fi to share files.",
+                                                style = MaterialTheme.typography.bodySmall.scaled(fontScale),
+                                                color = scheme.onSurfaceVariant,
+                                                maxLines = if (isCompactWithPin) 2 else 4,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
 
-                        if (showPin) {
-                            Surface(
-                                shape = RoundedCornerShape(if (compactHeight) 14.dp else 16.dp),
-                                color = scheme.secondaryContainer,
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(
-                                            horizontal = if (compactHeight) 12.dp else 14.dp,
-                                            vertical = if (compactHeight) 7.dp else 10.dp,
-                                        ),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                ) {
-                                    Text(
-                                        text = "6-Digit PIN",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = scheme.onSecondaryContainer,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        modifier = Modifier
-                                            .weight(1f, fill = false)
-                                            .basicMarquee(iterations = Int.MAX_VALUE),
-                                    )
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        text = state.pinCode.chunked(3).joinToString(" "),
-                                        style = MaterialTheme.typography.titleMedium.copy(
-                                            fontFamily = FontFamily.Monospace,
-                                            letterSpacing = 2.sp,
-                                        ),
-                                        fontWeight = FontWeight.Bold,
-                                        color = scheme.onSecondaryContainer,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                    )
-                                }
-                            }
-                        }
+                        WebQrPinCard(
+                            visible = showPin,
+                            pinCode = state.pinCode,
+                            compactHeight = compactHeight,
+                            fontScale = fontScale,
+                            widthBucket = widthBucket,
+                        )
                     }
                 }
             }
 
-            if (state.running) {
-                Button(
-                    onClick = onStopServer,
-                    shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = scheme.errorContainer,
-                        contentColor = scheme.onErrorContainer,
-                    ),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Stop Server", fontWeight = FontWeight.SemiBold)
-                }
-            } else {
-                Button(
-                    onClick = onStartServer,
-                    shape = CircleShape,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Start Server", fontWeight = FontWeight.SemiBold)
+            Button(
+                onClick = if (state.running) onStopServer else onStartServer,
+                shape = CircleShape,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = serverBtnBg,
+                    contentColor = serverBtnFg,
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                AnimatedContent(
+                    targetState = state.running,
+                    transitionSpec = {
+                        (fadeIn(tween(200)) + slideInVertically(tween(200)) { it / 3 })
+                            .togetherWith(fadeOut(tween(140)) + slideOutVertically(tween(140)) { -it / 3 })
+                    },
+                    label = "server-btn-content",
+                ) { running ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = if (running) Icons.Filled.Close else Icons.Filled.PlayArrow,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = if (running) "Stop Server" else "Start Server",
+                            style = MaterialTheme.typography.labelLarge.scaled(fontScale),
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
                 }
             }
         }
@@ -981,6 +1361,8 @@ private fun QrCodeCanvas(
 @Composable
 private fun WebQrSettingsCard(
     config: WebQrConfig,
+    fontScale: Float,
+    widthBucket: Int,
     onUpdateConfig: ((WebQrConfig) -> WebQrConfig) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -996,46 +1378,55 @@ private fun WebQrSettingsCard(
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Text(
+            AutoFitText(
                 text = "Web QR Settings",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
                 color = scheme.onSurface,
-                maxLines = 1,
-                softWrap = false,
+                fontScale = fontScale,
+                widthBucket = widthBucket,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 2.dp)
-                    .basicMarquee(iterations = Int.MAX_VALUE),
+                    .padding(bottom = 2.dp),
             )
             WebCompactToggle(
                 title = "Require approval",
                 subtitle = "Files stay hidden until you accept",
                 checked = config.requireApproval,
+                fontScale = fontScale,
+                widthBucket = widthBucket,
                 onToggle = { onUpdateConfig { it.copy(requireApproval = !it.requireApproval) } },
             )
             WebCompactToggle(
                 title = "Allow browser uploads",
                 subtitle = "Save browser files & notes to PC",
                 checked = config.allowUploads,
+                fontScale = fontScale,
+                widthBucket = widthBucket,
                 onToggle = { onUpdateConfig { it.copy(allowUploads = !it.allowUploads) } },
             )
             WebCompactToggle(
                 title = "PIN protection",
                 subtitle = "6-digit code for shared Wi-Fi",
                 checked = config.pinEnabled,
+                fontScale = fontScale,
+                widthBucket = widthBucket,
                 onToggle = { onUpdateConfig { it.copy(pinEnabled = !it.pinEnabled) } },
             )
             WebCompactToggle(
                 title = "One-time share",
                 subtitle = "Auto-stop server after first download",
                 checked = config.oneTimeShare,
+                fontScale = fontScale,
+                widthBucket = widthBucket,
                 onToggle = { onUpdateConfig { it.copy(oneTimeShare = !it.oneTimeShare) } },
             )
             WebCompactToggle(
                 title = "HTTPS encryption",
                 subtitle = "Encrypts local Wi-Fi traffic with TLS",
                 checked = config.httpsEnabled,
+                fontScale = fontScale,
+                widthBucket = widthBucket,
                 onToggle = { onUpdateConfig { it.copy(httpsEnabled = !it.httpsEnabled) } },
             )
         }
@@ -1047,6 +1438,8 @@ private fun WebCompactToggle(
     title: String,
     subtitle: String,
     checked: Boolean,
+    fontScale: Float,
+    widthBucket: Int,
     onToggle: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -1060,26 +1453,22 @@ private fun WebCompactToggle(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Column(Modifier.weight(1f)) {
-            Text(
+            AutoFitText(
                 text = title,
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold,
                 color = scheme.onSurface,
-                maxLines = 1,
-                softWrap = false,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .basicMarquee(iterations = Int.MAX_VALUE),
+                fontScale = fontScale,
+                widthBucket = widthBucket,
+                modifier = Modifier.fillMaxWidth(),
             )
-            Text(
+            AutoFitText(
                 text = subtitle,
                 style = MaterialTheme.typography.labelSmall,
                 color = scheme.onSurfaceVariant,
-                maxLines = 1,
-                softWrap = false,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .basicMarquee(iterations = Int.MAX_VALUE),
+                fontScale = fontScale,
+                widthBucket = widthBucket,
+                modifier = Modifier.fillMaxWidth(),
             )
         }
         Switch(
@@ -1099,6 +1488,8 @@ private fun WebCompactToggle(
 @Composable
 private fun WebQrAccessRequestsCard(
     clients: List<WebAccessClient>,
+    fontScale: Float,
+    widthBucket: Int,
     onApprove: (String) -> Unit,
     onDeny: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -1117,45 +1508,68 @@ private fun WebQrAccessRequestsCard(
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text(
+            AutoFitText(
                 text = "Access Requests ($pendingCount)",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
                 color = scheme.onSurface,
-                maxLines = 1,
-                softWrap = false,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .basicMarquee(iterations = Int.MAX_VALUE),
+                fontScale = fontScale,
+                widthBucket = widthBucket,
+                modifier = Modifier.fillMaxWidth(),
             )
 
-            if (clients.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = "Browsers opening the link will appear here.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = scheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
+            AnimatedContent(
+                targetState = clients.isEmpty(),
+                transitionSpec = {
+                    (fadeIn(tween(240)) + scaleIn(
+                        initialScale = 0.96f,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioLowBouncy,
+                            stiffness = Spring.StiffnessMediumLow,
+                        ),
+                    )).togetherWith(
+                        fadeOut(tween(160)) + scaleOut(targetScale = 0.96f, animationSpec = tween(160)),
                     )
-                }
-            } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    items(clients, key = { it.id }) { client ->
-                        WebAccessClientRow(
-                            client = client,
-                            onApprove = { onApprove(client.id) },
-                            onDeny = { onDeny(client.id) },
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                label = "access-requests-state",
+            ) { isEmpty ->
+                if (isEmpty) {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "Browsers opening the link will appear here.",
+                            style = MaterialTheme.typography.bodySmall.scaled(fontScale),
+                            color = scheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
                         )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(clients, key = { it.id }) { client ->
+                            WebAccessClientRow(
+                                client = client,
+                                fontScale = fontScale,
+                                widthBucket = widthBucket,
+                                onApprove = { onApprove(client.id) },
+                                onDeny = { onDeny(client.id) },
+                                modifier = Modifier.animateItem(
+                                    fadeInSpec = tween(260),
+                                    placementSpec = spring(
+                                        dampingRatio = Spring.DampingRatioLowBouncy,
+                                        stiffness = Spring.StiffnessMediumLow,
+                                    ),
+                                    fadeOutSpec = tween(180),
+                                ),
+                            )
+                        }
                     }
                 }
             }
@@ -1164,10 +1578,47 @@ private fun WebQrAccessRequestsCard(
 }
 
 @Composable
+private fun WebAccessActionButton(
+    visible: Boolean,
+    icon: ImageVector,
+    contentDescription: String,
+    containerColor: Color,
+    contentColor: Color,
+    onClick: () -> Unit,
+) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(tween(200)) + scaleIn(initialScale = 0.75f, animationSpec = tween(200)) + expandHorizontally(),
+        exit = fadeOut(tween(150)) + scaleOut(targetScale = 0.75f, animationSpec = tween(150)) + shrinkHorizontally(),
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = containerColor,
+            modifier = Modifier
+                .size(32.dp)
+                .clip(CircleShape)
+                .clickable(onClick = onClick),
+        ) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = contentDescription,
+                    tint = contentColor,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun WebAccessClientRow(
     client: WebAccessClient,
+    fontScale: Float,
+    widthBucket: Int,
     onApprove: () -> Unit,
     onDeny: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
     val statusLabel = when (client.status) {
@@ -1175,16 +1626,20 @@ private fun WebAccessClientRow(
         WebAccessStatus.Approved -> "Approved"
         WebAccessStatus.Denied -> "Denied"
     }
-    val statusColor = when (client.status) {
-        WebAccessStatus.Pending -> scheme.primary
-        WebAccessStatus.Approved -> ExpressiveOnGreen
-        WebAccessStatus.Denied -> scheme.error
-    }
+    val statusColor by animateColorAsState(
+        targetValue = when (client.status) {
+            WebAccessStatus.Pending -> scheme.primary
+            WebAccessStatus.Approved -> ExpressiveOnGreen
+            WebAccessStatus.Denied -> scheme.error
+        },
+        animationSpec = tween(220),
+        label = "access-status-color",
+    )
 
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = scheme.surfaceContainerHigh,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
     ) {
         Row(
             modifier = Modifier
@@ -1194,68 +1649,50 @@ private fun WebAccessClientRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Column(Modifier.weight(1f)) {
-                Text(
+                AutoFitText(
                     text = client.label,
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
                     color = scheme.onSurface,
-                    maxLines = 1,
-                    softWrap = false,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .basicMarquee(iterations = Int.MAX_VALUE),
+                    fontScale = fontScale,
+                    widthBucket = widthBucket,
+                    modifier = Modifier.fillMaxWidth(),
                 )
-                Text(
-                    text = "${client.ip} · $statusLabel",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = statusColor,
-                    maxLines = 1,
-                    softWrap = false,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .basicMarquee(iterations = Int.MAX_VALUE),
-                )
-            }
-
-            if (client.status != WebAccessStatus.Approved) {
-                Surface(
-                    shape = CircleShape,
-                    color = scheme.primaryContainer,
-                    modifier = Modifier
-                        .size(32.dp)
-                        .clip(CircleShape)
-                        .clickable(onClick = onApprove),
-                ) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Filled.Check,
-                            contentDescription = "Approve",
-                            tint = scheme.onPrimaryContainer,
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
+                AnimatedContent(
+                    targetState = "${client.ip} · $statusLabel",
+                    transitionSpec = {
+                        fadeIn(tween(200)).togetherWith(fadeOut(tween(140)))
+                    },
+                    label = "access-status-text",
+                ) { subtitle ->
+                    AutoFitText(
+                        text = subtitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = statusColor,
+                        fontScale = fontScale,
+                        widthBucket = widthBucket,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
             }
 
-            if (client.status != WebAccessStatus.Denied) {
-                Surface(
-                    shape = CircleShape,
-                    color = scheme.errorContainer,
-                    modifier = Modifier
-                        .size(32.dp)
-                        .clip(CircleShape)
-                        .clickable(onClick = onDeny),
-                ) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Filled.Close,
-                            contentDescription = "Deny",
-                            tint = scheme.onErrorContainer,
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
-                }
-            }
+            WebAccessActionButton(
+                visible = client.status != WebAccessStatus.Approved,
+                icon = Icons.Filled.Check,
+                contentDescription = "Approve",
+                containerColor = scheme.primaryContainer,
+                contentColor = scheme.onPrimaryContainer,
+                onClick = onApprove,
+            )
+
+            WebAccessActionButton(
+                visible = client.status != WebAccessStatus.Denied,
+                icon = Icons.Filled.Close,
+                contentDescription = "Deny",
+                containerColor = scheme.errorContainer,
+                contentColor = scheme.onErrorContainer,
+                onClick = onDeny,
+            )
         }
     }
 }
