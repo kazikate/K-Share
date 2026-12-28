@@ -33,7 +33,9 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -43,6 +45,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.unit.dp
 import com.kshare.desktop.net.DesktopEngine
 import com.kshare.desktop.net.DesktopListenEndpoint
@@ -145,6 +148,7 @@ fun KShareLiveDesktopApp(
     webServer: DesktopWebServer,
     externalDroppedFiles: List<File>,
     onConsumeExternalDrop: () -> Unit,
+    onRegisterKeyHandler: (((Key) -> Boolean)?) -> Unit = {},
 ) {
     val settingsState by settings.state.collectAsState()
     val statsSnapshot by statsStore.snapshot.collectAsState()
@@ -158,6 +162,70 @@ fun KShareLiveDesktopApp(
     var selectedFiles by remember { mutableStateOf<List<File>>(emptyList()) }
     var selectedPeerId by remember { mutableStateOf<String?>(null) }
     var scanningOverlay by remember { mutableStateOf(false) }
+
+    SideEffect {
+        onRegisterKeyHandler { key ->
+            when {
+                shareState.incoming != null -> when (key) {
+                    Key.Enter, Key.NumPadEnter -> {
+                        engine.accept()
+                        true
+                    }
+                    Key.Escape -> {
+                        engine.decline()
+                        true
+                    }
+                    else -> false
+                }
+
+                showWebQr -> false
+
+                selectedTab == DesktopTab.Send -> when (shareState.stage) {
+                    ShareStage.Connecting -> if (key == Key.Escape) {
+                        engine.cancelTransfer()
+                        true
+                    } else {
+                        false
+                    }
+
+                    ShareStage.Done -> if (key == Key.Enter || key == Key.NumPadEnter || key == Key.Escape) {
+                        selectedFiles = emptyList()
+                        engine.startDiscovery()
+                        true
+                    } else {
+                        false
+                    }
+
+                    ShareStage.Idle, ShareStage.Discovering -> when {
+                        scanningOverlay && key == Key.Escape -> {
+                            scanningOverlay = false
+                            true
+                        }
+                        !scanningOverlay && selectedFiles.isNotEmpty() && (key == Key.Enter || key == Key.NumPadEnter) -> {
+                            val target = shareState.peers.firstOrNull { it.deviceId == selectedPeerId }
+                                ?: shareState.peers.firstOrNull()
+                            if (target != null) {
+                                selectedPeerId = target.deviceId
+                                engine.sendTo(target.deviceId, selectedFiles)
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                        else -> false
+                    }
+
+                    else -> false
+                }
+
+                else -> false
+            }
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { onRegisterKeyHandler(null) }
+    }
 
     LaunchedEffect(externalDroppedFiles, showWebQr) {
         if (externalDroppedFiles.isNotEmpty()) {
