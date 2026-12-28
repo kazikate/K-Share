@@ -77,6 +77,7 @@ import androidx.compose.ui.unit.dp
 import com.kshare.desktop.Cookie9SidedShape
 import com.kshare.desktop.DesktopSettingsTab
 import com.kshare.desktop.KShareLogoGlyph
+import com.kshare.desktop.dt
 import com.kshare.desktop.net.DesktopSettingsState
 import java.net.HttpURLConnection
 import java.net.URL
@@ -87,6 +88,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private enum class SegmentPos { Single, Top, Middle, Bottom }
+
+private sealed interface UpdateCheckState {
+    data object Idle : UpdateCheckState
+    data object Checking : UpdateCheckState
+    data object Failed : UpdateCheckState
+    data class UpToDate(val latest: String) : UpdateCheckState
+    data class Available(val latest: String) : UpdateCheckState
+}
 
 private val APP_VERSION: String by lazy {
     val raw = runCatching {
@@ -115,6 +124,7 @@ internal fun SettingsScreen(
     settingsState: DesktopSettingsState,
     badgeSpin: Float,
     onThemeModeChange: (Int) -> Unit,
+    onLanguageModeChange: (Int) -> Unit,
     onAmoledBlackChange: (Boolean) -> Unit,
     onParallelChange: (Boolean) -> Unit,
     onMinimizeToTrayChange: (Boolean) -> Unit,
@@ -133,8 +143,31 @@ internal fun SettingsScreen(
     var nameDraft by remember(settingsState.deviceName) { mutableStateOf(settingsState.deviceName) }
 
     var showLicensesDialog by remember { mutableStateOf(false) }
-    var updateStatus by remember { mutableStateOf("Current version: $APP_VERSION · Click to check GitHub Releases") }
-    var checkingUpdate by remember { mutableStateOf(false) }
+    var updateState by remember { mutableStateOf<UpdateCheckState>(UpdateCheckState.Idle) }
+    val checkingUpdate = updateState is UpdateCheckState.Checking
+
+    val updateStatus = when (val st = updateState) {
+        UpdateCheckState.Idle -> dt(
+            "Mevcut sürüm: $APP_VERSION · GitHub Sürümlerini kontrol etmek için tıkla",
+            "Current version: $APP_VERSION · Click to check GitHub Releases",
+        )
+        UpdateCheckState.Checking -> dt(
+            "GitHub Sürümlerine bağlanılıyor…",
+            "Contacting GitHub Releases…",
+        )
+        UpdateCheckState.Failed -> dt(
+            "GitHub'a ulaşılamadı · Sürümler sayfası açılıyor…",
+            "Could not reach GitHub · Opening Releases page…",
+        )
+        is UpdateCheckState.UpToDate -> dt(
+            "Güncelsin ($APP_VERSION · en son: ${st.latest})",
+            "You are up to date ($APP_VERSION · latest: ${st.latest})",
+        )
+        is UpdateCheckState.Available -> dt(
+            "Yeni sürüm mevcut: ${st.latest} · Sürümler açılıyor…",
+            "New release available: ${st.latest} · Opening Releases…",
+        )
+    }
 
     Row(
         modifier = Modifier.fillMaxSize(),
@@ -154,7 +187,7 @@ internal fun SettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
-                    text = "Settings",
+                    text = dt("Ayarlar", "Settings"),
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     color = scheme.onSurface,
@@ -208,22 +241,67 @@ internal fun SettingsScreen(
                                 verticalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
                                 Text(
-                                    text = "Theme",
+                                    text = dt("Tema", "Theme"),
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.SemiBold,
                                     color = scheme.onSurface,
                                 )
-                                DesktopExpressiveThemePicker(
-                                    labels = listOf("System", "Light", "Dark"),
+                                DesktopExpressiveSegmentedPicker(
+                                    labels = listOf(
+                                        dt("Sistem", "System"),
+                                        dt("Açık", "Light"),
+                                        dt("Koyu", "Dark"),
+                                    ),
                                     selectedIndex = settingsState.themeMode,
                                     onSelect = onThemeModeChange,
                                 )
                             }
                         }
+
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = scheme.surfaceContainerLow,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = dt("Dil", "Language"),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = scheme.onSurface,
+                                    )
+                                    Text(
+                                        text = dt(
+                                            "Sistem seçeneği bilgisayarın dilini otomatik algılar",
+                                            "System automatically follows your OS language",
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = scheme.onSurfaceVariant,
+                                    )
+                                }
+                                DesktopExpressiveSegmentedPicker(
+                                    labels = listOf(
+                                        dt("Sistem", "System"),
+                                        "Türkçe",
+                                        "English",
+                                    ),
+                                    selectedIndex = settingsState.languageMode,
+                                    onSelect = onLanguageModeChange,
+                                )
+                            }
+                        }
+
                         DesktopStackToggleRow(
                             pos = SegmentPos.Bottom,
-                            title = "AMOLED Black",
-                            subtitle = "Use pure black background in dark theme",
+                            title = dt("AMOLED Siyah", "AMOLED Black"),
+                            subtitle = dt(
+                                "Koyu temada saf siyah arka plan kullan",
+                                "Use pure black background in dark theme",
+                            ),
                             checked = settingsState.amoledBlack,
                             onToggle = { onAmoledBlackChange(!settingsState.amoledBlack) },
                         )
@@ -232,28 +310,37 @@ internal fun SettingsScreen(
                     DesktopSettingsTab.Transfer -> {
                         DesktopStackToggleRow(
                             pos = SegmentPos.Top,
-                            title = "Parallel LAN transfers",
-                            subtitle = "Maximum Wi-Fi / Ethernet speed with 3 TCP streams",
+                            title = dt("Paralel LAN aktarımları", "Parallel LAN transfers"),
+                            subtitle = dt(
+                                "3 TCP akışıyla maksimum Wi-Fi / Ethernet hızı",
+                                "Maximum Wi-Fi / Ethernet speed with 3 TCP streams",
+                            ),
                             checked = settingsState.parallelEnabled,
                             onToggle = { onParallelChange(!settingsState.parallelEnabled) },
                         )
                         DesktopStackToggleRow(
                             pos = SegmentPos.Middle,
-                            title = "Keep running in System Tray",
-                            subtitle = "Stay discoverable on LAN when the window is closed",
+                            title = dt("Sistem Tepsisinde çalışmaya devam et", "Keep running in System Tray"),
+                            subtitle = dt(
+                                "Pencere kapatıldığında yerel ağda görünür kal",
+                                "Stay discoverable on LAN when the window is closed",
+                            ),
                             checked = settingsState.minimizeToTray,
                             onToggle = { onMinimizeToTrayChange(!settingsState.minimizeToTray) },
                         )
                         DesktopStackToggleRow(
                             pos = SegmentPos.Middle,
-                            title = "Transfer Statistics",
-                            subtitle = "Track data volume, speed & success rate",
+                            title = dt("Aktarım İstatistikleri", "Transfer Statistics"),
+                            subtitle = dt(
+                                "Veri hacmini, hızı ve başarı oranını kaydet",
+                                "Track data volume, speed & success rate",
+                            ),
                             checked = settingsState.statsEnabled,
                             onToggle = { onStatsEnabledChange(!settingsState.statsEnabled) },
                         )
                         DesktopStackActionRow(
                             pos = SegmentPos.Bottom,
-                            title = "Download Folder",
+                            title = dt("İndirme Klasörü", "Download Folder"),
                             subtitle = settingsState.downloadDir.absolutePath,
                             icon = Icons.Rounded.FolderOpen,
                             onClick = onPickDownloadFolder,
@@ -263,8 +350,11 @@ internal fun SettingsScreen(
                     DesktopSettingsTab.Security -> {
                         DesktopStackToggleRow(
                             pos = SegmentPos.Top,
-                            title = "Auto-accept incoming transfers",
-                            subtitle = "Accept files from paired devices without asking",
+                            title = dt("Gelen aktarımları otomatik kabul et", "Auto-accept incoming transfers"),
+                            subtitle = dt(
+                                "Eşleşmiş cihazlardan gelen dosyaları sormadan kabul et",
+                                "Accept files from paired devices without asking",
+                            ),
                             checked = settingsState.autoAccept,
                             onToggle = { onAutoAcceptChange(!settingsState.autoAccept) },
                         )
@@ -278,14 +368,14 @@ internal fun SettingsScreen(
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 Text(
-                                    text = "Trusted Devices",
+                                    text = dt("Güvenilen Cihazlar", "Trusted Devices"),
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.SemiBold,
                                     color = scheme.onSurface,
                                 )
                                 if (settingsState.trustedPeers.isEmpty()) {
                                     Text(
-                                        text = "No trusted devices yet.",
+                                        text = dt("Henüz güvenilen cihaz yok.", "No trusted devices yet."),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = scheme.onSurfaceVariant,
                                     )
@@ -312,7 +402,7 @@ internal fun SettingsScreen(
                                             ) {
                                                 Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
                                                 Spacer(Modifier.width(6.dp))
-                                                Text("Remove")
+                                                Text(dt("Kaldır", "Remove"))
                                             }
                                         }
                                     }
@@ -324,7 +414,7 @@ internal fun SettingsScreen(
                     DesktopSettingsTab.Identity -> {
                         DesktopStackActionRow(
                             pos = if (editingName) SegmentPos.Top else SegmentPos.Single,
-                            title = "Device Name",
+                            title = dt("Cihaz Adı", "Device Name"),
                             subtitle = settingsState.deviceName,
                             icon = Icons.Filled.Edit,
                             onClick = {
@@ -346,7 +436,7 @@ internal fun SettingsScreen(
                                         value = nameDraft,
                                         onValueChange = { nameDraft = it.take(32) },
                                         singleLine = true,
-                                        label = { Text("Visible name on LAN") },
+                                        label = { Text(dt("Yerel ağda görünen ad", "Visible name on LAN")) },
                                         shape = RoundedCornerShape(18.dp),
                                         modifier = Modifier.fillMaxWidth(),
                                     )
@@ -360,13 +450,13 @@ internal fun SettingsScreen(
                                         ) {
                                             Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                                             Spacer(Modifier.width(6.dp))
-                                            Text("Reset")
+                                            Text(dt("Sıfırla", "Reset"))
                                         }
                                         FilledTonalButton(
                                             onClick = { editingName = false },
                                             shape = CircleShape,
                                         ) {
-                                            Text("Cancel")
+                                            Text(dt("İptal", "Cancel"))
                                         }
                                         Button(
                                             onClick = {
@@ -377,7 +467,7 @@ internal fun SettingsScreen(
                                         ) {
                                             Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp))
                                             Spacer(Modifier.width(6.dp))
-                                            Text("Save")
+                                            Text(dt("Kaydet", "Save"))
                                         }
                                     }
                                 }
@@ -392,30 +482,35 @@ internal fun SettingsScreen(
 
                         DesktopStackToggleRow(
                             pos = SegmentPos.Top,
-                            title = "Automatic Update Checks",
-                            subtitle = "Check once a day for new K-Share Desktop releases",
+                            title = dt("Otomatik Güncelleme Kontrolü", "Automatic Update Checks"),
+                            subtitle = dt(
+                                "Yeni K-Share Masaüstü sürümleri için günde bir kez kontrol et",
+                                "Check once a day for new K-Share Desktop releases",
+                            ),
                             checked = settingsState.autoUpdate,
                             onToggle = { onAutoUpdateChange(!settingsState.autoUpdate) },
                         )
                         DesktopStackActionRow(
                             pos = SegmentPos.Bottom,
-                            title = if (checkingUpdate) "Checking for Updates…" else "Check for Updates",
+                            title = if (checkingUpdate) {
+                                dt("Güncellemeler Kontrol Ediliyor…", "Checking for Updates…")
+                            } else {
+                                dt("Güncellemeleri Kontrol Et", "Check for Updates")
+                            },
                             subtitle = updateStatus,
                             icon = Icons.Rounded.SystemUpdate,
                             onClick = {
                                 if (!checkingUpdate) {
-                                    checkingUpdate = true
-                                    updateStatus = "Contacting GitHub Releases…"
+                                    updateState = UpdateCheckState.Checking
                                     scope.launch {
                                         val latestTag = fetchLatestReleaseTag()
-                                        checkingUpdate = false
                                         if (latestTag == null) {
-                                            updateStatus = "Could not reach GitHub · Opening Releases page…"
+                                            updateState = UpdateCheckState.Failed
                                             DesktopOsActions.openUrl(GITHUB_RELEASES_URL)
                                         } else if (!isNewerRelease(latestTag, APP_VERSION)) {
-                                            updateStatus = "You are up to date ($APP_VERSION · latest: $latestTag)"
+                                            updateState = UpdateCheckState.UpToDate(latestTag)
                                         } else {
-                                            updateStatus = "New release available: $latestTag · Opening Releases…"
+                                            updateState = UpdateCheckState.Available(latestTag)
                                             DesktopOsActions.openUrl(GITHUB_RELEASES_URL)
                                         }
                                     }
@@ -427,29 +522,35 @@ internal fun SettingsScreen(
 
                         DesktopStackActionRow(
                             pos = SegmentPos.Top,
-                            title = "Developer",
+                            title = dt("Geliştirici", "Developer"),
                             subtitle = "kazikate · github.com/kazikate",
                             icon = Icons.Rounded.Person,
                             onClick = { DesktopOsActions.openUrl(GITHUB_DEV_URL) },
                         )
                         DesktopStackActionRow(
                             pos = SegmentPos.Middle,
-                            title = "Source Code (GitHub)",
+                            title = dt("Kaynak Kod (GitHub)", "Source Code (GitHub)"),
                             subtitle = "github.com/kazikate/K-Share",
                             icon = Icons.Rounded.Code,
                             onClick = { DesktopOsActions.openUrl(GITHUB_REPO_URL) },
                         )
                         DesktopStackActionRow(
                             pos = SegmentPos.Middle,
-                            title = "Releases & Changelog",
-                            subtitle = "Download Android, Wear OS, TV & Desktop builds",
+                            title = dt("Sürümler ve Değişiklik Günlüğü", "Releases & Changelog"),
+                            subtitle = dt(
+                                "Android, Wear OS, TV ve Masaüstü sürümlerini indir",
+                                "Download Android, Wear OS, TV & Desktop builds",
+                            ),
                             icon = Icons.Rounded.NewReleases,
                             onClick = { DesktopOsActions.openUrl(GITHUB_RELEASES_URL) },
                         )
                         DesktopStackActionRow(
                             pos = SegmentPos.Bottom,
-                            title = "Report an Issue / Feedback",
-                            subtitle = "Submit bugs or feature requests on GitHub Issues",
+                            title = dt("Hata Bildir / Geri Bildirim", "Report an Issue / Feedback"),
+                            subtitle = dt(
+                                "GitHub Issues üzerinden hata veya özellik isteği gönder",
+                                "Submit bugs or feature requests on GitHub Issues",
+                            ),
                             icon = Icons.Rounded.BugReport,
                             onClick = { DesktopOsActions.openUrl(GITHUB_ISSUES_URL) },
                         )
@@ -458,14 +559,14 @@ internal fun SettingsScreen(
 
                         DesktopStackActionRow(
                             pos = SegmentPos.Top,
-                            title = "Open Source Licenses",
+                            title = dt("Açık Kaynak Lisansları", "Open Source Licenses"),
                             subtitle = "Kotlin, Compose Multiplatform, ZXing, Material Icons",
                             icon = Icons.Rounded.Description,
                             onClick = { showLicensesDialog = true },
                         )
                         DesktopStackActionRow(
                             pos = SegmentPos.Bottom,
-                            title = "License",
+                            title = dt("Lisans", "License"),
                             subtitle = "GNU General Public License v3.0 (GPLv3)",
                             icon = Icons.Rounded.Gavel,
                             onClick = { DesktopOsActions.openUrl(GITHUB_LICENSE_URL) },
@@ -479,7 +580,7 @@ internal fun SettingsScreen(
     if (showLicensesDialog) {
         AlertDialog(
             onDismissRequest = { showLicensesDialog = false },
-            title = { Text("Open Source Licenses", fontWeight = FontWeight.Bold) },
+            title = { Text(dt("Açık Kaynak Lisansları", "Open Source Licenses"), fontWeight = FontWeight.Bold) },
             text = {
                 Text(
                     "• K-Share — GNU General Public License v3.0 (GPLv3)\n" +
@@ -492,7 +593,7 @@ internal fun SettingsScreen(
                 )
             },
             confirmButton = {
-                TextButton(onClick = { showLicensesDialog = false }) { Text("Close") }
+                TextButton(onClick = { showLicensesDialog = false }) { Text(dt("Kapat", "Close")) }
             },
         )
     }
@@ -576,7 +677,7 @@ private fun SettingsNavTabRow(
         ) {
             Icon(tab.icon, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
             Text(
-                text = tab.label,
+                text = tab.localizedLabel(),
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = if (selected || hovered) FontWeight.SemiBold else FontWeight.Medium,
                 color = tint,
@@ -588,7 +689,7 @@ private fun SettingsNavTabRow(
 }
 
 @Composable
-private fun DesktopExpressiveThemePicker(
+private fun DesktopExpressiveSegmentedPicker(
     labels: List<String>,
     selectedIndex: Int,
     onSelect: (Int) -> Unit,
@@ -606,7 +707,7 @@ private fun DesktopExpressiveThemePicker(
                     index == 0 -> 20.dp
                     else -> 8.dp
                 },
-                label = "themeStartR",
+                label = "segStartR",
             )
             val endR by animateDpAsState(
                 targetValue = when {
@@ -614,7 +715,7 @@ private fun DesktopExpressiveThemePicker(
                     index == labels.lastIndex -> 20.dp
                     else -> 8.dp
                 },
-                label = "themeEndR",
+                label = "segEndR",
             )
             val shape = RoundedCornerShape(
                 topStart = startR,
@@ -789,7 +890,7 @@ private fun DesktopAboutHeroCard(badgeSpin: Float) {
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Text(
-                        text = "K-Share Desktop",
+                        text = dt("K-Share Masaüstü", "K-Share Desktop"),
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold,
                         color = scheme.onSurface,
@@ -804,7 +905,10 @@ private fun DesktopAboutHeroCard(badgeSpin: Float) {
                     }
                 }
                 Text(
-                    text = "Fast, encrypted local file sharing across Phone, Watch, TV and PC",
+                    text = dt(
+                        "Telefon, Saat, TV ve PC arasında hızlı ve şifreli yerel dosya paylaşımı",
+                        "Fast, encrypted local file sharing across Phone, Watch, TV and PC",
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = scheme.onSurfaceVariant,
                 )
