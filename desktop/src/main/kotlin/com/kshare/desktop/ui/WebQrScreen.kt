@@ -594,66 +594,74 @@ private fun WebQrHeroCard(
                     softWrap = false,
                 )
 
-                Spacer(Modifier.weight(1f))
-
-                AnimatedVisibility(
-                    visible = state.running && state.url.isNotBlank(),
-                    enter = fadeIn(tween(200)) + expandHorizontally(
-                        animationSpec = spring(
-                            dampingRatio = Spring.DampingRatioLowBouncy,
-                            stiffness = Spring.StiffnessMediumLow,
-                        ),
-                        expandFrom = Alignment.End,
-                    ),
-                    exit = fadeOut(tween(150)) + shrinkHorizontally(shrinkTowards = Alignment.End),
+                Box(
+                    modifier = Modifier.weight(1f),
+                    contentAlignment = Alignment.CenterEnd,
                 ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                    AnimatedVisibility(
+                        visible = state.running && state.url.isNotBlank(),
+                        enter = fadeIn(tween(200)) + expandHorizontally(
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioLowBouncy,
+                                stiffness = Spring.StiffnessMediumLow,
+                            ),
+                            expandFrom = Alignment.End,
+                        ),
+                        exit = fadeOut(tween(150)) + shrinkHorizontally(shrinkTowards = Alignment.End),
                     ) {
-                        Surface(
-                            shape = CircleShape,
-                            color = scheme.surfaceContainerHigh,
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .clickable {
-                                    copyTextToClipboard(state.url)
-                                    copiedUrl = true
-                                },
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            Surface(
+                                shape = CircleShape,
+                                color = scheme.surfaceContainerHigh,
+                                modifier = Modifier
+                                    .weight(1f, fill = false)
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        copyTextToClipboard(state.url)
+                                        copiedUrl = true
+                                    },
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text(
+                                        text = if (copiedUrl) "Copied!" else state.url,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                        color = if (copiedUrl) scheme.primary else scheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier
+                                            .weight(1f, fill = false)
+                                            .basicMarquee(iterations = Int.MAX_VALUE),
+                                    )
+                                    Icon(
+                                        imageVector = if (copiedUrl) Icons.Filled.Check else Icons.Rounded.ContentCopy,
+                                        contentDescription = "Copy URL",
+                                        tint = scheme.onSurfaceVariant,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                }
+                            }
+
+                            Surface(
+                                shape = CircleShape,
+                                color = scheme.surfaceContainerHigh,
                             ) {
                                 Text(
-                                    text = if (copiedUrl) "Copied!" else state.url,
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                                    color = if (copiedUrl) scheme.primary else scheme.onSurfaceVariant,
+                                    text = timerText,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace),
+                                    fontWeight = FontWeight.Bold,
+                                    color = scheme.onSurface,
                                     maxLines = 1,
                                     softWrap = false,
-                                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
-                                )
-                                Icon(
-                                    imageVector = if (copiedUrl) Icons.Filled.Check else Icons.Rounded.ContentCopy,
-                                    contentDescription = "Copy URL",
-                                    tint = scheme.onSurfaceVariant,
-                                    modifier = Modifier.size(14.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                                 )
                             }
-                        }
-
-                        Surface(
-                            shape = CircleShape,
-                            color = scheme.surfaceContainerHigh,
-                        ) {
-                            Text(
-                                text = timerText,
-                                style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace),
-                                fontWeight = FontWeight.Bold,
-                                color = scheme.onSurface,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            )
                         }
                     }
                 }
@@ -680,22 +688,24 @@ private fun WebQrHeroCard(
                     .weight(1f),
                 contentAlignment = Alignment.Center,
             ) {
-                val qrSize = minOf(maxHeight, maxWidth * 0.56f).coerceIn(148.dp, 320.dp)
+                val qrSize = minOf(maxHeight, maxWidth * 0.56f).coerceIn(112.dp, 320.dp)
+                val compactHeight = maxHeight < 210.dp
+                val showPin = state.config.pinEnabled && state.pinCode.isNotBlank()
 
                 Row(
                     modifier = Modifier.fillMaxSize(),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(if (compactHeight) 12.dp else 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(24.dp),
+                        shape = RoundedCornerShape(if (compactHeight) 20.dp else 24.dp),
                         color = Color.White,
                         modifier = Modifier.size(qrSize),
                     ) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(14.dp),
+                                .padding(if (compactHeight) 10.dp else 14.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             if (state.running && state.url.isNotBlank()) {
@@ -718,16 +728,25 @@ private fun WebQrHeroCard(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight(),
-                        verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically),
+                        verticalArrangement = Arrangement.spacedBy(
+                            space = if (compactHeight) 6.dp else 10.dp,
+                            alignment = Alignment.CenterVertically,
+                        ),
                     ) {
+                        // weight(1f, fill = false): PIN karti her zaman once olculup yerini alir, asla kesilmez
                         Surface(
-                            shape = RoundedCornerShape(18.dp),
+                            shape = RoundedCornerShape(if (compactHeight) 16.dp else 18.dp),
                             color = scheme.surfaceContainerHigh,
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f, fill = false),
                         ) {
                             Column(
-                                modifier = Modifier.padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.padding(
+                                    horizontal = if (compactHeight) 12.dp else 14.dp,
+                                    vertical = if (compactHeight) 8.dp else 14.dp,
+                                ),
+                                verticalArrangement = Arrangement.spacedBy(if (compactHeight) 3.dp else 6.dp),
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -744,6 +763,9 @@ private fun WebQrHeroCard(
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.Bold,
                                         color = scheme.onSurface,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
                                     )
                                 }
                                 if (state.config.httpsEnabled && !state.sha256Fingerprint.isNullOrBlank()) {
@@ -751,37 +773,59 @@ private fun WebQrHeroCard(
                                         text = "SHA-256 Fingerprint:",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = scheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        softWrap = false,
                                     )
-                                    Text(
-                                        text = state.sha256Fingerprint,
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontFamily = FontFamily.Monospace,
-                                            lineHeight = 15.sp,
-                                        ),
-                                        color = scheme.primary,
-                                        maxLines = 3,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
+                                    if (compactHeight && showPin) {
+                                        Text(
+                                            text = state.sha256Fingerprint,
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontFamily = FontFamily.Monospace,
+                                            ),
+                                            color = scheme.primary,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .basicMarquee(iterations = Int.MAX_VALUE),
+                                        )
+                                    } else {
+                                        Text(
+                                            text = state.sha256Fingerprint,
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontFamily = FontFamily.Monospace,
+                                                lineHeight = 15.sp,
+                                            ),
+                                            color = scheme.primary,
+                                            maxLines = if (compactHeight) 2 else 3,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
                                 } else {
                                     Text(
                                         text = "Scan the QR code with any phone or browser on the same Wi-Fi to share files.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = scheme.onSurfaceVariant,
+                                        maxLines = if (compactHeight && showPin) 2 else 4,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
                             }
                         }
 
-                        if (state.config.pinEnabled && state.pinCode.isNotBlank()) {
+                        if (showPin) {
                             Surface(
-                                shape = RoundedCornerShape(16.dp),
+                                shape = RoundedCornerShape(if (compactHeight) 14.dp else 16.dp),
                                 color = scheme.secondaryContainer,
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                        .padding(
+                                            horizontal = if (compactHeight) 12.dp else 14.dp,
+                                            vertical = if (compactHeight) 7.dp else 10.dp,
+                                        ),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                 ) {
@@ -789,7 +833,13 @@ private fun WebQrHeroCard(
                                         text = "6-Digit PIN",
                                         style = MaterialTheme.typography.labelMedium,
                                         color = scheme.onSecondaryContainer,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier
+                                            .weight(1f, fill = false)
+                                            .basicMarquee(iterations = Int.MAX_VALUE),
                                     )
+                                    Spacer(Modifier.width(8.dp))
                                     Text(
                                         text = state.pinCode.chunked(3).joinToString(" "),
                                         style = MaterialTheme.typography.titleMedium.copy(
@@ -798,6 +848,8 @@ private fun WebQrHeroCard(
                                         ),
                                         fontWeight = FontWeight.Bold,
                                         color = scheme.onSecondaryContainer,
+                                        maxLines = 1,
+                                        softWrap = false,
                                     )
                                 }
                             }
@@ -870,7 +922,6 @@ private fun QrCodeCanvas(
             return topLeft || topRight || bottomLeft
         }
 
-        // 1) Veri modulleri: telefon/TV ile ayni yuvarlak noktalar
         val dotRadius = cell * 0.43f
         for (y in 0 until rows) {
             for (x in 0 until cols) {
@@ -887,7 +938,6 @@ private fun QrCodeCanvas(
             }
         }
 
-        // 2) Uc kose finder deseni: yuvarlatilmis squircle dis halka + ic cekirdek
         val finders = listOf(
             0 to 0,
             (cols - 7) to 0,
