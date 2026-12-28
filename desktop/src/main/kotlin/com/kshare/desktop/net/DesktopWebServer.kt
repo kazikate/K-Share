@@ -89,6 +89,7 @@ class DesktopWebServer(
     private var acceptJob: Job? = null
     private var timerJob: Job? = null
     private val clients = ConcurrentHashMap<String, WebAccessClient>()
+    private val pinVerifiedIps = ConcurrentHashMap.newKeySet<String>()
 
     fun start(initialFiles: List<File> = emptyList()) {
         val current = _state.value
@@ -106,6 +107,7 @@ class DesktopWebServer(
         val token = randomToken(10)
         val pin = current.pinCode.ifBlank { randomPin() }
         clients.clear()
+        pinVerifiedIps.clear()
         oneTimeTriggered.set(false)
         startSocketInternal(
             config = current.config,
@@ -125,6 +127,7 @@ class DesktopWebServer(
         runCatching { serverSocket?.close() }
         serverSocket = null
         clients.clear()
+        pinVerifiedIps.clear()
         _state.update {
             it.copy(
                 running = false,
@@ -146,6 +149,9 @@ class DesktopWebServer(
         val prev = _state.value
         val nextCfg = transform(prev.config)
         val nextPin = if (nextCfg.pinEnabled && prev.pinCode.isBlank()) randomPin() else prev.pinCode
+        if (!nextCfg.pinEnabled || nextPin != prev.pinCode) {
+            pinVerifiedIps.clear()
+        }
         val httpsChanged = prev.config.httpsEnabled != nextCfg.httpsEnabled
 
         if (!prev.running) {
@@ -304,6 +310,11 @@ class DesktopWebServer(
                     }
                 }
 
+                if (method == "HEAD" || method == "OPTIONS") {
+                    writeTextResponse(out, 200, "OK", "text/plain", "")
+                    return
+                }
+
                 val st = _state.value
                 val prefix = "/${st.token}"
                 if (!rawPath.startsWith(prefix)) {
@@ -312,16 +323,19 @@ class DesktopWebServer(
                 }
 
                 val subPath = rawPath.removePrefix(prefix).ifEmpty { "/" }
-                val cookies = parseCookies(headers["cookie"])
-                var setCidCookie: String? = null
-                val cid = cookies["ks_cid"]?.takeIf { it.length in 8..32 } ?: randomToken(16).also {
-                    setCidCookie = "ks_cid=$it; Path=/; HttpOnly; SameSite=Lax"
+                val isKnownRoute = (method == "GET" && (subPath == "/" || subPath == "" || subPath == "/api/status" || subPath.startsWith("/download/"))) ||
+                    (method == "POST" && (subPath == "/api/pin" || subPath == "/upload" || subPath == "/note"))
+                if (!isKnownRoute) {
+                    writeTextResponse(out, 404, "Not Found", "text/plain", "Not Found")
+                    return
                 }
+
+                val cookies = parseCookies(headers["cookie"])
                 val ip = sock.inetAddress?.hostAddress ?: "unknown"
                 val label = parseUserAgentLabel(headers["user-agent"])
-                val client = registerOrGetClient(cid, label, ip, st.config.requireApproval)
+                val client = registerOrGetClient(ip, label, st.config.requireApproval)
 
-                val pinValid = !st.config.pinEnabled || cookies["ks_pin"] == st.pinCode
+                val pinValid = !st.config.pinEnabled || cookies["ks_pin"] == st.pinCode || ip in pinVerifiedIps
                 val isApproved = !st.config.requireApproval || client.status == WebAccessStatus.Approved
 
                 when {
@@ -332,7 +346,6 @@ class DesktopWebServer(
                             reason = "OK",
                             contentType = "text/html; charset=utf-8",
                             body = buildWebHtml(st.token, deviceNameProvider()),
-                            extraCookies = listOfNotNull(setCidCookie),
                         )
                     }
 
@@ -365,7 +378,6 @@ class DesktopWebServer(
                             reason = "OK",
                             contentType = "application/json; charset=utf-8",
                             body = json,
-                            extraCookies = listOfNotNull(setCidCookie),
                         )
                     }
 
@@ -373,6 +385,7 @@ class DesktopWebServer(
                         val len = headers["content-length"]?.toIntOrNull()?.coerceIn(0, 256) ?: 0
                         val body = readExactBytes(ins, len).toString(StandardCharsets.UTF_8).trim()
                         if (!st.config.pinEnabled || body == st.pinCode) {
+                            pinVerifiedIps.add(ip)
                             val pinCookie = "ks_pin=${st.pinCode}; Path=/; HttpOnly; SameSite=Lax"
                             writeTextResponse(
                                 out = out,
@@ -380,7 +393,7 @@ class DesktopWebServer(
                                 reason = "OK",
                                 contentType = "application/json",
                                 body = "{\"ok\":true}",
-                                extraCookies = listOfNotNull(setCidCookie, pinCookie),
+                                extraCookies = listOf(pinCookie),
                             )
                         } else {
                             writeTextResponse(out, 403, "Forbidden", "application/json", "{\"ok\":false}")
@@ -440,7 +453,6 @@ class DesktopWebServer(
                             reason = "OK",
                             contentType = "application/json",
                             body = "{\"ok\":true,\"name\":\"${escapeJson(saved.name)}\"}",
-                            extraCookies = listOfNotNull(setCidCookie),
                         )
                     }
 
@@ -475,24 +487,37 @@ class DesktopWebServer(
     }
 
     private fun registerOrGetClient(
-        cid: String,
-        label: String,
         ip: String,
+        label: String,
         requireApproval: Boolean,
     ): WebAccessClient {
         var changed = false
-        val client = clients.computeIfAbsent(cid) {
-            changed = true
-            WebAccessClient(
-                id = cid,
-                label = label,
-                ip = ip,
-                status = if (requireApproval) WebAccessStatus.Pending else WebAccessStatus.Approved,
-                firstSeenMs = System.currentTimeMillis(),
-            )
-        }
+        val client = clients.compute(ip) { _, existing ->
+            if (existing == null) {
+                changed = true
+                WebAccessClient(
+                    id = ip,
+                    label = label,
+                    ip = ip,
+                    status = if (requireApproval) WebAccessStatus.Pending else WebAccessStatus.Approved,
+                    firstSeenMs = System.currentTimeMillis(),
+                )
+            } else if (labelSpecificity(label) > labelSpecificity(existing.label)) {
+                changed = true
+                existing.copy(label = label)
+            } else {
+                existing
+            }
+        }!!
         if (changed) publishClients()
         return client
+    }
+
+    private fun labelSpecificity(label: String): Int {
+        var score = 0
+        if (!label.startsWith("Device")) score += 1
+        if (!label.endsWith("Browser")) score += 2
+        return score
     }
 
     private fun publishClients() {
@@ -620,22 +645,28 @@ class DesktopWebServer(
 
     private fun parseUserAgentLabel(ua: String?): String {
         val s = ua.orEmpty().lowercase(Locale.US)
+        val os = when {
+            "android" in s -> "Android"
+            "iphone" in s || "ipad" in s || "ipod" in s -> "iOS"
+            "windows" in s -> "Windows"
+            "mac os" in s || "macintosh" in s -> "macOS"
+            "cros" in s -> "ChromeOS"
+            "linux" in s -> "Linux"
+            else -> "Device"
+        }
         val browser = when {
+            "samsungbrowser" in s -> "Samsung Internet"
             "edg" in s -> "Edge"
-            "firefox" in s -> "Firefox"
+            "opr" in s || "opera" in s -> "Opera"
+            "firefox" in s || "fxios" in s -> "Firefox"
+            "yabrowser" in s -> "Yandex"
+            "vivaldi" in s -> "Vivaldi"
+            "brave" in s -> "Brave"
             "chrome" in s || "crios" in s -> "Chrome"
             "safari" in s -> "Safari"
             else -> "Browser"
         }
-        val os = when {
-            "android" in s -> "Android"
-            "iphone" in s || "ipad" in s -> "iOS"
-            "windows" in s -> "Windows"
-            "mac os" in s -> "macOS"
-            "linux" in s -> "Linux"
-            else -> "Device"
-        }
-        return "$browser · $os"
+        return "$os · $browser"
     }
 
     private fun escapeJson(text: String): String = buildString(text.length + 8) {
