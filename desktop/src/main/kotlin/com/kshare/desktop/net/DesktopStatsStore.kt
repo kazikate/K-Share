@@ -43,8 +43,10 @@ data class DesktopStatsSnapshot(
     val byDevice: Map<String, Long> = emptyMap(),
     val recentLogs: List<RecentTransferLog> = emptyList(),
 ) {
-    fun last7Days(today: LocalDate = LocalDate.now()): List<DailyStatsPoint> {
-        val locale = Locale.getDefault()
+    fun last7Days(
+        today: LocalDate = LocalDate.now(),
+        locale: Locale = Locale.getDefault(),
+    ): List<DailyStatsPoint> {
         return (6 downTo 0).map { offset ->
             val d = today.minusDays(offset.toLong())
             val key = d.toString()
