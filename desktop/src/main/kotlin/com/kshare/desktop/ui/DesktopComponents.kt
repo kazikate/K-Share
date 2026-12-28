@@ -19,6 +19,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
@@ -56,6 +57,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -65,10 +67,13 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -89,30 +94,40 @@ import com.kshare.desktop.net.DesktopStorage
 import com.kshare.desktop.net.IncomingRequest
 import com.kshare.desktop.net.PeerDeviceType
 import java.awt.Desktop
+import java.awt.FileDialog
+import java.awt.Frame
 import java.awt.Image
+import java.awt.RenderingHints
 import java.awt.Toolkit
 import java.awt.datatransfer.DataFlavor
 import java.awt.image.BufferedImage
 import java.io.File
+import java.net.URI
+import java.nio.charset.StandardCharsets
+import java.util.Locale
 import javax.imageio.ImageIO
 import javax.swing.JFileChooser
 import javax.swing.SwingUtilities
+import javax.swing.UIManager
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.jetbrains.skia.Image as SkiaImage
 
 internal val ExpressiveGreenContainer = Color(0xFF0B5128)
 internal val ExpressiveOnGreen = Color(0xFFB7F5C0)
 
 internal fun isApkFile(name: String): Boolean {
-    val lower = name.lowercase()
+    val lower = name.lowercase(Locale.ROOT)
     return lower.endsWith(".apk") || lower.endsWith(".apks") || lower.endsWith(".xapk") || lower.endsWith(".apkm")
 }
 
 internal fun isImageFile(name: String): Boolean {
-    val lower = name.lowercase()
+    val lower = name.lowercase(Locale.ROOT)
     return lower.endsWith(".png") || lower.endsWith(".jpg") || lower.endsWith(".jpeg") ||
-        lower.endsWith(".webp") || lower.endsWith(".gif")
+        lower.endsWith(".webp") || lower.endsWith(".gif") || lower.endsWith(".bmp")
 }
 
 internal fun PeerDeviceType.displayLabel(): String = when (this) {
@@ -122,7 +137,73 @@ internal fun PeerDeviceType.displayLabel(): String = when (this) {
     PeerDeviceType.Phone -> "Android Phone"
 }
 
+internal object DesktopThumbCache {
+    private const val MAX_ENTRIES = 120
+    private const val MAX_FILE_BYTES = 35L * 1024L * 1024L
+
+    private val cache = object : LinkedHashMap<String, ImageBitmap>(MAX_ENTRIES, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ImageBitmap>?): Boolean =
+            size > MAX_ENTRIES
+    }
+
+    fun load(file: File, targetPx: Int = 96): ImageBitmap? {
+        if (!file.isFile || !file.canRead()) return null
+        val len = file.length()
+        if (len <= 0L || len > MAX_FILE_BYTES) return null
+
+        val key = "${file.absolutePath}|${file.lastModified()}|$targetPx"
+        synchronized(cache) {
+            cache[key]?.let { return it }
+        }
+
+        val loaded = decodeScaled(file, targetPx) ?: return null
+        synchronized(cache) {
+            cache[key] = loaded
+        }
+        return loaded
+    }
+
+    private fun decodeScaled(file: File, targetPx: Int): ImageBitmap? {
+        // 1) Standart ImageIO (PNG, JPG, GIF, BMP)
+        val buffered = runCatching { ImageIO.read(file) }.getOrNull()
+        if (buffered != null && buffered.width > 0 && buffered.height > 0) {
+            val scaled = scaleCenterCrop(buffered, targetPx)
+            return runCatching { scaled.toComposeImageBitmap() }.getOrNull()
+        }
+
+        // 2) WebP ve diger formatlar icin Skia yedegi
+        return runCatching {
+            if (file.length() > 16L * 1024L * 1024L) return@runCatching null
+            val bytes = file.readBytes()
+            SkiaImage.makeFromEncoded(bytes).toComposeImageBitmap()
+        }.getOrNull()
+    }
+
+    private fun scaleCenterCrop(src: BufferedImage, targetPx: Int): BufferedImage {
+        val w = src.width
+        val h = src.height
+        val side = minOf(w, h)
+        val sx = (w - side) / 2
+        val sy = (h - side) / 2
+        val outSize = targetPx.coerceAtLeast(32)
+        val dst = BufferedImage(outSize, outSize, BufferedImage.TYPE_INT_ARGB)
+        val g = dst.createGraphics()
+        try {
+            g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
+            g.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY)
+            g.drawImage(src, 0, 0, outSize, outSize, sx, sy, sx + side, sy + side, null)
+        } finally {
+            g.dispose()
+        }
+        return dst
+    }
+}
+
 internal object DesktopOsActions {
+    private val osName: String get() = System.getProperty("os.name").orEmpty().lowercase(Locale.ROOT)
+    private val isWindows: Boolean get() = "win" in osName
+    private val isMac: Boolean get() = "mac" in osName
+
     private fun <T> onEdt(block: () -> T): T {
         if (SwingUtilities.isEventDispatchThread()) return block()
         var out: Any? = null
@@ -131,31 +212,160 @@ internal object DesktopOsActions {
         return out as T
     }
 
+    private fun runAsync(name: String, block: () -> Unit) {
+        Thread(block, name).apply {
+            isDaemon = true
+            start()
+        }
+    }
+
+    private fun tryExec(vararg cmd: String): Boolean = runCatching {
+        ProcessBuilder(*cmd).redirectErrorStream(true).start()
+        true
+    }.getOrDefault(false)
+
+    private fun commandExists(cmd: String): Boolean = runCatching {
+        val which = if (isWindows) arrayOf("where", cmd) else arrayOf("which", cmd)
+        val p = ProcessBuilder(*which).redirectErrorStream(true).start()
+        p.waitFor() == 0
+    }.getOrDefault(false)
+
+    private fun activeParentFrame(): Frame? =
+        Frame.getFrames().firstOrNull { it.isShowing && it.isVisible }
+
     fun openFile(file: File) {
         if (!file.exists()) return
-        runCatching {
-            if (Desktop.isDesktopSupported()) Desktop.getDesktop().open(file)
+        runAsync("kshare-open-file") {
+            val openedDesktop = runCatching {
+                if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.OPEN)) {
+                    Desktop.getDesktop().open(file)
+                    true
+                } else {
+                    false
+                }
+            }.getOrDefault(false)
+
+            if (openedDesktop) return@runAsync
+
+            val path = file.absolutePath
+            when {
+                isWindows -> {
+                    if (!tryExec("cmd", "/c", "start", "\"\"", path)) {
+                        tryExec("explorer.exe", path)
+                    }
+                }
+                isMac -> {
+                    tryExec("open", path)
+                }
+                else -> {
+                    when {
+                        commandExists("xdg-open") -> tryExec("xdg-open", path)
+                        commandExists("gio") -> tryExec("gio", "open", path)
+                        commandExists("pcmanfm") -> tryExec("pcmanfm", path)
+                        else -> Unit
+                    }
+                }
+            }
         }
     }
 
     fun openFolder(dir: File) {
         dir.mkdirs()
-        runCatching {
-            if (Desktop.isDesktopSupported()) Desktop.getDesktop().open(dir)
+        runAsync("kshare-open-folder") {
+            val openedDesktop = runCatching {
+                if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.OPEN)) {
+                    Desktop.getDesktop().open(dir)
+                    true
+                } else {
+                    false
+                }
+            }.getOrDefault(false)
+
+            if (openedDesktop) return@runAsync
+
+            val path = dir.absolutePath
+            when {
+                isWindows -> tryExec("explorer.exe", path)
+                isMac -> tryExec("open", path)
+                else -> {
+                    when {
+                        commandExists("pcmanfm") -> tryExec("pcmanfm", path)
+                        commandExists("xdg-open") -> tryExec("xdg-open", path)
+                        commandExists("gio") -> tryExec("gio", "open", path)
+                        else -> Unit
+                    }
+                }
+            }
+        }
+    }
+
+    fun openUrl(url: String) {
+        if (url.isBlank()) return
+        runAsync("kshare-open-url") {
+            val opened = runCatching {
+                if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.BROWSE)) {
+                    Desktop.getDesktop().browse(URI(url))
+                    true
+                } else {
+                    false
+                }
+            }.getOrDefault(false)
+
+            if (opened) return@runAsync
+
+            when {
+                isWindows -> tryExec("cmd", "/c", "start", "\"\"", url)
+                isMac -> tryExec("open", url)
+                else -> {
+                    when {
+                        commandExists("xdg-open") -> tryExec("xdg-open", url)
+                        commandExists("gio") -> tryExec("gio", "open", url)
+                        else -> Unit
+                    }
+                }
+            }
         }
     }
 
     fun pickFiles(): List<File> = try {
-        onEdt<List<File>> {
-            val chooser = JFileChooser().apply {
-                isMultiSelectionEnabled = true
-                fileSelectionMode = JFileChooser.FILES_ONLY
-                dialogTitle = "Select Files to Send"
+        // Linux'ta zenity varsa modern GTK seciciyi kullan
+        if (!isWindows && !isMac && commandExists("zenity")) {
+            val p = ProcessBuilder(
+                "zenity",
+                "--file-selection",
+                "--multiple",
+                "--separator=\n",
+                "--title=Select Files to Send",
+            ).start()
+            val out = p.inputStream.readBytes().toString(StandardCharsets.UTF_8)
+            if (p.waitFor() == 0) {
+                return out.lineSequence()
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                    .map(::File)
+                    .filter { it.isFile }
+                    .toList()
             }
-            if (chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) {
-                chooser.selectedFiles.filter { it.isFile }
+            return emptyList()
+        }
+
+        // Windows 10/11 (yerlesik Explorer) ve macOS (yerlesik Finder) icin java.awt.FileDialog
+        onEdt<List<File>> {
+            val dialog = FileDialog(activeParentFrame(), "Select Files to Send", FileDialog.LOAD).apply {
+                isMultipleMode = true
+                isVisible = true
+            }
+            val selected = dialog.files?.filter { it.isFile }.orEmpty()
+            if (selected.isNotEmpty()) {
+                selected
             } else {
-                emptyList()
+                val dir = dialog.directory
+                val name = dialog.file
+                if (!dir.isNullOrBlank() && !name.isNullOrBlank()) {
+                    listOf(File(dir, name)).filter { it.isFile }
+                } else {
+                    emptyList()
+                }
             }
         }
     } catch (_: Exception) {
@@ -163,19 +373,94 @@ internal object DesktopOsActions {
     }
 
     fun pickFolder(current: File): File? = try {
-        onEdt<File?> {
-            val chooser = JFileChooser(current).apply {
-                fileSelectionMode = JFileChooser.DIRECTORIES_ONLY
-                dialogTitle = "Select Download Folder"
+        when {
+            isWindows -> pickFolderWindows(current) ?: pickFolderSwingFallback(current)
+            isMac -> onEdt<File?> {
+                val prev = System.getProperty("apple.awt.fileDialogForDirectories")
+                try {
+                    System.setProperty("apple.awt.fileDialogForDirectories", "true")
+                    val dialog = FileDialog(activeParentFrame(), "Select Download Folder", FileDialog.LOAD).apply {
+                        if (current.isDirectory) directory = current.absolutePath
+                        isVisible = true
+                    }
+                    val dir = dialog.directory
+                    val name = dialog.file
+                    if (!dir.isNullOrBlank() && !name.isNullOrBlank()) File(dir, name) else null
+                } finally {
+                    if (prev == null) {
+                        System.clearProperty("apple.awt.fileDialogForDirectories")
+                    } else {
+                        System.setProperty("apple.awt.fileDialogForDirectories", prev)
+                    }
+                }
             }
-            if (chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) {
-                chooser.selectedFile
-            } else {
-                null
+            commandExists("zenity") -> {
+                val p = ProcessBuilder(
+                    "zenity",
+                    "--file-selection",
+                    "--directory",
+                    "--title=Select Download Folder",
+                    "--filename=${current.absolutePath}/",
+                ).start()
+                val out = p.inputStream.readBytes().toString(StandardCharsets.UTF_8).trim()
+                if (p.waitFor() == 0 && out.isNotEmpty()) File(out).takeIf { it.isDirectory } else null
             }
+            else -> pickFolderSwingFallback(current)
         }
     } catch (_: Exception) {
         null
+    }
+
+    private fun pickFolderWindows(current: File): File? = runCatching {
+        val script = """
+            [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+            Add-Type -AssemblyName System.Windows.Forms
+            ${'$'}d = New-Object System.Windows.Forms.OpenFileDialog
+            ${'$'}d.Title = 'Select Download Folder'
+            ${'$'}d.ValidateNames = ${'$'}false
+            ${'$'}d.CheckFileExists = ${'$'}false
+            ${'$'}d.CheckPathExists = ${'$'}true
+            ${'$'}d.FileName = 'Select Folder'
+            if (${'$'}env:KSHARE_INIT_DIR -and (Test-Path ${'$'}env:KSHARE_INIT_DIR)) {
+                ${'$'}d.InitialDirectory = ${'$'}env:KSHARE_INIT_DIR
+            }
+            if (${'$'}d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
+                [Console]::Write((Split-Path -Parent ${'$'}d.FileName))
+            }
+        """.trimIndent()
+
+        val pb = ProcessBuilder(
+            "powershell.exe",
+            "-NoProfile",
+            "-NonInteractive",
+            "-STA",
+            "-Command",
+            script,
+        )
+        if (current.isDirectory) {
+            pb.environment()["KSHARE_INIT_DIR"] = current.absolutePath
+        }
+        val proc = pb.start()
+        val selectedPath = proc.inputStream.readBytes().toString(StandardCharsets.UTF_8).trim()
+        val exit = proc.waitFor()
+        if (exit == 0) {
+            selectedPath.takeIf { it.isNotEmpty() }?.let(::File)?.takeIf { it.isDirectory }
+        } else {
+            null
+        }
+    }.getOrNull()
+
+    private fun pickFolderSwingFallback(current: File): File? = onEdt<File?> {
+        runCatching { UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName()) }
+        val chooser = JFileChooser(current).apply {
+            fileSelectionMode = JFileChooser.DIRECTORIES_ONLY
+            dialogTitle = "Select Download Folder"
+        }
+        if (chooser.showOpenDialog(activeParentFrame()) == JFileChooser.APPROVE_OPTION) {
+            chooser.selectedFile
+        } else {
+            null
+        }
     }
 
     fun readClipboardFiles(): List<File> {
@@ -425,7 +710,22 @@ internal fun FileTypeBadge(
     containerColor: Color,
     iconTint: Color,
     size: Dp = 44.dp,
+    file: File? = null,
 ) {
+    val canThumb = file != null && isImageFile(fileName)
+    val thumb by produceState<ImageBitmap?>(
+        initialValue = null,
+        key1 = file?.absolutePath,
+        key2 = file?.lastModified(),
+        key3 = canThumb,
+    ) {
+        value = if (canThumb && file != null) {
+            withContext(Dispatchers.IO) { DesktopThumbCache.load(file, targetPx = 96) }
+        } else {
+            null
+        }
+    }
+
     Box(
         modifier = Modifier
             .size(size)
@@ -433,16 +733,26 @@ internal fun FileTypeBadge(
             .background(containerColor),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(
-            imageVector = when {
-                isApkFile(fileName) -> Icons.Rounded.Android
-                isImageFile(fileName) -> Icons.Rounded.Image
-                else -> Icons.Rounded.InsertDriveFile
-            },
-            contentDescription = null,
-            tint = iconTint,
-            modifier = Modifier.size(22.dp),
-        )
+        val bmp = thumb
+        if (bmp != null) {
+            Image(
+                bitmap = bmp,
+                contentDescription = fileName,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            Icon(
+                imageVector = when {
+                    isApkFile(fileName) -> Icons.Rounded.Android
+                    isImageFile(fileName) -> Icons.Rounded.Image
+                    else -> Icons.Rounded.InsertDriveFile
+                },
+                contentDescription = null,
+                tint = iconTint,
+                modifier = Modifier.size(22.dp),
+            )
+        }
     }
 }
 
