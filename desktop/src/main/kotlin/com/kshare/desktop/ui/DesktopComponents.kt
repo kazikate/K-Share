@@ -82,6 +82,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kshare.desktop.Cookie9SidedShape
 import com.kshare.desktop.DesktopGlyph
+import com.kshare.desktop.DesktopI18n
 import com.kshare.desktop.DesktopReceiveGlyph
 import com.kshare.desktop.DesktopSendGlyph
 import com.kshare.desktop.DesktopTab
@@ -90,6 +91,7 @@ import com.kshare.desktop.PhoneGlyph
 import com.kshare.desktop.StatsBarGlyph
 import com.kshare.desktop.TvGlyph
 import com.kshare.desktop.WatchGlyph
+import com.kshare.desktop.dt
 import com.kshare.desktop.net.DesktopStorage
 import com.kshare.desktop.net.IncomingRequest
 import com.kshare.desktop.net.PeerDeviceType
@@ -130,11 +132,12 @@ internal fun isImageFile(name: String): Boolean {
         lower.endsWith(".webp") || lower.endsWith(".gif") || lower.endsWith(".bmp")
 }
 
+@Composable
 internal fun PeerDeviceType.displayLabel(): String = when (this) {
     PeerDeviceType.Watch -> "Wear OS"
     PeerDeviceType.Tv -> "Android TV"
-    PeerDeviceType.Desktop -> "Desktop PC"
-    PeerDeviceType.Phone -> "Android Phone"
+    PeerDeviceType.Desktop -> dt("Masaüstü PC", "Desktop PC")
+    PeerDeviceType.Phone -> dt("Android Telefon", "Android Phone")
 }
 
 internal object DesktopThumbCache {
@@ -328,6 +331,8 @@ internal object DesktopOsActions {
     }
 
     fun pickFiles(): List<File> = try {
+        val title = DesktopI18n.t("Gönderilecek Dosyaları Seç", "Select Files to Send")
+
         // Linux'ta zenity varsa modern GTK seciciyi kullan
         if (!isWindows && !isMac && commandExists("zenity")) {
             val p = ProcessBuilder(
@@ -335,7 +340,7 @@ internal object DesktopOsActions {
                 "--file-selection",
                 "--multiple",
                 "--separator=\n",
-                "--title=Select Files to Send",
+                "--title=$title",
             ).start()
             val out = p.inputStream.readBytes().toString(StandardCharsets.UTF_8)
             if (p.waitFor() == 0) {
@@ -351,7 +356,7 @@ internal object DesktopOsActions {
 
         // Windows 10/11 (yerlesik Explorer) ve macOS (yerlesik Finder) icin java.awt.FileDialog
         onEdt<List<File>> {
-            val dialog = FileDialog(activeParentFrame(), "Select Files to Send", FileDialog.LOAD).apply {
+            val dialog = FileDialog(activeParentFrame(), title, FileDialog.LOAD).apply {
                 isMultipleMode = true
                 isVisible = true
             }
@@ -373,13 +378,14 @@ internal object DesktopOsActions {
     }
 
     fun pickFolder(current: File): File? = try {
+        val title = DesktopI18n.t("İndirme Klasörünü Seç", "Select Download Folder")
         when {
-            isWindows -> pickFolderWindows(current) ?: pickFolderSwingFallback(current)
+            isWindows -> pickFolderWindows(current, title) ?: pickFolderSwingFallback(current, title)
             isMac -> onEdt<File?> {
                 val prev = System.getProperty("apple.awt.fileDialogForDirectories")
                 try {
                     System.setProperty("apple.awt.fileDialogForDirectories", "true")
-                    val dialog = FileDialog(activeParentFrame(), "Select Download Folder", FileDialog.LOAD).apply {
+                    val dialog = FileDialog(activeParentFrame(), title, FileDialog.LOAD).apply {
                         if (current.isDirectory) directory = current.absolutePath
                         isVisible = true
                     }
@@ -399,28 +405,28 @@ internal object DesktopOsActions {
                     "zenity",
                     "--file-selection",
                     "--directory",
-                    "--title=Select Download Folder",
+                    "--title=$title",
                     "--filename=${current.absolutePath}/",
                 ).start()
                 val out = p.inputStream.readBytes().toString(StandardCharsets.UTF_8).trim()
                 if (p.waitFor() == 0 && out.isNotEmpty()) File(out).takeIf { it.isDirectory } else null
             }
-            else -> pickFolderSwingFallback(current)
+            else -> pickFolderSwingFallback(current, title)
         }
     } catch (_: Exception) {
         null
     }
 
-    private fun pickFolderWindows(current: File): File? = runCatching {
+    private fun pickFolderWindows(current: File, title: String): File? = runCatching {
         val script = """
             [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
             Add-Type -AssemblyName System.Windows.Forms
             ${'$'}d = New-Object System.Windows.Forms.OpenFileDialog
-            ${'$'}d.Title = 'Select Download Folder'
+            ${'$'}d.Title = if (${'$'}env:KSHARE_PICKER_TITLE) { ${'$'}env:KSHARE_PICKER_TITLE } else { 'Select Download Folder' }
             ${'$'}d.ValidateNames = ${'$'}false
             ${'$'}d.CheckFileExists = ${'$'}false
             ${'$'}d.CheckPathExists = ${'$'}true
-            ${'$'}d.FileName = 'Select Folder'
+            ${'$'}d.FileName = if (${'$'}env:KSHARE_PICKER_LABEL) { ${'$'}env:KSHARE_PICKER_LABEL } else { 'Select Folder' }
             if (${'$'}env:KSHARE_INIT_DIR -and (Test-Path ${'$'}env:KSHARE_INIT_DIR)) {
                 ${'$'}d.InitialDirectory = ${'$'}env:KSHARE_INIT_DIR
             }
@@ -437,6 +443,8 @@ internal object DesktopOsActions {
             "-Command",
             script,
         )
+        pb.environment()["KSHARE_PICKER_TITLE"] = title
+        pb.environment()["KSHARE_PICKER_LABEL"] = DesktopI18n.t("Klasörü Seç", "Select Folder")
         if (current.isDirectory) {
             pb.environment()["KSHARE_INIT_DIR"] = current.absolutePath
         }
@@ -450,11 +458,11 @@ internal object DesktopOsActions {
         }
     }.getOrNull()
 
-    private fun pickFolderSwingFallback(current: File): File? = onEdt<File?> {
+    private fun pickFolderSwingFallback(current: File, title: String): File? = onEdt<File?> {
         runCatching { UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName()) }
         val chooser = JFileChooser(current).apply {
             fileSelectionMode = JFileChooser.DIRECTORIES_ONLY
-            dialogTitle = "Select Download Folder"
+            dialogTitle = title
         }
         if (chooser.showOpenDialog(activeParentFrame()) == JFileChooser.APPROVE_OPTION) {
             chooser.selectedFile
@@ -661,7 +669,7 @@ private fun DesktopNavPillItem(
                 )
             }
             Text(
-                text = tab.label,
+                text = tab.localizedLabel(),
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = if (selected || itemHovered) FontWeight.SemiBold else FontWeight.Medium,
                 color = tint,
@@ -784,7 +792,7 @@ internal fun ExpressiveCheckBadge(badgeSpin: Float, size: Dp = 48.dp) {
         )
         Icon(
             imageVector = Icons.Filled.Check,
-            contentDescription = "Completed",
+            contentDescription = dt("Tamamlandı", "Completed"),
             tint = ExpressiveOnGreen,
             modifier = Modifier.size(size * 0.54f),
         )
@@ -818,7 +826,7 @@ internal fun MaterialCancelIconButton(onClick: () -> Unit) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Icon(
                 imageVector = Icons.Filled.Close,
-                contentDescription = "Remove",
+                contentDescription = dt("Kaldır", "Remove"),
                 tint = fg,
                 modifier = Modifier.size(20.dp),
             )
@@ -1046,7 +1054,7 @@ internal fun DesktopIncomingOverlay(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Text(
-                        text = "Incoming Transfer Request",
+                        text = dt("Gelen Aktarım İsteği", "Incoming Transfer Request"),
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold,
                         color = scheme.onSurface,
@@ -1090,7 +1098,7 @@ internal fun DesktopIncomingOverlay(
                         ) {
                             Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Decline")
+                            Text(dt("Reddet", "Decline"))
                         }
                         Button(
                             onClick = onAccept,
@@ -1099,7 +1107,7 @@ internal fun DesktopIncomingOverlay(
                         ) {
                             Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Accept")
+                            Text(dt("Kabul Et", "Accept"))
                         }
                     }
 
@@ -1114,7 +1122,7 @@ internal fun DesktopIncomingOverlay(
                     ) {
                         Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Trust Device & Accept")
+                        Text(dt("Bu Cihaza Güven ve Kabul Et", "Trust Device & Accept"))
                     }
                 }
             }
