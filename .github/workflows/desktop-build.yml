@@ -4,7 +4,6 @@ on:
   workflow_dispatch:
   push:
     branches: ["main", "feat/desktop"]
-    tags: ["v*"]
 
 jobs:
   build-windows:
@@ -27,13 +26,9 @@ jobs:
       - name: Compute Version
         shell: bash
         run: |
-          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-            VER="${GITHUB_REF_NAME#v}"
-          else
-            TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo "v1.0.0")
-            CODE=$(git rev-list --count HEAD)
-            VER="${TAG#v}-dev.${CODE}"
-          fi
+          TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo "v1.0.0")
+          CODE=$(git rev-list --count HEAD)
+          VER="${TAG#v}-dev.${CODE}"
           echo "KSHARE_VERSION_NAME=$VER" >> "$GITHUB_ENV"
           echo "Computed K-Share Desktop version: $VER"
 
@@ -288,13 +283,9 @@ jobs:
 
       - name: Compute Version
         run: |
-          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-            VER="${GITHUB_REF_NAME#v}"
-          else
-            TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo "v1.0.0")
-            CODE=$(git rev-list --count HEAD)
-            VER="${TAG#v}-dev.${CODE}"
-          fi
+          TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo "v1.0.0")
+          CODE=$(git rev-list --count HEAD)
+          VER="${TAG#v}-dev.${CODE}"
           echo "KSHARE_VERSION_NAME=$VER" >> "$GITHUB_ENV"
           echo "Computed K-Share Linux version: $VER"
 
@@ -598,32 +589,3 @@ jobs:
           name: K-Share-Linux-AppImage
           path: desktop/build/K-Share-Desktop-Linux-x86_64.AppImage
           retention-days: 14
-
-  publish-release:
-    needs: [build-windows, build-linux]
-    if: startsWith(github.ref, 'refs/tags/')
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - name: Download All Desktop Artifacts
-        uses: actions/download-artifact@v4
-        with:
-          path: release-desktop
-
-      - name: Collect Release Files
-        run: |
-          mkdir -p release-files
-          cp release-desktop/K-Share-Windows-EXE/*.exe release-files/
-          cp release-desktop/K-Share-Windows-Portable/*.zip release-files/
-          cp release-desktop/K-Share-Phone-Termux-JAR/*.jar release-files/
-          cp release-desktop/K-Share-Linux-DEB/*.deb release-files/
-          cp release-desktop/K-Share-Linux-AppImage/*.AppImage release-files/
-          ls -lh release-files/
-
-      - name: Publish Pre-Release on Tag
-        uses: softprops/action-gh-release@v2
-        with:
-          prerelease: true
-          generate_release_notes: true
-          files: release-files/*
