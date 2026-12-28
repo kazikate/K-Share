@@ -347,7 +347,7 @@ private fun PeerPagerTile(
                 when {
                     peer.isWatch -> PeerWatchGlyph(74.dp, scheme.onPrimaryContainer, scheme.primaryContainer)
                     peer.isTv -> WearTvGlyph(56.dp, scheme.onPrimaryContainer, scheme.primaryContainer)
-                    peer.isDesktop -> WearDesktopGlyph(58.dp, scheme.onPrimaryContainer, scheme.primaryContainer)
+                    peer.isDesktop -> WearDesktopGlyph(56.dp, scheme.onPrimaryContainer, scheme.primaryContainer)
                     else -> WearPixelPhoneGlyph(68.dp, scheme.onPrimaryContainer, scheme.primaryContainer)
                 }
             }
@@ -498,35 +498,26 @@ internal fun WearTvGlyph(glyphSize: Dp, color: Color, bg: Color) {
 internal fun WearDesktopGlyph(glyphSize: Dp, color: Color, bg: Color) {
     Canvas(Modifier.size(glyphSize)) {
         val s = size.minDimension
-        val cx = size.width / 2f
-        val screenW = s
-        val screenH = s * 0.60f
-        val neckW = s * 0.14f
-        val neckH = s * 0.14f
-        val baseW = s * 0.46f
-        val baseH = s * 0.085f
-        val totalH = screenH + neckH + baseH
+        val screenW = s * 0.96f
+        val screenH = s * 0.62f
+        val standH = s * 0.14f
+        val baseW = s * 0.44f
+        val baseH = s * 0.075f
+        val totalH = screenH + standH + baseH
 
-        val left = cx - screenW / 2f
+        val left = (size.width - screenW) / 2f
         val top = (size.height - totalH) / 2f
-        val outerR = CornerRadius(s * 0.115f)
+        val outerR = CornerRadius(s * 0.11f)
 
-        val neckBrush = Brush.verticalGradient(
-            0f to color.copy(alpha = 0.48f).compositeOver(bg),
-            1f to color.copy(alpha = 0.85f).compositeOver(bg),
-            startY = top + screenH,
-            endY = top + screenH + neckH,
+        val standW = s * 0.13f
+        drawRect(
+            color = color.copy(alpha = 0.72f).compositeOver(bg),
+            topLeft = Offset((size.width - standW) / 2f, top + screenH - s * 0.02f),
+            size = Size(standW, standH + s * 0.04f),
         )
         drawRoundRect(
-            brush = neckBrush,
-            topLeft = Offset(cx - neckW / 2f, top + screenH - s * 0.02f),
-            size = Size(neckW, neckH + s * 0.04f),
-            cornerRadius = CornerRadius(s * 0.03f),
-        )
-
-        drawRoundRect(
-            color = color.copy(alpha = 0.88f),
-            topLeft = Offset(cx - baseW / 2f, top + screenH + neckH),
+            color = color.copy(alpha = 0.88f).compositeOver(bg),
+            topLeft = Offset((size.width - baseW) / 2f, top + screenH + standH),
             size = Size(baseW, baseH),
             cornerRadius = CornerRadius(baseH / 2f),
         )
@@ -534,7 +525,7 @@ internal fun WearDesktopGlyph(glyphSize: Dp, color: Color, bg: Color) {
         val frameBrush = Brush.verticalGradient(
             0f to color,
             0.55f to color.copy(alpha = 0.88f).compositeOver(bg),
-            1f to color.copy(alpha = 0.70f).compositeOver(bg),
+            1f to color.copy(alpha = 0.68f).compositeOver(bg),
             startY = top,
             endY = top + screenH,
         )
@@ -545,13 +536,12 @@ internal fun WearDesktopGlyph(glyphSize: Dp, color: Color, bg: Color) {
             cornerRadius = outerR,
         )
 
-        val bezel = s * 0.075f
-        val chin = s * 0.115f
+        val bezel = s * 0.08f
         val inL = left + bezel
         val inT = top + bezel
         val inW = screenW - bezel * 2f
-        val inH = screenH - bezel - chin
-        val inR = CornerRadius(s * 0.040f)
+        val inH = screenH - bezel * 2f
+        val inR = CornerRadius(s * 0.04f)
 
         val isDarkContainer = color.luminance() > bg.luminance()
         val panelBg = if (isDarkContainer) {
@@ -569,27 +559,21 @@ internal fun WearDesktopGlyph(glyphSize: Dp, color: Color, bg: Color) {
         )
 
         clipPath(Path().apply { addRoundRect(RoundRect(inL, inT, inL + inW, inT + inH, inR)) }) {
-            val glowCenter = Offset(inL + inW * 0.50f, inT + inH * 0.96f)
+            val glowCenter = Offset(inL + inW * 0.50f, inT + inH * 0.98f)
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        glowTint.copy(alpha = 0.54f),
-                        glowTint.copy(alpha = 0.20f),
+                        glowTint.copy(alpha = 0.56f),
+                        glowTint.copy(alpha = 0.22f),
                         glowTint.copy(alpha = 0f),
                     ),
                     center = glowCenter,
-                    radius = inW * 0.60f,
+                    radius = inW * 0.62f,
                 ),
-                radius = inW * 0.60f,
+                radius = inW * 0.62f,
                 center = glowCenter,
             )
         }
-
-        drawCircle(
-            color = panelBg,
-            radius = s * 0.022f,
-            center = Offset(cx, top + screenH - chin * 0.5f),
-        )
     }
 }
 
