@@ -6,15 +6,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.painter.Painter
-import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isCtrlPressed
@@ -50,32 +50,40 @@ import java.io.Reader
 import java.net.URI
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
-import javax.imageio.ImageIO
 import javax.swing.SwingUtilities
 
 private object KShareAppIconPainter : Painter() {
     override val intrinsicSize = Size(128f, 128f)
 
     override fun DrawScope.onDraw() {
-        val s = size.minDimension
-        drawCircle(color = Color(0xFF4F378B), radius = s * 0.48f, center = Offset(size.width / 2f, size.height / 2f))
-        val inset = s * 0.24f
-        val arcSize = Size(s - inset * 2f, s - inset * 2f)
-        val stroke = Stroke(width = s * 0.095f, cap = StrokeCap.Round)
-        drawArc(Color(0xFFEADDFF), 200f, 100f, false, Offset(inset, inset), arcSize, style = stroke)
-        drawArc(Color(0xFFEADDFF), 20f, 100f, false, Offset(inset, inset), arcSize, style = stroke)
-        drawCircle(Color(0xFFEADDFF), radius = s * 0.075f, center = Offset(size.width / 2f, size.height / 2f))
-    }
-}
+        val minDim = size.minDimension
+        val iconSize = minDim * 0.92f
+        val left = (size.width - iconSize) / 2f
+        val top = (size.height - iconSize) / 2f
+        val corner = iconSize * 0.225f
 
-private fun loadKShareAppIconPainter(): Painter {
-    val bmp = runCatching {
-        KShareAppIconPainter::class.java
-            .getResourceAsStream("/installer/kshare.png")
-            ?.use { ImageIO.read(it) }
-            ?.toComposeImageBitmap()
-    }.getOrNull()
-    return if (bmp != null) BitmapPainter(bmp) else KShareAppIconPainter
+        drawRoundRect(
+            brush = Brush.linearGradient(
+                colors = listOf(Color(0xFF5B9BFF), Color(0xFF1B4FD8)),
+                start = Offset(left, top),
+                end = Offset(left + iconSize, top + iconSize),
+            ),
+            topLeft = Offset(left, top),
+            size = Size(iconSize, iconSize),
+            cornerRadius = CornerRadius(corner, corner),
+        )
+
+        val cx = size.width / 2f
+        val cy = size.height / 2f
+        val arcR = iconSize * (22f / 72f)
+        val arcTopLeft = Offset(cx - arcR, cy - arcR)
+        val arcSize = Size(arcR * 2f, arcR * 2f)
+        val stroke = Stroke(width = iconSize * (8f / 72f), cap = StrokeCap.Round)
+
+        drawArc(Color.White, 200f, 100f, false, arcTopLeft, arcSize, style = stroke)
+        drawArc(Color.White, 20f, 100f, false, arcTopLeft, arcSize, style = stroke)
+        drawCircle(Color.White, radius = iconSize * (6f / 72f), center = Offset(cx, cy))
+    }
 }
 
 private fun isSupportedFileDrag(flavors: Array<DataFlavor>): Boolean =
@@ -111,14 +119,12 @@ private fun parseUriListToFiles(raw: String): List<File> {
 }
 
 private fun extractDroppedFiles(transferable: Transferable): List<File> {
-    // 1) Windows Explorer / macOS Finder (javaFileListFlavor)
     if (transferable.isDataFlavorSupported(DataFlavor.javaFileListFlavor)) {
         val list = runCatching { transferable.getTransferData(DataFlavor.javaFileListFlavor) as? List<*> }.getOrNull()
         val files = list?.filterIsInstance<File>()?.filter { it.exists() && it.isFile }.orEmpty()
         if (files.isNotEmpty()) return files
     }
 
-    // 2) Linux / X11 XDND dosya gezginleri (pcmanfm, thunar, nautilus -> text/uri-list)
     val uriFlavors = transferable.transferDataFlavors.filter { f ->
         f.primaryType.equals("text", ignoreCase = true) && f.subType.equals("uri-list", ignoreCase = true)
     }
@@ -137,7 +143,6 @@ private fun extractDroppedFiles(transferable: Transferable): List<File> {
         }
     }
 
-    // 3) Yedek: duz metin icinde file:// URI listesi
     if (transferable.isDataFlavorSupported(DataFlavor.stringFlavor)) {
         val text = runCatching { transferable.getTransferData(DataFlavor.stringFlavor) as? String }.getOrNull()
         if (!text.isNullOrBlank()) {
@@ -181,7 +186,7 @@ fun main() = application {
         )
     }
     val settingsState by settings.state.collectAsState()
-    val appIcon = remember { loadKShareAppIconPainter() }
+    val appIcon: Painter = KShareAppIconPainter
 
     var windowVisible by remember { mutableStateOf(true) }
     var droppedFiles by remember { mutableStateOf<List<File>>(emptyList()) }
