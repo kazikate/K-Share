@@ -40,6 +40,9 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.kshare.desktop.DesktopI18n
+import com.kshare.desktop.dt
+import com.kshare.desktop.isDesktopTr
 import com.kshare.desktop.net.DesktopStatsSnapshot
 import com.kshare.desktop.net.DesktopStatsStore
 
@@ -51,7 +54,10 @@ internal fun StatsScreen(
     onClearStats: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val days = remember(snapshot) { snapshot.last7Days() }
+    val isTr = isDesktopTr()
+    val days = remember(snapshot, isTr) {
+        snapshot.last7Days(locale = DesktopI18n.localeFor(isTr))
+    }
     var selectedDayIndex by remember(days) { mutableIntStateOf(days.lastIndex.coerceAtLeast(0)) }
     var showDaily by remember { mutableStateOf(false) }
     var confirmReset by remember { mutableStateOf(false) }
@@ -73,16 +79,19 @@ internal fun StatsScreen(
         ) {
             Column {
                 Text(
-                    text = "Transfer Statistics",
+                    text = dt("Aktarım İstatistikleri", "Transfer Statistics"),
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     color = scheme.onSurface,
                 )
                 Text(
                     text = if (showDaily && selectedDay != null) {
-                        "Daily detail · ${selectedDay.shortLabel} (${selectedDay.dateKey})"
+                        dt(
+                            "Günlük detay · ${selectedDay.shortLabel} (${selectedDay.dateKey})",
+                            "Daily detail · ${selectedDay.shortLabel} (${selectedDay.dateKey})",
+                        )
                     } else {
-                        "All-time summary"
+                        dt("Tüm zamanlar özeti", "All-time summary")
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = scheme.onSurfaceVariant,
@@ -91,7 +100,7 @@ internal fun StatsScreen(
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (!showDaily) {
-                    Button(onClick = { showDaily = false }, shape = CircleShape) { Text("All") }
+                    Button(onClick = { showDaily = false }, shape = CircleShape) { Text(dt("Tümü", "All")) }
                 } else {
                     FilledTonalButton(
                         onClick = { showDaily = false },
@@ -100,11 +109,11 @@ internal fun StatsScreen(
                             containerColor = scheme.surfaceContainerHigh,
                             contentColor = scheme.onSurface,
                         ),
-                    ) { Text("All") }
+                    ) { Text(dt("Tümü", "All")) }
                 }
 
                 if (showDaily) {
-                    Button(onClick = { showDaily = true }, shape = CircleShape) { Text("Daily") }
+                    Button(onClick = { showDaily = true }, shape = CircleShape) { Text(dt("Günlük", "Daily")) }
                 } else {
                     FilledTonalButton(
                         onClick = { showDaily = true },
@@ -113,7 +122,7 @@ internal fun StatsScreen(
                             containerColor = scheme.surfaceContainerHigh,
                             contentColor = scheme.onSurface,
                         ),
-                    ) { Text("Daily") }
+                    ) { Text(dt("Günlük", "Daily")) }
                 }
 
                 if (snapshot.overall.totalCount > 0) {
@@ -134,7 +143,7 @@ internal fun StatsScreen(
                     ) {
                         Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text(if (confirmReset) "Confirm?" else "Reset")
+                        Text(if (confirmReset) dt("Emin misin?", "Confirm?") else dt("Sıfırla", "Reset"))
                     }
                 }
             }
@@ -152,38 +161,42 @@ internal fun StatsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
-                        text = "Statistics tracking is currently turned off.",
+                        text = dt("İstatistik takibi şu anda kapalı.", "Statistics tracking is currently turned off."),
                         style = MaterialTheme.typography.titleSmall,
                         color = scheme.onSecondaryContainer,
                     )
-                    Button(onClick = onEnableStats, shape = CircleShape) { Text("Enable") }
+                    Button(onClick = onEnableStats, shape = CircleShape) { Text(dt("Etkinleştir", "Enable")) }
                 }
             }
         }
 
+        val successPct = (activeBucket.successRate * 100f).toInt()
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             StatMetricCard(
-                title = "Data Transferred",
+                title = dt("Aktarılan Veri", "Data Transferred"),
                 value = DesktopStatsStore.formatBytes(activeBucket.totalBytes),
-                subtitle = "${activeBucket.totalCount} transfers",
+                subtitle = dt("${activeBucket.totalCount} aktarım", "${activeBucket.totalCount} transfers"),
                 containerColor = scheme.primaryContainer,
                 contentColor = scheme.onPrimaryContainer,
                 modifier = Modifier.weight(1f),
             )
             StatMetricCard(
-                title = "Average Speed",
+                title = dt("Ortalama Hız", "Average Speed"),
                 value = DesktopStatsStore.formatSpeed(activeBucket.avgSpeedBps),
-                subtitle = "Peak: ${DesktopStatsStore.formatSpeed(activeBucket.maxSpeedBps)}",
+                subtitle = dt(
+                    "Zirve: ${DesktopStatsStore.formatSpeed(activeBucket.maxSpeedBps)}",
+                    "Peak: ${DesktopStatsStore.formatSpeed(activeBucket.maxSpeedBps)}",
+                ),
                 containerColor = scheme.secondaryContainer,
                 contentColor = scheme.onSecondaryContainer,
                 modifier = Modifier.weight(1f),
             )
             StatMetricCard(
-                title = "Success Rate",
-                value = if (activeBucket.totalCount > 0) "%${(activeBucket.successRate * 100f).toInt()}" else "—",
+                title = dt("Başarı Oranı", "Success Rate"),
+                value = if (activeBucket.totalCount > 0) dt("%$successPct", "$successPct%") else "—",
                 subtitle = "${activeBucket.successCount} ✓ · ${activeBucket.failedCount} ✕",
                 containerColor = scheme.tertiaryContainer,
                 contentColor = scheme.onTertiaryContainer,
@@ -211,7 +224,7 @@ internal fun StatsScreen(
                     verticalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
-                        text = "Last 7 Days (Click a day for details)",
+                        text = dt("Son 7 Gün (Detay için bir güne tıkla)", "Last 7 Days (Click a day for details)"),
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = scheme.onSurface,
@@ -308,14 +321,14 @@ internal fun StatsScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Text(
-                            text = "Device Breakdown",
+                            text = dt("Cihaz Dağılımı", "Device Breakdown"),
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = scheme.onSurface,
                         )
                         if (topDevices.isEmpty()) {
                             Text(
-                                text = "No device history recorded yet.",
+                                text = dt("Henüz cihaz geçmişi kaydedilmedi.", "No device history recorded yet."),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = scheme.onSurfaceVariant,
                             )
@@ -353,14 +366,18 @@ internal fun StatsScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
-                            text = if (showDaily && selectedDay != null) "${selectedDay.shortLabel} Activity" else "Recent Activity",
+                            text = if (showDaily && selectedDay != null) {
+                                dt("${selectedDay.shortLabel} Etkinliği", "${selectedDay.shortLabel} Activity")
+                            } else {
+                                dt("Son Etkinlikler", "Recent Activity")
+                            },
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = scheme.onSurface,
                         )
                         if (dayLogs.isEmpty()) {
                             Text(
-                                text = "Completed transfers will appear here.",
+                                text = dt("Tamamlanan aktarımlar burada görünecek.", "Completed transfers will appear here."),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = scheme.onSurfaceVariant,
                             )
