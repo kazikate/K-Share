@@ -81,13 +81,27 @@ import com.kshare.desktop.net.DesktopSettingsState
 import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.charset.StandardCharsets
+import java.util.Properties
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private enum class SegmentPos { Single, Top, Middle, Bottom }
 
-private const val APP_VERSION = "v1.0.0"
+private val APP_VERSION: String by lazy {
+    val raw = runCatching {
+        DesktopSettingsTab::class.java
+            .getResourceAsStream("/kshare-version.properties")
+            ?.use { ins ->
+                Properties().apply { load(ins) }.getProperty("version")?.trim()
+            }
+    }.getOrNull()
+        ?.takeIf { it.isNotEmpty() }
+        ?: DesktopSettingsTab::class.java.`package`?.implementationVersion?.trim()?.takeIf { it.isNotEmpty() }
+        ?: "1.0.0"
+    if (raw.startsWith("v", ignoreCase = true)) raw else "v$raw"
+}
+
 private const val GITHUB_DEV_URL = "https://github.com/kazikate"
 private const val GITHUB_REPO_URL = "https://github.com/kazikate/K-Share"
 private const val GITHUB_RELEASES_URL = "https://github.com/kazikate/K-Share/releases"
@@ -398,10 +412,10 @@ internal fun SettingsScreen(
                                         if (latestTag == null) {
                                             updateStatus = "Could not reach GitHub · Opening Releases page…"
                                             DesktopOsActions.openUrl(GITHUB_RELEASES_URL)
-                                        } else if (latestTag.equals(APP_VERSION, ignoreCase = true)) {
-                                            updateStatus = "You are up to date ($latestTag)"
+                                        } else if (!isNewerRelease(latestTag, APP_VERSION)) {
+                                            updateStatus = "You are up to date ($APP_VERSION · latest: $latestTag)"
                                         } else {
-                                            updateStatus = "Latest release: $latestTag · Click Releases below to download"
+                                            updateStatus = "New release available: $latestTag · Opening Releases…"
                                             DesktopOsActions.openUrl(GITHUB_RELEASES_URL)
                                         }
                                     }
@@ -482,6 +496,26 @@ internal fun SettingsScreen(
             },
         )
     }
+}
+
+private fun parseSemverParts(version: String): List<Int> =
+    version.trim()
+        .removePrefix("v")
+        .removePrefix("V")
+        .substringBefore('-')
+        .split('.')
+        .map { it.toIntOrNull() ?: 0 }
+
+private fun isNewerRelease(latestTag: String, currentVersion: String): Boolean {
+    val latest = parseSemverParts(latestTag)
+    val current = parseSemverParts(currentVersion)
+    val maxLen = maxOf(latest.size, current.size)
+    for (i in 0 until maxLen) {
+        val l = latest.getOrElse(i) { 0 }
+        val c = current.getOrElse(i) { 0 }
+        if (l != c) return l > c
+    }
+    return false
 }
 
 private suspend fun fetchLatestReleaseTag(): String? = withContext(Dispatchers.IO) {
