@@ -104,6 +104,7 @@ dependencies {
 val installerAssetsDir = layout.buildDirectory.dir("installer-assets")
 val jpackageResDir = layout.buildDirectory.dir("installer-assets/jpackage-res")
 val generatedIconFile = layout.buildDirectory.file("installer-assets/kshare.ico")
+val generatedPngIconFile = layout.buildDirectory.file("installer-assets/kshare.png")
 
 fun drawKShareLauncherIcon(g: Graphics2D, x: Double, y: Double, size: Double) {
     val arcDiameter = size * 0.45
@@ -257,6 +258,18 @@ fun readDefaultMainWxs(): String? {
     return null
 }
 
+fun findJPackageBinary(): File {
+    val javaHome = File(System.getProperty("java.home"))
+    val envJavaHome = System.getenv("JAVA_HOME")?.takeIf { it.isNotBlank() }?.let(::File)
+    return listOfNotNull(
+        File(javaHome, "bin/jpackage.exe"),
+        File(javaHome, "bin/jpackage"),
+        envJavaHome?.let { File(it, "bin/jpackage.exe") },
+        envJavaHome?.let { File(it, "bin/jpackage") },
+    ).firstOrNull { it.isFile }
+        ?: throw GradleException("jpackage executable not found under ${javaHome.absolutePath}")
+}
+
 val generateInstallerAssets by tasks.registering {
     val assetsDir = installerAssetsDir
     val resDir = jpackageResDir
@@ -265,7 +278,7 @@ val generateInstallerAssets by tasks.registering {
     val isWindowsHost = System.getProperty("os.name").orEmpty().lowercase().contains("win")
 
     inputs.property("displayVer", displayVer)
-    inputs.property("installerDesignRev", 4)
+    inputs.property("installerDesignRev", 5)
     inputs.dir(customDir).optional()
     outputs.dir(assetsDir)
 
@@ -276,6 +289,7 @@ val generateInstallerAssets by tasks.registering {
         val customDialogFile = customDir.file("dialog.bmp").asFile
         val customBannerFile = customDir.file("banner.bmp").asFile
 
+        // Windows ICO
         val icoFile = outDir.resolve("kshare.ico")
         if (customIcoFile.isFile) {
             customIcoFile.copyTo(icoFile, overwrite = true)
@@ -284,7 +298,12 @@ val generateInstallerAssets by tasks.registering {
         }
         icoFile.copyTo(jpRes.resolve("K-Share.ico"), overwrite = true)
 
-        // 1) Sol dikey kurulum banneri (493x312, sol 164px gorsel panel, sag taraf saf beyaz)
+        // Linux 512x512 PNG (vektor tabanli)
+        val pngFile = outDir.resolve("kshare.png")
+        ImageIO.write(renderCrispLauncherIcon(512, padRatio = 0.04), "png", pngFile)
+        pngFile.copyTo(jpRes.resolve("K-Share.png"), overwrite = true)
+
+        // Windows sol dikey kurulum banneri (493x312)
         val dialogBmp = jpRes.resolve("dialog.bmp")
         if (customDialogFile.isFile) {
             customDialogFile.copyTo(dialogBmp, overwrite = true)
@@ -296,17 +315,14 @@ val generateInstallerAssets by tasks.registering {
             g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC)
             g.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY)
 
-            // Sag metin alani (WiX icin saf beyaz)
             g.color = Color.WHITE
             g.fillRect(0, 0, 493, 312)
 
-            // Sol panel: derin koyu lacivert dikey gecis
             g.paint = GradientPaint(0f, 0f, Color(0x0E, 0x15, 0x25), 0f, 312f, Color(0x16, 0x23, 0x42))
             g.fillRect(0, 0, 164, 312)
 
             g.clip = Rectangle(0, 0, 164, 312)
 
-            // Ikon arkasinda yumusak mavi derinlik pariltisi
             g.paint = RadialGradientPaint(
                 Point2D.Float(82f, 112f),
                 118f,
@@ -319,44 +335,36 @@ val generateInstallerAssets by tasks.registering {
             )
             g.fillRect(0, 0, 164, 312)
 
-            // Ikon merkezli iki ince, simetrik sinyal halkasi
             g.stroke = BasicStroke(1.2f)
             g.color = Color(0x93, 0xC5, 0xFD, 28)
             g.draw(Ellipse2D.Double(82.0 - 52.0, 112.0 - 52.0, 104.0, 104.0))
             g.color = Color(0x93, 0xC5, 0xFD, 14)
             g.draw(Ellipse2D.Double(82.0 - 72.0, 112.0 - 72.0, 144.0, 144.0))
 
-            // Ikonun altina hafif golge
             g.color = Color(0x00, 0x00, 0x00, 72)
             g.fill(RoundRectangle2D.Double(46.0, 80.0, 72.0, 72.0, 32.0, 32.0))
 
-            // 4x supersampled keskin mavi K-Share ikonu (72x72)
             val crispIcon = renderCrispLauncherIcon(72, padRatio = 0.0)
             g.drawImage(crispIcon, 46, 76, null)
 
-            // Baslik: K-Share
             g.font = Font("Segoe UI", Font.BOLD, 19)
             g.color = Color(0xF8, 0xFA, 0xFC)
             val title = "K-Share"
             g.drawString(title, (164 - g.fontMetrics.stringWidth(title)) / 2, 182)
 
-            // Ince mavi ayirici cizgi
             g.color = Color(0x5B, 0x9B, 0xFF)
             g.fill(RoundRectangle2D.Double(70.0, 193.0, 24.0, 2.5, 2.5, 2.5))
 
-            // Dinamik surum etiketi
             g.font = Font("Segoe UI", Font.PLAIN, 11)
             g.color = Color(0x94, 0xA3, 0xB8)
             val verText = if (displayVer.length > 20) displayVer.take(19) + "…" else displayVer
             g.drawString(verText, (164 - g.fontMetrics.stringWidth(verText)) / 2, 214)
 
-            // Alt bilgi
             g.font = Font("Segoe UI", Font.PLAIN, 10)
             g.color = Color(0x64, 0x74, 0x8B)
             val footer = "Fast · Local · Encrypted"
             g.drawString(footer, (164 - g.fontMetrics.stringWidth(footer)) / 2, 288)
 
-            // Ince dikey ayirici
             g.clip = null
             g.color = Color(0xE2, 0xE8, 0xF0)
             g.fillRect(163, 0, 1, 312)
@@ -364,7 +372,7 @@ val generateInstallerAssets by tasks.registering {
             ImageIO.write(img, "bmp", dialogBmp)
         }
 
-        // 2) Ust baslik bandi ve sag ust mavi K-Share ikonu (493x58)
+        // Windows ust baslik bandi ve sag ust mavi K-Share ikonu (493x58)
         val bannerBmp = jpRes.resolve("banner.bmp")
         if (customBannerFile.isFile) {
             customBannerFile.copyTo(bannerBmp, overwrite = true)
@@ -387,7 +395,7 @@ val generateInstallerAssets by tasks.registering {
             ImageIO.write(img, "bmp", bannerBmp)
         }
 
-        // 3) main.wxs dosyasini yamala
+        // Windows WiX main.wxs yamasi
         val raw = readDefaultMainWxs()
         if (raw == null) {
             if (isWindowsHost) {
@@ -436,7 +444,7 @@ val generateInstallerAssets by tasks.registering {
 
         val outWxs = jpRes.resolve("main.wxs")
         outWxs.writeText(patched)
-        logger.lifecycle("K-Share installer: Patched ${outWxs.canonicalPath} (dialog=$escDialog, banner=$escBanner)")
+        logger.lifecycle("K-Share installer: Patched ${outWxs.canonicalPath}")
     }
 }
 
@@ -465,6 +473,14 @@ compose.desktop {
                 perUserInstall = true
                 iconFile.set(generatedIconFile)
                 upgradeUuid = "9B4E3E14-8A12-4F55-9F21-7A6B2D8C4E10"
+            }
+
+            linux {
+                debMaintainer = "kazikate"
+                menuGroup = "Network"
+                appCategory = "Network"
+                shortcut = true
+                iconFile.set(generatedPngIconFile)
             }
         }
     }
@@ -499,16 +515,7 @@ tasks.register("packageCustomExe") {
         outDir.listFiles { f -> f.isFile && f.name.endsWith(".exe", ignoreCase = true) }
             ?.forEach { it.delete() }
 
-        val javaHome = File(System.getProperty("java.home"))
-        val envJavaHome = System.getenv("JAVA_HOME")?.takeIf { it.isNotBlank() }?.let(::File)
-        val jpackageBin = listOfNotNull(
-            File(javaHome, "bin/jpackage.exe"),
-            File(javaHome, "bin/jpackage"),
-            envJavaHome?.let { File(it, "bin/jpackage.exe") },
-            envJavaHome?.let { File(it, "bin/jpackage") },
-        ).firstOrNull { it.isFile }
-            ?: throw GradleException("jpackage executable not found under ${javaHome.absolutePath}")
-
+        val jpackageBin = findJPackageBinary()
         val cmd = listOf(
             jpackageBin.absolutePath,
             "--type", "exe",
@@ -528,7 +535,7 @@ tasks.register("packageCustomExe") {
             "--verbose",
         )
 
-        logger.lifecycle("K-Share installer: Running ${cmd.joinToString(" ")}")
+        logger.lifecycle("K-Share Windows installer: Running ${cmd.joinToString(" ")}")
         val proc = ProcessBuilder(cmd).redirectErrorStream(true).start()
         val output = StringBuilder()
         proc.inputStream.bufferedReader().useLines { lines ->
@@ -544,6 +551,109 @@ tasks.register("packageCustomExe") {
         val logText = output.toString()
         if (!logText.contains("Using custom package resource") || !logText.contains("main.wxs")) {
             throw GradleException("jpackage did not load custom main.wxs from ${resDir.absolutePath}")
+        }
+    }
+}
+
+tasks.register("packageCustomDeb") {
+    group = "distribution"
+    description = "Builds Linux .deb package with crisp vector icon, menu shortcut and StartupWMClass."
+    dependsOn("createDistributable", generateInstallerAssets)
+
+    val appImageDir = layout.buildDirectory.dir("compose/binaries/main/app/K-Share")
+    val debOutDir = layout.buildDirectory.dir("compose/binaries/main/deb")
+    val pngIconProvider = generatedPngIconFile
+    val pkgVersion = ksharePackageVersion
+
+    doLast {
+        val appImg = appImageDir.get().asFile
+        if (!appImg.isDirectory) {
+            throw GradleException("Linux app image not found: ${appImg.absolutePath}")
+        }
+
+        // App-image icinde 512px PNG ikonun bulundugundan emin ol
+        val embeddedIcon = File(appImg, "lib/K-Share.png")
+        val generatedPng = pngIconProvider.get().asFile
+        if (!embeddedIcon.isFile && generatedPng.isFile) {
+            embeddedIcon.parentFile?.mkdirs()
+            generatedPng.copyTo(embeddedIcon, overwrite = true)
+        }
+
+        val outDir = debOutDir.get().asFile.apply { mkdirs() }
+        outDir.listFiles { f -> f.isFile && f.name.endsWith(".deb", ignoreCase = true) }
+            ?.forEach { it.delete() }
+
+        val jpackageBin = findJPackageBinary()
+        val cmd = listOf(
+            jpackageBin.absolutePath,
+            "--type", "deb",
+            "--name", "K-Share",
+            "--app-version", pkgVersion,
+            "--vendor", "kazikate",
+            "--description", "Fast, encrypted local file sharing across Phone, Watch, TV and PC",
+            "--app-image", appImg.absolutePath,
+            "--dest", outDir.absolutePath,
+            "--linux-package-name", "k-share",
+            "--linux-deb-maintainer", "kazikate",
+            "--linux-menu-group", "Network",
+            "--linux-app-category", "Network",
+            "--linux-shortcut",
+            "--verbose",
+        )
+
+        logger.lifecycle("K-Share Linux deb: Running ${cmd.joinToString(" ")}")
+        val proc = ProcessBuilder(cmd).redirectErrorStream(true).start()
+        proc.inputStream.bufferedReader().useLines { lines ->
+            lines.forEach { logger.lifecycle(it) }
+        }
+        val exitCode = proc.waitFor()
+        if (exitCode != 0) {
+            throw GradleException("jpackage deb failed with exit code $exitCode")
+        }
+
+        val debFile = outDir.listFiles { f -> f.isFile && f.name.endsWith(".deb", ignoreCase = true) }
+            ?.firstOrNull()
+            ?: throw GradleException("No .deb file produced in ${outDir.absolutePath}")
+
+        // Dock / gorev cubugunda Java ikonu yerine K-Share ikonu gorunmesi icin StartupWMClass ekle
+        val unpackDir = File(outDir, "_deb_repack").apply {
+            deleteRecursively()
+            mkdirs()
+        }
+        try {
+            val unpackCode = ProcessBuilder("dpkg-deb", "-R", debFile.absolutePath, unpackDir.absolutePath)
+                .redirectErrorStream(true)
+                .start()
+                .waitFor()
+            if (unpackCode == 0) {
+                var modified = false
+                unpackDir.walkTopDown()
+                    .filter { it.isFile && it.name.endsWith(".desktop") }
+                    .forEach { df ->
+                        val text = df.readText()
+                        if (!text.contains("StartupWMClass=")) {
+                            df.writeText(text.trimEnd() + "\nStartupWMClass=com-kshare-desktop-MainKt\n")
+                            modified = true
+                            logger.lifecycle("K-Share Linux deb: Added StartupWMClass to ${df.relativeTo(unpackDir)}")
+                        }
+                    }
+                if (modified) {
+                    val repacked = File(outDir, "${debFile.name}.tmp")
+                    val packCode = ProcessBuilder("dpkg-deb", "--root-owner-group", "-b", unpackDir.absolutePath, repacked.absolutePath)
+                        .redirectErrorStream(true)
+                        .start()
+                        .waitFor()
+                    if (packCode == 0 && repacked.isFile) {
+                        debFile.delete()
+                        repacked.renameTo(debFile)
+                    } else {
+                        repacked.delete()
+                        logger.warn("K-Share Linux deb: Repack failed (exit=$packCode), keeping original .deb")
+                    }
+                }
+            }
+        } finally {
+            unpackDir.deleteRecursively()
         }
     }
 }
