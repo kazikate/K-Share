@@ -240,6 +240,115 @@ jobs:
           $appDir = "desktop\build\compose\binaries\main\app\K-Share"
           Compress-Archive -Path "$appDir\*" -DestinationPath "desktop\build\K-Share-Desktop-Windows-Portable.zip" -Force
 
+      - name: Build Microsoft Store MSIX package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          $appDir = "desktop\build\compose\binaries\main\app\K-Share"
+          if (-not (Test-Path (Join-Path $appDir "K-Share.exe"))) {
+            throw "K-Share.exe not found at $appDir"
+          }
+
+          $baseVer = ($env:KSHARE_VERSION_NAME -split '-')[0]
+          if ($baseVer -match '^\d+\.\d+\.\d+$') {
+            $msixVersion = "$baseVer.0"
+          } else {
+            $msixVersion = "4.0.0.0"
+          }
+          Write-Host "MSIX Version: $msixVersion"
+
+          $stage = "desktop\build\msix-stage"
+          $assets = Join-Path $stage "Assets"
+          if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
+          New-Item -ItemType Directory -Path $assets -Force | Out-Null
+
+          Copy-Item -Path "$appDir\*" -Destination $stage -Recurse -Force
+
+          Add-Type -AssemblyName System.Drawing
+          $iconCandidate = if (Test-Path "docs\icon.png") { "docs\icon.png" } else { "desktop\build\installer-assets\kshare.png" }
+          $srcIcon = Resolve-Path $iconCandidate
+          $orig = [System.Drawing.Image]::FromFile($srcIcon)
+
+          function Save-ResizedPng([string]$outPath, [int]$size) {
+            $bmp = New-Object System.Drawing.Bitmap($size, $size)
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+            $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::HighQuality
+            $g.Clear([System.Drawing.Color]::Transparent)
+            $g.DrawImage($orig, 0, 0, $size, $size)
+            $bmp.Save($outPath, [System.Drawing.Imaging.ImageFormat]::Png)
+            $g.Dispose()
+            $bmp.Dispose()
+          }
+
+          Save-ResizedPng (Join-Path $assets "StoreLogo.png") 50
+          Save-ResizedPng (Join-Path $assets "Square44x44Logo.png") 44
+          Save-ResizedPng (Join-Path $assets "Square150x150Logo.png") 150
+          $orig.Dispose()
+
+          $manifest = @"
+          <?xml version="1.0" encoding="utf-8"?>
+          <Package
+            xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+            xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+            xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+            IgnorableNamespaces="uap rescap">
+
+            <Identity
+              Name="Kazikate.K-ShareLocalFileTransfer"
+              Publisher="CN=467C7430-8FED-4081-97CB-B14481E5B7A1"
+              Version="$msixVersion"
+              ProcessorArchitecture="x64" />
+
+            <Properties>
+              <DisplayName>K-Share: Local File Transfer</DisplayName>
+              <PublisherDisplayName>kazikate</PublisherDisplayName>
+              <Logo>Assets\StoreLogo.png</Logo>
+            </Properties>
+
+            <Dependencies>
+              <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.22621.0" />
+            </Dependencies>
+
+            <Resources>
+              <Resource Language="en-US" />
+              <Resource Language="tr-TR" />
+            </Resources>
+
+            <Applications>
+              <Application Id="KShare" Executable="K-Share.exe" EntryPoint="Windows.FullTrustApplication">
+                <uap:VisualElements
+                  DisplayName="K-Share: Local File Transfer"
+                  Description="Fast, offline, encrypted file transfer across Android, Android TV, Wear OS, Windows, Linux, and browsers."
+                  BackgroundColor="transparent"
+                  Square150x150Logo="Assets\Square150x150Logo.png"
+                  Square44x44Logo="Assets\Square44x44Logo.png" />
+              </Application>
+            </Applications>
+
+            <Capabilities>
+              <rescap:Capability Name="runFullTrust" />
+              <Capability Name="internetClientServer" />
+              <Capability Name="privateNetworkClientServer" />
+            </Capabilities>
+          </Package>
+          "@
+          Set-Content -Path (Join-Path $stage "AppxManifest.xml") -Value $manifest -Encoding UTF8
+
+          $makeappx = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\makeappx.exe" |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1
+
+          if (-not $makeappx) {
+            throw "makeappx.exe not found"
+          }
+
+          New-Item -ItemType Directory -Path "desktop\build\msix" -Force | Out-Null
+          $outMsix = "desktop\build\msix\K-Share-$baseVer-x64.msix"
+          & $makeappx.FullName pack /d $stage /p $outMsix /o
+          if ($LASTEXITCODE -ne 0) { throw "makeappx pack failed with exit code $LASTEXITCODE" }
+
       - name: Build ARM64 JAR for Phone (Termux)
         run: .\gradlew.bat :desktop:packageArm64Jar -PdesktopTarget=linux-arm64 --stacktrace
 
@@ -255,6 +364,13 @@ jobs:
         with:
           name: K-Share-Windows-Portable
           path: desktop/build/K-Share-Desktop-Windows-Portable.zip
+          retention-days: 14
+
+      - name: Upload Microsoft Store MSIX
+        uses: actions/upload-artifact@v4
+        with:
+          name: K-Share-Windows-MSIX
+          path: desktop/build/msix/*.msix
           retention-days: 14
 
       - name: Upload ARM64 JAR
