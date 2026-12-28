@@ -298,10 +298,12 @@ jobs:
           echo "KSHARE_VERSION_NAME=$VER" >> "$GITHUB_ENV"
           echo "Computed K-Share Linux version: $VER"
 
-      - name: Install Xvfb for Headless Screenshots
+      - name: Install Xvfb and System Fonts
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb
+          sudo apt-get install -y xvfb fonts-noto-core fonts-liberation
+          sudo apt-get install -y fonts-ubuntu || true
+          fc-cache -f || true
 
       - name: Render Desktop Screenshots (Linux)
         run: |
@@ -325,6 +327,7 @@ jobs:
           rm -rf "$APP_DIR"
           mkdir -p "$APP_DIR/usr"
           cp -r desktop/build/compose/binaries/main/app/K-Share/* "$APP_DIR/usr/"
+          cp desktop/build/installer-assets/kshare.png "$APP_DIR/usr/lib/K-Share.png"
           cp desktop/build/installer-assets/kshare.png "$APP_DIR/k-share.png"
           cp desktop/build/installer-assets/kshare.png "$APP_DIR/.DirIcon"
 
@@ -354,19 +357,32 @@ jobs:
             "$APP_DIR" "desktop/build/K-Share-Desktop-Linux-x86_64.AppImage"
           ls -lh desktop/build/K-Share-Desktop-Linux-x86_64.AppImage
 
-      - name: Capture Linux Installer, Desktop Icon & Live App Screenshots
+      - name: Install Linux Desktop Screenshot Tools
+        continue-on-error: true
+        run: |
+          sudo apt-get install -y \
+            openbox pcmanfm tint2 scrot xdotool dbus-x11 x11-xserver-utils \
+            adwaita-icon-theme python3-pil
+          sudo apt-get install -y gdebi || true
+
+      - name: Capture Linux DEB Screenshots (All 4 Installer Tabs, Icon & Live App)
         continue-on-error: true
         run: |
           set -e
-          sudo apt-get install -y \
-            openbox pcmanfm tint2 scrot dbus-x11 x11-xserver-utils \
-            adwaita-icon-theme fonts-dejavu-core
-          sudo apt-get install -y gdebi || true
-
-          OUT_DIR="desktop/build/linux-installer-screenshots"
-          mkdir -p "$OUT_DIR" "$HOME/Desktop" "$HOME/.config/pcmanfm/default"
+          OUT_DIR="desktop/build/linux-deb-screenshots"
+          mkdir -p "$OUT_DIR" "$HOME/Desktop" "$HOME/.config/pcmanfm/default" "$HOME/.config/gtk-3.0"
+          rm -f "$HOME/Desktop/"*.desktop
 
           cp desktop/build/installer-assets/kshare.png "$OUT_DIR/00-linux-app-icon.png"
+
+          cat << 'EOF' > "$HOME/.config/gtk-3.0/settings.ini"
+          [Settings]
+          gtk-font-name=Noto Sans 10
+          gtk-icon-theme-name=Adwaita
+          gtk-xft-antialias=1
+          gtk-xft-hinting=1
+          gtk-xft-hintstyle=hintslight
+          EOF
 
           cat << 'EOF' > "$HOME/.config/pcmanfm/default/desktop-items-0.conf"
           [*]
@@ -374,13 +390,46 @@ jobs:
           desktop_bg=#141824
           desktop_fg=#f8fafc
           desktop_shadow=#0b0f19
-          desktop_font=DejaVu Sans 11
+          desktop_font=Noto Sans 11
           show_wm_menu=0
           sort=mtime;ascending;
           show_documents=0
           show_trash=0
           show_mounts=0
           EOF
+
+          cat << 'PYEOF' > /tmp/find_active_tab.py
+          from PIL import Image
+          import sys
+
+          img = Image.open(sys.argv[1]).convert("RGB")
+          w, h = img.size
+          px = img.load()
+
+          best = None
+          for y in range(200, h - 180):
+              x = 180
+              while x < w - 180:
+                  r, g, b = px[x, y]
+                  if b > 160 and (b - r) > 45:
+                      x0 = x
+                      while x < w - 180:
+                          r2, g2, b2 = px[x, y]
+                          if b2 > 160 and (b2 - r2) > 45:
+                              x += 1
+                          else:
+                              break
+                      run_len = x - x0
+                      if 40 <= run_len <= 220:
+                          best = (x0, x - 1, y)
+                  else:
+                      x += 1
+              if best:
+                  break
+
+          if best:
+              print(f"{best[0]} {best[1]} {best[2]}")
+          PYEOF
 
           DEB_FILE=$(ls desktop/build/compose/binaries/main/deb/*.deb | head -n 1)
           echo "Testing DEB: $DEB_FILE"
@@ -403,7 +452,44 @@ jobs:
             gdebi-gtk "$DEB_FILE" >/dev/null 2>&1 &
             GDEBI_PID=$!
             sleep 6
-            scrot "$OUT_DIR/01-linux-deb-installer.png"
+            scrot "$OUT_DIR/01-deb-tab1-description.png"
+
+            WIN_ID=$(xdotool search --onlyvisible --name "Package Installer" | head -n 1 || true)
+            if [ -n "$WIN_ID" ]; then
+              xdotool windowactivate --sync "$WIN_ID" || true
+              sleep 0.5
+            fi
+
+            click_next_tab() {
+              local prev_shot="$1"
+              local dx="$2"
+              local fallback_x="$3"
+              local coords
+              coords=$(python3 /tmp/find_active_tab.py "$prev_shot" || true)
+              if [ -n "$coords" ]; then
+                read -r x0 x1 yb <<< "$coords"
+                local tx=$((x1 + dx))
+                local ty=$((yb - 14))
+                echo "Found active tab [$x0..$x1, y=$yb] -> clicking ($tx, $ty)"
+                xdotool mousemove "$tx" "$ty" click 1
+              elif [ -n "$WIN_ID" ]; then
+                echo "Fallback click ($fallback_x, 136)"
+                xdotool mousemove --window "$WIN_ID" "$fallback_x" 136 click 1
+              fi
+            }
+
+            click_next_tab "$OUT_DIR/01-deb-tab1-description.png" 38 155
+            sleep 1.5
+            scrot "$OUT_DIR/02-deb-tab2-details.png"
+
+            click_next_tab "$OUT_DIR/02-deb-tab2-details.png" 52 255
+            sleep 1.5
+            scrot "$OUT_DIR/03-deb-tab3-included-files.png"
+
+            click_next_tab "$OUT_DIR/03-deb-tab3-included-files.png" 55 378
+            sleep 3.5
+            scrot "$OUT_DIR/04-deb-tab4-lintian.png"
+
             kill $GDEBI_PID 2>/dev/null || true
             sleep 1
           fi
@@ -418,23 +504,84 @@ jobs:
           pcmanfm --desktop >/dev/null 2>&1 &
           DESK_PID=$!
           sleep 4
-          scrot "$OUT_DIR/02-linux-desktop-icon.png"
+          scrot "$OUT_DIR/05-deb-desktop-icon.png"
 
           LIBGL_ALWAYS_SOFTWARE=1 _JAVA_OPTIONS="-Dskiko.renderApi=SOFTWARE" \
             /opt/k-share/bin/K-Share >/dev/null 2>&1 &
           APP_PID=$!
           sleep 8
-          scrot "$OUT_DIR/03-linux-installed-app-live.png"
+          scrot "$OUT_DIR/06-deb-installed-app-live.png"
 
           kill $APP_PID $DESK_PID $PANEL_PID $WM_PID 2>/dev/null || true
           ls -lh "$OUT_DIR"
 
-      - name: Upload Linux Installer & Desktop Screenshots
+      - name: Upload Linux DEB Screenshots
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: kshare-linux-installer-screenshots
-          path: desktop/build/linux-installer-screenshots/*.png
+          name: kshare-linux-deb-screenshots
+          path: desktop/build/linux-deb-screenshots/*.png
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Capture Linux AppImage Screenshots (Desktop Icon & Live App)
+        continue-on-error: true
+        run: |
+          set -e
+          OUT_DIR="desktop/build/linux-appimage-screenshots"
+          mkdir -p "$OUT_DIR" "$HOME/Desktop" "$HOME/.config/pcmanfm/default" "$HOME/.config/gtk-3.0"
+          rm -f "$HOME/Desktop/"*.desktop
+
+          APPIMAGE_PATH="$(pwd)/desktop/build/K-Share-Desktop-Linux-x86_64.AppImage"
+          ICON_PATH="$(pwd)/desktop/build/installer-assets/kshare.png"
+
+          cat << EOF > "$HOME/Desktop/K-Share-AppImage.desktop"
+          [Desktop Entry]
+          Type=Application
+          Name=K-Share (AppImage)
+          Comment=Fast, encrypted local file sharing across Phone, Watch, TV and PC
+          Exec=$APPIMAGE_PATH --appimage-extract-and-run
+          Icon=$ICON_PATH
+          Categories=Network;Utility;
+          Terminal=false
+          StartupWMClass=com-kshare-desktop-MainKt
+          EOF
+          chmod +x "$HOME/Desktop/K-Share-AppImage.desktop"
+
+          Xvfb :98 -screen 0 1280x720x24 -ac >/dev/null 2>&1 &
+          XVFB_PID=$!
+          trap 'kill $XVFB_PID 2>/dev/null || true' EXIT
+          sleep 1
+          export DISPLAY=:98
+
+          eval "$(dbus-launch --sh-syntax)"
+          xsetroot -solid "#141824" || true
+          openbox >/dev/null 2>&1 &
+          WM_PID=$!
+          tint2 >/dev/null 2>&1 &
+          PANEL_PID=$!
+          sleep 1
+
+          pcmanfm --desktop >/dev/null 2>&1 &
+          DESK_PID=$!
+          sleep 4
+          scrot "$OUT_DIR/01-appimage-desktop-icon.png"
+
+          LIBGL_ALWAYS_SOFTWARE=1 _JAVA_OPTIONS="-Dskiko.renderApi=SOFTWARE" \
+            "$APPIMAGE_PATH" --appimage-extract-and-run >/dev/null 2>&1 &
+          APP_PID=$!
+          sleep 10
+          scrot "$OUT_DIR/02-appimage-live-app.png"
+
+          kill $APP_PID $DESK_PID $PANEL_PID $WM_PID 2>/dev/null || true
+          ls -lh "$OUT_DIR"
+
+      - name: Upload Linux AppImage Screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kshare-linux-appimage-screenshots
+          path: desktop/build/linux-appimage-screenshots/*.png
           if-no-files-found: ignore
           retention-days: 7
 
