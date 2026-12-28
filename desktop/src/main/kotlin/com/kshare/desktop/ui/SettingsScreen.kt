@@ -46,7 +46,6 @@ import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Gavel
 import androidx.compose.material.icons.rounded.NewReleases
 import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.PrivacyTip
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -119,7 +118,6 @@ internal fun SettingsScreen(
     var editingName by remember { mutableStateOf(false) }
     var nameDraft by remember(settingsState.deviceName) { mutableStateOf(settingsState.deviceName) }
 
-    var showPrivacyDialog by remember { mutableStateOf(false) }
     var showLicensesDialog by remember { mutableStateOf(false) }
     var updateStatus by remember { mutableStateOf("Current version: $APP_VERSION · Click to check GitHub Releases") }
     var checkingUpdate by remember { mutableStateOf(false) }
@@ -446,13 +444,6 @@ internal fun SettingsScreen(
 
                         DesktopStackActionRow(
                             pos = SegmentPos.Top,
-                            title = "Privacy Policy",
-                            subtitle = "100% local LAN transfers · No servers, no analytics",
-                            icon = Icons.Rounded.PrivacyTip,
-                            onClick = { showPrivacyDialog = true },
-                        )
-                        DesktopStackActionRow(
-                            pos = SegmentPos.Middle,
                             title = "Open Source Licenses",
                             subtitle = "Kotlin, Compose Multiplatform, ZXing, Material Icons",
                             icon = Icons.Rounded.Description,
@@ -469,26 +460,6 @@ internal fun SettingsScreen(
                 }
             }
         }
-    }
-
-    if (showPrivacyDialog) {
-        AlertDialog(
-            onDismissRequest = { showPrivacyDialog = false },
-            title = { Text("Privacy Policy", fontWeight = FontWeight.Bold) },
-            text = {
-                Text(
-                    "K-Share transfers files directly over your local Wi-Fi / Ethernet network using ephemeral ECDH (secp256r1) key exchange, ECDSA device identity pinning, and chunked AES-256-GCM encryption.\n\n" +
-                        "• Zero cloud relays or third-party servers\n" +
-                        "• Zero telemetry, ads, or analytics\n" +
-                        "• Settings, trusted device keys, and transfer statistics are stored strictly locally in ~/.kshare\n" +
-                        "• Internet access is only used when you check GitHub Releases for updates.",
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = { showPrivacyDialog = false }) { Text("Close") }
-            },
-        )
     }
 
     if (showLicensesDialog) {
