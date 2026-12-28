@@ -1,8 +1,11 @@
 package com.kshare.desktop.ui
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -11,7 +14,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -45,6 +47,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -61,6 +64,7 @@ import com.kshare.desktop.net.ShareStage
 import com.kshare.desktop.net.ShareState
 import com.kshare.desktop.net.TransferItem
 import java.io.File
+import kotlin.math.roundToInt
 
 @Composable
 internal fun ReceiveScreen(
@@ -96,68 +100,78 @@ internal fun ReceiveScreen(
                     .fillMaxWidth()
                     .padding(horizontal = 24.dp, vertical = 18.dp),
             ) {
-                val stackButtons = maxWidth < 860.dp
-                val badgeSize = if (stackButtons) 84.dp else 94.dp
+                val threshold = if (isTransferring) 740.dp else 920.dp
+                val stacked = maxWidth < threshold
+                val progress by animateFloatAsState(
+                    targetValue = if (stacked) 1f else 0f,
+                    animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+                    label = "receiveHeaderFlow",
+                )
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(18.dp),
-                ) {
-                    Box(Modifier.size(badgeSize), contentAlignment = Alignment.Center) {
-                        Box(
-                            Modifier
-                                .fillMaxSize()
-                                .graphicsLayer {
-                                    rotationZ = badgeSpin
-                                    shape = Cookie9SidedShape
-                                    clip = true
-                                }
-                                .background(scheme.primaryContainer),
-                        )
-                        DesktopGlyph(
-                            glyphSize = if (stackButtons) 40.dp else 44.dp,
-                            color = scheme.onPrimaryContainer,
-                            bg = scheme.primaryContainer,
-                        )
-                    }
+                ReceiveHeaderAnimatedLayout(
+                    progress = progress,
+                    info = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(18.dp),
+                        ) {
+                            Box(Modifier.size(90.dp), contentAlignment = Alignment.Center) {
+                                Box(
+                                    Modifier
+                                        .fillMaxSize()
+                                        .graphicsLayer {
+                                            rotationZ = badgeSpin
+                                            shape = Cookie9SidedShape
+                                            clip = true
+                                        }
+                                        .background(scheme.primaryContainer),
+                                )
+                                DesktopGlyph(
+                                    glyphSize = 42.dp,
+                                    color = scheme.onPrimaryContainer,
+                                    bg = scheme.primaryContainer,
+                                )
+                            }
 
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Text(
-                            text = when {
-                                isTransferring && state.paused -> "Transfer Paused"
-                                isTransferring -> "Receiving Files…"
-                                else -> "Ready to Receive"
-                            },
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = scheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    text = when {
+                                        isTransferring && state.paused -> "Transfer Paused"
+                                        isTransferring -> "Receiving Files…"
+                                        else -> "Ready to Receive"
+                                    },
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = scheme.onSurface,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
+                                )
+                                Text(
+                                    text = "Visible as: $deviceName  •  ${endpoint?.let { "LAN ${it.ip}" } ?: "Waiting for LAN…"}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = scheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
+                                )
+                            }
+                        }
+                    },
+                    actions = {
+                        ReceiveHeaderActions(
+                            isTransferring = isTransferring,
+                            paused = state.paused,
+                            onTogglePause = onTogglePause,
+                            onCancelTransfer = onCancelTransfer,
+                            onRefresh = onRefresh,
+                            onOpenWebQr = onOpenWebQr,
+                            onOpenFolder = onOpenFolder,
                         )
-                        Text(
-                            text = "Visible as: $deviceName  •  ${endpoint?.let { "LAN ${it.ip}" } ?: "Waiting for LAN…"}",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = scheme.onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-
-                    ReceiveHeaderActions(
-                        isTransferring = isTransferring,
-                        paused = state.paused,
-                        stacked = stackButtons,
-                        onTogglePause = onTogglePause,
-                        onCancelTransfer = onCancelTransfer,
-                        onRefresh = onRefresh,
-                        onOpenWebQr = onOpenWebQr,
-                        onOpenFolder = onOpenFolder,
-                    )
-                }
+                    },
+                )
             }
         }
 
@@ -296,10 +310,67 @@ internal fun ReceiveScreen(
 }
 
 @Composable
+private fun ReceiveHeaderAnimatedLayout(
+    progress: Float,
+    info: @Composable () -> Unit,
+    actions: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Layout(
+        content = {
+            Box { info() }
+            Box { actions() }
+        },
+        modifier = modifier.fillMaxWidth(),
+    ) { measurables, constraints ->
+        val p = progress.coerceIn(0f, 1f)
+        // Kavisli gecis: daralirken butonlar once asagi inip sonra sola kayar,
+        // genislerken once saga acilip sonra yukari cikar; yaziya hic degmez.
+        val pY = 1f - (1f - p) * (1f - p)
+        val pX = p * p
+
+        val hGap = 20.dp.roundToPx()
+        val vGap = 14.dp.roundToPx()
+        val maxW = constraints.maxWidth
+
+        val actionsPlaceable = measurables[1].measure(
+            constraints.copy(minWidth = 0, minHeight = 0),
+        )
+
+        val wideInfoMaxW = (maxW - actionsPlaceable.width - hGap).coerceAtLeast(180)
+        val infoMaxW = (wideInfoMaxW + ((maxW - wideInfoMaxW) * p).roundToInt())
+            .coerceIn(180, maxW)
+
+        val infoPlaceable = measurables[0].measure(
+            constraints.copy(minWidth = 0, maxWidth = infoMaxW, minHeight = 0),
+        )
+
+        val wideHeight = maxOf(infoPlaceable.height, actionsPlaceable.height)
+        val stackedHeight = infoPlaceable.height + vGap + actionsPlaceable.height
+        val totalHeight = (wideHeight + ((stackedHeight - wideHeight) * p).roundToInt())
+            .coerceAtLeast(wideHeight)
+
+        val infoYWide = (wideHeight - infoPlaceable.height) / 2
+        val infoY = infoYWide + ((0 - infoYWide) * p).roundToInt()
+
+        val actionsXWide = (maxW - actionsPlaceable.width).coerceAtLeast(0)
+        val actionsX = actionsXWide + ((0 - actionsXWide) * pX).roundToInt()
+
+        val actionsYWide = (wideHeight - actionsPlaceable.height) / 2
+        val actionsYStacked = infoPlaceable.height + vGap
+        val actionsY = actionsYWide + ((actionsYStacked - actionsYWide) * pY).roundToInt()
+
+        layout(maxW, totalHeight) {
+            infoPlaceable.placeRelative(0, infoY)
+            actionsPlaceable.placeRelative(actionsX, actionsY)
+        }
+    }
+}
+
+@Composable
 private fun ReceiveHeaderActions(
     isTransferring: Boolean,
     paused: Boolean,
-    stacked: Boolean,
     onTogglePause: () -> Unit,
     onCancelTransfer: () -> Unit,
     onRefresh: () -> Unit,
@@ -307,11 +378,12 @@ private fun ReceiveHeaderActions(
     onOpenFolder: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val pad = if (stacked) PaddingValues(horizontal = 14.dp, vertical = 8.dp) else PaddingValues(horizontal = 18.dp, vertical = 12.dp)
-    val btnMod = if (stacked) Modifier.fillMaxWidth() else Modifier
+    val pad = PaddingValues(horizontal = 18.dp, vertical = 12.dp)
 
-    @Composable
-    fun ActionButtons() {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         if (isTransferring) {
             FilledTonalButton(
                 onClick = onTogglePause,
@@ -321,7 +393,6 @@ private fun ReceiveHeaderActions(
                     contentColor = scheme.onPrimaryContainer,
                 ),
                 contentPadding = pad,
-                modifier = btnMod,
             ) {
                 if (paused) {
                     Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -339,7 +410,6 @@ private fun ReceiveHeaderActions(
                     contentColor = scheme.onErrorContainer,
                 ),
                 contentPadding = pad,
-                modifier = btnMod,
             ) {
                 Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
@@ -354,7 +424,6 @@ private fun ReceiveHeaderActions(
                     contentColor = scheme.onSecondaryContainer,
                 ),
                 contentPadding = pad,
-                modifier = btnMod,
             ) {
                 Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
@@ -368,7 +437,6 @@ private fun ReceiveHeaderActions(
                     contentColor = scheme.onPrimaryContainer,
                 ),
                 contentPadding = pad,
-                modifier = btnMod,
             ) {
                 QrCodeGlyph(18.dp, scheme.onPrimaryContainer)
                 Spacer(Modifier.width(8.dp))
@@ -378,29 +446,11 @@ private fun ReceiveHeaderActions(
                 onClick = onOpenFolder,
                 shape = CircleShape,
                 contentPadding = pad,
-                modifier = btnMod,
             ) {
                 Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
                 Text("Open Folder", maxLines = 1, softWrap = false)
             }
-        }
-    }
-
-    if (stacked) {
-        Column(
-            modifier = Modifier.width(IntrinsicSize.Max),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-            horizontalAlignment = Alignment.End,
-        ) {
-            ActionButtons()
-        }
-    } else {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            ActionButtons()
         }
     }
 }
