@@ -17,11 +17,14 @@ import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.view.HapticFeedbackConstants
+import android.view.ViewGroup
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
@@ -38,15 +41,16 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -74,6 +78,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -89,8 +94,10 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -101,6 +108,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.content.FileProvider
 import com.kshare.core.FileActions
 import com.kshare.core.FileStore
@@ -631,13 +639,14 @@ private fun pkgDrawableToBitmap(drawable: Drawable, sizePx: Int): Bitmap {
 
 /**
  * K-Share M3 Expressive Paket Yükleyici.
- * TV algılandığında (harici dosya gezginlerinden açılsa bile) otomatik olarak
- * ortada açılan D-Pad uyumlu pop-up (TvPackageInstallCard) gösterir.
+ * TV algılandığında sabit tam ekran yüzey üzerinde D-Pad uyumlu pop-up gösterir;
+ * böylece Android 14+ WindowManager pencere yeniden boyutlandırma animasyonu bozulmaz.
  */
 @Composable
 fun PackageInstallSheet(
     req: InstallRequest,
     settings: AppSettings,
+    embeddedInActivity: Boolean = false,
     onDismiss: () -> Unit,
 ) {
     val ctx = LocalContext.current
@@ -645,18 +654,22 @@ fun PackageInstallSheet(
     var installing by remember(req) { mutableStateOf(false) }
 
     if (isTv) {
-        Dialog(
-            onDismissRequest = { if (!installing) onDismiss() },
-            properties = DialogProperties(
-                dismissOnBackPress = !installing,
+        if (embeddedInActivity) {
+            TvInstallOverlayBackdrop(
                 dismissOnClickOutside = !installing,
-                usePlatformDefaultWidth = false,
-            ),
-        ) {
-            TvPackageInstallCard(
+                onDismiss = { if (!installing) onDismiss() },
+            ) {
+                TvPackageInstallCard(
+                    req = req,
+                    settings = settings,
+                    onInstallingChange = { installing = it },
+                    onDismiss = onDismiss,
+                )
+            }
+        } else {
+            TvPackageInstallDialog(
                 req = req,
                 settings = settings,
-                onInstallingChange = { installing = it },
                 onDismiss = onDismiss,
             )
         }
@@ -678,7 +691,7 @@ fun PackageInstallSheet(
                 .fillMaxWidth()
                 .navigationBarsPadding()
                 .animateContentSize(
-                    animationSpec = spring(dampingRatio = 0.72f, stiffness = 360f),
+                    animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
                 )
                 .padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 24.dp),
         ) {
@@ -689,6 +702,98 @@ fun PackageInstallSheet(
                 onInstallingChange = { installing = it },
                 onDismiss = onDismiss,
             )
+        }
+    }
+}
+
+/**
+ * Android 14+ TV uyumlu sabit tam ekran Dialog penceresi.
+ * Pencere boyutu MATCH_PARENT sabitlendiği için kart animasyonları
+ * WindowManager yeniden boyutlandırmasına takılmadan 60 FPS akıcı çalışır.
+ */
+@Composable
+internal fun TvPackageInstallDialog(
+    req: InstallRequest,
+    settings: AppSettings,
+    onDismiss: () -> Unit,
+) {
+    var installing by remember(req) { mutableStateOf(false) }
+
+    Dialog(
+        onDismissRequest = { if (!installing) onDismiss() },
+        properties = DialogProperties(
+            dismissOnBackPress = !installing,
+            dismissOnClickOutside = false,
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+        ),
+    ) {
+        val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
+        SideEffect {
+            dialogWindow?.let { w ->
+                w.setLayout(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                )
+                w.setBackgroundDrawable(ColorDrawable(android.graphics.Color.TRANSPARENT))
+                w.setDimAmount(0f)
+                w.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+                w.setWindowAnimations(0)
+            }
+        }
+        TvInstallOverlayBackdrop(
+            dismissOnClickOutside = !installing,
+            onDismiss = { if (!installing) onDismiss() },
+        ) {
+            TvPackageInstallCard(
+                req = req,
+                settings = settings,
+                onInstallingChange = { installing = it },
+                onDismiss = onDismiss,
+            )
+        }
+    }
+}
+
+@Composable
+private fun TvInstallOverlayBackdrop(
+    dismissOnClickOutside: Boolean,
+    onDismiss: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    val appear = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        appear.animateTo(
+            targetValue = 1f,
+            animationSpec = spring(dampingRatio = 0.84f, stiffness = 420f),
+        )
+    }
+    val progress = appear.value.coerceIn(0f, 1f)
+    val scale = 0.93f + 0.07f * appear.value
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.56f * progress))
+            .pointerInput(dismissOnClickOutside) {
+                if (dismissOnClickOutside) {
+                    detectTapGestures { onDismiss() }
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .graphicsLayer {
+                    alpha = progress
+                    scaleX = scale
+                    scaleY = scale
+                }
+                .pointerInput(Unit) {
+                    detectTapGestures { }
+                },
+        ) {
+            content()
         }
     }
 }
@@ -715,7 +820,7 @@ internal fun TvPackageInstallCard(
         modifier = Modifier
             .width(480.dp)
             .animateContentSize(
-                animationSpec = spring(dampingRatio = 0.72f, stiffness = 360f),
+                animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
             ),
     ) {
         Box(modifier = Modifier.padding(26.dp)) {
@@ -828,19 +933,13 @@ private fun PackageInstallContent(
     AnimatedContent(
         targetState = preview,
         transitionSpec = {
-            (fadeIn(tween(240, delayMillis = 60)) +
+            ((fadeIn(tween(220, delayMillis = 40)) +
                 scaleIn(
-                    animationSpec = spring(dampingRatio = 0.68f, stiffness = 380f),
-                    initialScale = 0.92f,
-                ) +
-                slideInVertically(
-                    animationSpec = spring(dampingRatio = 0.74f, stiffness = 360f),
-                ) { it / 10 }) togetherWith
-                (fadeOut(tween(140)) +
-                    scaleOut(
-                        animationSpec = tween(160),
-                        targetScale = 0.86f,
-                    ))
+                    animationSpec = spring(dampingRatio = 0.82f, stiffness = 420f),
+                    initialScale = 0.96f,
+                )) togetherWith
+                fadeOut(tween(120)))
+                .using(null)
         },
         label = "packagePreviewReveal",
     ) { info ->
@@ -865,11 +964,11 @@ private fun PackageInstallContent(
                 info.versionCode < info.installedVersionCode
             val isLegacyApi = info.targetSdkVersion != null && info.targetSdkVersion in 1..28
 
-            val iconPop = remember(info.packageName, info.appName) { Animatable(0.72f) }
+            val iconPop = remember(info.packageName, info.appName) { Animatable(0.76f) }
             LaunchedEffect(info) {
                 iconPop.animateTo(
                     targetValue = 1f,
-                    animationSpec = spring(dampingRatio = 0.52f, stiffness = 340f),
+                    animationSpec = spring(dampingRatio = 0.60f, stiffness = 360f),
                 )
             }
 
@@ -1006,7 +1105,7 @@ private fun PackageInstallContent(
 
                 AnimatedVisibility(
                     visible = installing,
-                    enter = fadeIn(tween(200)) + expandVertically(spring(dampingRatio = 0.78f, stiffness = 400f)),
+                    enter = fadeIn(tween(200)) + expandVertically(spring(dampingRatio = 0.82f, stiffness = 400f)),
                     exit = fadeOut(tween(160)) + shrinkVertically(),
                 ) {
                     Column(
@@ -1057,7 +1156,7 @@ private fun PackageInstallContent(
                 AnimatedVisibility(
                     visible = doneSuccess,
                     enter = fadeIn(tween(220)) + expandVertically() +
-                        scaleIn(spring(dampingRatio = 0.6f, stiffness = 380f), initialScale = 0.92f),
+                        scaleIn(spring(dampingRatio = 0.65f, stiffness = 380f), initialScale = 0.92f),
                     exit = fadeOut(tween(150)) + shrinkVertically(),
                 ) {
                     Surface(
@@ -1086,8 +1185,9 @@ private fun PackageInstallContent(
                 AnimatedContent(
                     targetState = doneSuccess,
                     transitionSpec = {
-                        (fadeIn(tween(200)) + scaleIn(initialScale = 0.95f)) togetherWith
-                            (fadeOut(tween(140)) + scaleOut(targetScale = 0.95f))
+                        ((fadeIn(tween(200)) + scaleIn(initialScale = 0.95f)) togetherWith
+                            (fadeOut(tween(140)) + scaleOut(targetScale = 0.95f)))
+                            .using(null)
                     },
                     label = "installActionsSwitch",
                 ) { done ->
