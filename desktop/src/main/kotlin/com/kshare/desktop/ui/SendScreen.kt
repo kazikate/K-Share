@@ -78,6 +78,7 @@ import com.kshare.desktop.ExpressiveLoader
 import com.kshare.desktop.LinearWavyProgressBar
 import com.kshare.desktop.PauseGlyph
 import com.kshare.desktop.QrCodeGlyph
+import com.kshare.desktop.dt
 import com.kshare.desktop.net.DesktopStatsStore
 import com.kshare.desktop.net.LanPeer
 import com.kshare.desktop.net.PeerDeviceType
@@ -112,6 +113,7 @@ internal fun SendScreen(
 ) {
     val scheme = MaterialTheme.colorScheme
     val targetPeer = state.peers.firstOrNull { it.deviceId == selectedPeerId } ?: state.peers.firstOrNull()
+    val fallbackPeerName = dt("Cihaz", "Device")
 
     val mode = when {
         state.stage == ShareStage.Transferring -> SendViewMode.Transferring
@@ -173,7 +175,7 @@ internal fun SendScreen(
                     )
                     SendViewMode.Scanning -> SendScanningPane(onStop = onScanToggle)
                     SendViewMode.Connecting -> SendConnectingPane(
-                        peerName = targetPeer?.name ?: "Device",
+                        peerName = targetPeer?.name ?: fallbackPeerName,
                         peerType = targetPeer?.type ?: PeerDeviceType.Phone,
                         verificationCode = state.outgoingCode,
                         badgeSpin = badgeSpin,
@@ -182,7 +184,7 @@ internal fun SendScreen(
                     SendViewMode.Transferring,
                     SendViewMode.Done,
                     -> SendTransferringPane(
-                        peerName = targetPeer?.name ?: "Device",
+                        peerName = targetPeer?.name ?: fallbackPeerName,
                         peerType = targetPeer?.type ?: PeerDeviceType.Phone,
                         state = state,
                         isDone = viewMode == SendViewMode.Done,
@@ -259,13 +261,16 @@ private fun SendEmptyDropZone(
             }
 
             Text(
-                text = "Drag & Drop files here",
+                text = dt("Dosyaları buraya sürükleyip bırak", "Drag & Drop files here"),
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
                 color = scheme.onSurface,
             )
             Text(
-                text = "Pick files, paste from clipboard, or drop files anywhere in this window",
+                text = dt(
+                    "Dosya seç, panodan yapıştır veya bu pencereye herhangi bir dosya bırak",
+                    "Pick files, paste from clipboard, or drop files anywhere in this window",
+                ),
                 style = MaterialTheme.typography.bodyMedium,
                 color = scheme.onSurfaceVariant,
             )
@@ -280,7 +285,7 @@ private fun SendEmptyDropZone(
                 ) {
                     Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("Pick Files")
+                    Text(dt("Dosya Seç", "Pick Files"))
                 }
                 FilledTonalButton(
                     onClick = onPasteClipboard,
@@ -293,7 +298,7 @@ private fun SendEmptyDropZone(
                 ) {
                     Icon(Icons.Rounded.ContentPaste, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("Paste Clipboard (Ctrl+V)")
+                    Text(dt("Panodan Yapıştır (Ctrl+V)", "Paste Clipboard (Ctrl+V)"))
                 }
                 FilledTonalButton(
                     onClick = onOpenWebQr,
@@ -328,13 +333,16 @@ private fun SendScanningPane(onStop: () -> Unit) {
         ) {
             ExpressiveLoader(modifier = Modifier.size(144.dp), color = scheme.primary)
             Text(
-                text = "Searching devices…",
+                text = dt("Cihazlar aranıyor…", "Searching devices…"),
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
                 color = scheme.onSurface,
             )
             Text(
-                text = "Listening for K-Share peers on local network (LAN / Ethernet)",
+                text = dt(
+                    "Yerel ağda (LAN / Ethernet) K-Share cihazları dinleniyor",
+                    "Listening for K-Share peers on local network (LAN / Ethernet)",
+                ),
                 style = MaterialTheme.typography.bodyMedium,
                 color = scheme.onSurfaceVariant,
             )
@@ -349,7 +357,7 @@ private fun SendScanningPane(onStop: () -> Unit) {
             ) {
                 Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("Stop Scanning")
+                Text(dt("Taramayı Durdur", "Stop Scanning"))
             }
         }
     }
@@ -365,6 +373,10 @@ private fun SendFilesSelectedPane(
     onSend: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val targetLabel = targetPeer?.let {
+        val typeText = it.type.displayLabel()
+        dt("Hedef: ${it.name} ($typeText)", "Target: ${it.name} ($typeText)")
+    } ?: dt("Göndermek için alttaki çubuktan bir cihaz seç", "Select a device in the bar below to send")
 
     Column(
         modifier = Modifier
@@ -379,14 +391,13 @@ private fun SendFilesSelectedPane(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Selected Files (${files.size})",
+                    text = dt("Seçilen Dosyalar (${files.size})", "Selected Files (${files.size})"),
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     color = scheme.onSurface,
                 )
                 Text(
-                    text = targetPeer?.let { "Target: ${it.name} (${it.type.displayLabel()})" }
-                        ?: "Select a device in the bar below to send",
+                    text = targetLabel,
                     style = MaterialTheme.typography.bodySmall,
                     color = scheme.onSurfaceVariant,
                 )
@@ -395,7 +406,7 @@ private fun SendFilesSelectedPane(
             FilledTonalButton(onClick = onAddMore, shape = CircleShape) {
                 Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("Add")
+                Text(dt("Ekle", "Add"))
             }
 
             FilledTonalButton(
@@ -408,7 +419,7 @@ private fun SendFilesSelectedPane(
             ) {
                 Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("Clear")
+                Text(dt("Temizle", "Clear"))
             }
 
             Button(
@@ -419,7 +430,7 @@ private fun SendFilesSelectedPane(
             ) {
                 Icon(Icons.Rounded.Send, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("Send Now")
+                Text(dt("Şimdi Gönder", "Send Now"))
             }
         }
 
@@ -521,7 +532,7 @@ private fun SendConnectingPane(
             Spacer(Modifier.height(16.dp))
             Text(text = peerName, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = scheme.onSurface)
             Spacer(Modifier.height(2.dp))
-            Text(text = "Connecting…", style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
+            Text(text = dt("Bağlanılıyor…", "Connecting…"), style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
 
             if (!verificationCode.isNullOrBlank()) {
                 Spacer(Modifier.height(14.dp))
@@ -539,7 +550,7 @@ private fun SendConnectingPane(
                 }
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "Verify this code matches the other device",
+                    text = dt("Bu kodun diğer cihazla eşleştiğini doğrula", "Verify this code matches the other device"),
                     style = MaterialTheme.typography.bodySmall,
                     color = scheme.onSurfaceVariant,
                 )
@@ -556,7 +567,7 @@ private fun SendConnectingPane(
             ) {
                 Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("Cancel")
+                Text(dt("İptal", "Cancel"))
             }
         }
     }
@@ -577,6 +588,7 @@ private fun SendTransferringPane(
 ) {
     val scheme = MaterialTheme.colorScheme
     val overall = if (isDone) 1f else state.overall
+    val overallPct = (overall * 100).toInt()
 
     Row(
         modifier = Modifier
@@ -631,14 +643,22 @@ private fun SendTransferringPane(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = if (isDone) "Transfer Complete" else "Overall Progress · %${(overall * 100).toInt()}",
+                    text = if (isDone) {
+                        dt("Aktarım Tamamlandı", "Transfer Complete")
+                    } else {
+                        dt("Genel İlerleme · %$overallPct", "Overall Progress · $overallPct%")
+                    },
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = if (isDone) ExpressiveOnGreen else scheme.primary,
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = if (isDone) "${state.sentCount} files sent via V3E" else "Encrypted LAN · V3E",
+                    text = if (isDone) {
+                        dt("${state.sentCount} dosya V3E ile gönderildi", "${state.sentCount} files sent via V3E")
+                    } else {
+                        dt("Şifreli LAN · V3E", "Encrypted LAN · V3E")
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = scheme.onSurfaceVariant,
                 )
@@ -649,7 +669,7 @@ private fun SendTransferringPane(
                     Button(onClick = onDoneDismiss, shape = CircleShape) {
                         Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Done")
+                        Text(dt("Tamam", "Done"))
                     }
                 } else {
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -667,7 +687,7 @@ private fun SendTransferringPane(
                                 PauseGlyph(16.dp, scheme.onPrimaryContainer)
                             }
                             Spacer(Modifier.width(6.dp))
-                            Text(if (state.paused) "Resume" else "Pause")
+                            Text(if (state.paused) dt("Devam Et", "Resume") else dt("Duraklat", "Pause"))
                         }
                         FilledTonalButton(
                             onClick = onCancelTransfer,
@@ -679,7 +699,7 @@ private fun SendTransferringPane(
                         ) {
                             Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Cancel")
+                            Text(dt("İptal", "Cancel"))
                         }
                     }
                 }
@@ -700,9 +720,9 @@ private fun SendTransferringPane(
             ) {
                 Text(
                     text = when {
-                        isDone -> "Sent Files"
-                        state.paused -> "Transfer Paused"
-                        else -> "Sending Files"
+                        isDone -> dt("Gönderilen Dosyalar", "Sent Files")
+                        state.paused -> dt("Aktarım Duraklatıldı", "Transfer Paused")
+                        else -> dt("Dosyalar Gönderiliyor", "Sending Files")
                     },
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
@@ -746,6 +766,7 @@ private fun SendFileProgressCard(
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val pct = (item.fraction * 100).toInt()
     Surface(
         shape = RoundedCornerShape(22.dp),
         color = scheme.surfaceContainerHigh,
@@ -780,9 +801,15 @@ private fun SendFileProgressCard(
                     )
                     Text(
                         text = if (item.finished) {
-                            "${DesktopStatsStore.formatBytes(item.total)} · Completed"
+                            dt(
+                                "${DesktopStatsStore.formatBytes(item.total)} · Tamamlandı",
+                                "${DesktopStatsStore.formatBytes(item.total)} · Completed",
+                            )
                         } else {
-                            "${DesktopStatsStore.formatBytes(item.total)} · %${(item.fraction * 100).toInt()}"
+                            dt(
+                                "${DesktopStatsStore.formatBytes(item.total)} · %$pct",
+                                "${DesktopStatsStore.formatBytes(item.total)} · $pct%",
+                            )
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = if (item.finished) ExpressiveOnGreen.copy(alpha = 0.88f) else scheme.onSurfaceVariant,
@@ -847,7 +874,7 @@ private fun NearbyDevicesBottomBar(
                     Icon(Icons.Rounded.Wifi, contentDescription = null, modifier = Modifier.size(20.dp))
                 }
                 Spacer(Modifier.width(8.dp))
-                Text(if (scanning) "Scanning…" else "Scan")
+                Text(if (scanning) dt("Taranıyor…", "Scanning…") else dt("Tara", "Scan"))
             }
 
             Box(
@@ -862,7 +889,7 @@ private fun NearbyDevicesBottomBar(
                     exit = fadeOut(tween(150)),
                 ) {
                     Text(
-                        text = "Listening for K-Share devices on LAN…",
+                        text = dt("Yerel ağda K-Share cihazları dinleniyor…", "Listening for K-Share devices on LAN…"),
                         style = MaterialTheme.typography.bodyMedium,
                         color = scheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 8.dp),
