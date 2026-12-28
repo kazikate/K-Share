@@ -9,7 +9,9 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -89,117 +91,72 @@ internal fun ReceiveScreen(
             shape = RoundedCornerShape(28.dp),
             color = scheme.surfaceContainerLow,
         ) {
-            Row(
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 24.dp, vertical = 18.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(20.dp),
             ) {
-                Box(Modifier.size(94.dp), contentAlignment = Alignment.Center) {
-                    Box(
-                        Modifier
-                            .fillMaxSize()
-                            .graphicsLayer {
-                                rotationZ = badgeSpin
-                                shape = Cookie9SidedShape
-                                clip = true
-                            }
-                            .background(scheme.primaryContainer),
-                    )
-                    DesktopGlyph(44.dp, scheme.onPrimaryContainer, scheme.primaryContainer)
-                }
+                val stackButtons = maxWidth < 860.dp
+                val badgeSize = if (stackButtons) 84.dp else 94.dp
 
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(18.dp),
                 ) {
-                    Text(
-                        text = when {
-                            isTransferring && state.paused -> "Transfer Paused"
-                            isTransferring -> "Receiving Files…"
-                            else -> "Ready to Receive"
-                        },
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = scheme.onSurface,
-                    )
-                    Text(
-                        text = "Visible as: $deviceName  •  ${endpoint?.let { "LAN ${it.ip}" } ?: "Waiting for LAN…"}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = scheme.onSurfaceVariant,
-                    )
-                }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (isTransferring) {
-                        FilledTonalButton(
-                            onClick = onTogglePause,
-                            shape = CircleShape,
-                            colors = ButtonDefaults.filledTonalButtonColors(
-                                containerColor = scheme.primaryContainer,
-                                contentColor = scheme.onPrimaryContainer,
-                            ),
-                            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
-                        ) {
-                            if (state.paused) {
-                                Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                            } else {
-                                PauseGlyph(16.dp, scheme.onPrimaryContainer)
-                            }
-                            Spacer(Modifier.width(8.dp))
-                            Text(if (state.paused) "Resume" else "Pause")
-                        }
-                        FilledTonalButton(
-                            onClick = onCancelTransfer,
-                            shape = CircleShape,
-                            colors = ButtonDefaults.filledTonalButtonColors(
-                                containerColor = scheme.errorContainer,
-                                contentColor = scheme.onErrorContainer,
-                            ),
-                            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
-                        ) {
-                            Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("Cancel")
-                        }
-                    } else {
-                        FilledTonalButton(
-                            onClick = onRefresh,
-                            shape = CircleShape,
-                            colors = ButtonDefaults.filledTonalButtonColors(
-                                containerColor = scheme.secondaryContainer,
-                                contentColor = scheme.onSecondaryContainer,
-                            ),
-                            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
-                        ) {
-                            Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("Refresh")
-                        }
-                        FilledTonalButton(
-                            onClick = onOpenWebQr,
-                            shape = CircleShape,
-                            colors = ButtonDefaults.filledTonalButtonColors(
-                                containerColor = scheme.primaryContainer,
-                                contentColor = scheme.onPrimaryContainer,
-                            ),
-                            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
-                        ) {
-                            QrCodeGlyph(18.dp, scheme.onPrimaryContainer)
-                            Spacer(Modifier.width(8.dp))
-                            Text("Web / Browser QR")
-                        }
-                        OutlinedButton(
-                            onClick = onOpenFolder,
-                            shape = CircleShape,
-                            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
-                        ) {
-                            Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("Open Folder")
-                        }
+                    Box(Modifier.size(badgeSize), contentAlignment = Alignment.Center) {
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    rotationZ = badgeSpin
+                                    shape = Cookie9SidedShape
+                                    clip = true
+                                }
+                                .background(scheme.primaryContainer),
+                        )
+                        DesktopGlyph(
+                            glyphSize = if (stackButtons) 40.dp else 44.dp,
+                            color = scheme.onPrimaryContainer,
+                            bg = scheme.primaryContainer,
+                        )
                     }
+
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = when {
+                                isTransferring && state.paused -> "Transfer Paused"
+                                isTransferring -> "Receiving Files…"
+                                else -> "Ready to Receive"
+                            },
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = scheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = "Visible as: $deviceName  •  ${endpoint?.let { "LAN ${it.ip}" } ?: "Waiting for LAN…"}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = scheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+
+                    ReceiveHeaderActions(
+                        isTransferring = isTransferring,
+                        paused = state.paused,
+                        stacked = stackButtons,
+                        onTogglePause = onTogglePause,
+                        onCancelTransfer = onCancelTransfer,
+                        onRefresh = onRefresh,
+                        onOpenWebQr = onOpenWebQr,
+                        onOpenFolder = onOpenFolder,
+                    )
                 }
             }
         }
@@ -339,6 +296,116 @@ internal fun ReceiveScreen(
 }
 
 @Composable
+private fun ReceiveHeaderActions(
+    isTransferring: Boolean,
+    paused: Boolean,
+    stacked: Boolean,
+    onTogglePause: () -> Unit,
+    onCancelTransfer: () -> Unit,
+    onRefresh: () -> Unit,
+    onOpenWebQr: () -> Unit,
+    onOpenFolder: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val pad = if (stacked) PaddingValues(horizontal = 14.dp, vertical = 8.dp) else PaddingValues(horizontal = 18.dp, vertical = 12.dp)
+    val btnMod = if (stacked) Modifier.fillMaxWidth() else Modifier
+
+    @Composable
+    fun ActionButtons() {
+        if (isTransferring) {
+            FilledTonalButton(
+                onClick = onTogglePause,
+                shape = CircleShape,
+                colors = ButtonDefaults.filledTonalButtonColors(
+                    containerColor = scheme.primaryContainer,
+                    contentColor = scheme.onPrimaryContainer,
+                ),
+                contentPadding = pad,
+                modifier = btnMod,
+            ) {
+                if (paused) {
+                    Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                } else {
+                    PauseGlyph(16.dp, scheme.onPrimaryContainer)
+                }
+                Spacer(Modifier.width(8.dp))
+                Text(if (paused) "Resume" else "Pause", maxLines = 1, softWrap = false)
+            }
+            FilledTonalButton(
+                onClick = onCancelTransfer,
+                shape = CircleShape,
+                colors = ButtonDefaults.filledTonalButtonColors(
+                    containerColor = scheme.errorContainer,
+                    contentColor = scheme.onErrorContainer,
+                ),
+                contentPadding = pad,
+                modifier = btnMod,
+            ) {
+                Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Cancel", maxLines = 1, softWrap = false)
+            }
+        } else {
+            FilledTonalButton(
+                onClick = onRefresh,
+                shape = CircleShape,
+                colors = ButtonDefaults.filledTonalButtonColors(
+                    containerColor = scheme.secondaryContainer,
+                    contentColor = scheme.onSecondaryContainer,
+                ),
+                contentPadding = pad,
+                modifier = btnMod,
+            ) {
+                Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Refresh", maxLines = 1, softWrap = false)
+            }
+            FilledTonalButton(
+                onClick = onOpenWebQr,
+                shape = CircleShape,
+                colors = ButtonDefaults.filledTonalButtonColors(
+                    containerColor = scheme.primaryContainer,
+                    contentColor = scheme.onPrimaryContainer,
+                ),
+                contentPadding = pad,
+                modifier = btnMod,
+            ) {
+                QrCodeGlyph(18.dp, scheme.onPrimaryContainer)
+                Spacer(Modifier.width(8.dp))
+                Text("Web / Browser QR", maxLines = 1, softWrap = false)
+            }
+            OutlinedButton(
+                onClick = onOpenFolder,
+                shape = CircleShape,
+                contentPadding = pad,
+                modifier = btnMod,
+            ) {
+                Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Open Folder", maxLines = 1, softWrap = false)
+            }
+        }
+    }
+
+    if (stacked) {
+        Column(
+            modifier = Modifier.width(IntrinsicSize.Max),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalAlignment = Alignment.End,
+        ) {
+            ActionButtons()
+        }
+    } else {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ActionButtons()
+        }
+    }
+}
+
+@Composable
 private fun IncomingTransferRow(
     item: TransferItem,
     badgeSpin: Float,
@@ -369,6 +436,7 @@ private fun IncomingTransferRow(
                     containerColor = if (item.finished) ExpressiveGreenContainer.copy(alpha = 0.45f) else scheme.primaryContainer,
                     iconTint = if (item.finished) ExpressiveOnGreen else scheme.onPrimaryContainer,
                     size = 42.dp,
+                    file = item.file,
                 )
                 Column(Modifier.weight(1f)) {
                     Text(
@@ -447,6 +515,7 @@ private fun ReceivedFileCard(
                 fileName = file.name,
                 containerColor = if (hovered) scheme.primary else scheme.surfaceContainerHigh,
                 iconTint = if (hovered) scheme.onPrimary else scheme.primary,
+                file = file.file,
             )
 
             Column(modifier = Modifier.weight(1f)) {
