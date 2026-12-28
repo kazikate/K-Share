@@ -1,484 +1,87 @@
-name: Build Desktop (Windows & Linux)
+name: Build Release (Private Artifact)
 
 on:
-  workflow_dispatch:
   push:
-    branches: ["main", "feat/desktop"]
-    tags: ["v*"]
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
 
 jobs:
-  build-windows:
-    runs-on: windows-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          fetch-tags: true
-
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 17
-
-      - uses: gradle/actions/setup-gradle@v4
-
-      - name: Compute Version
-        shell: bash
-        run: |
-          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-            VER="${GITHUB_REF_NAME#v}"
-          else
-            TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo "v1.0.0")
-            CODE=$(git rev-list --count HEAD)
-            VER="${TAG#v}-dev.${CODE}"
-          fi
-          echo "KSHARE_VERSION_NAME=$VER" >> "$GITHUB_ENV"
-          echo "Computed K-Share Desktop version: $VER"
-
-      - name: Ensure WiX 3 for jpackage
-        shell: pwsh
-        run: |
-          if (-not (Get-Command candle.exe -ErrorAction SilentlyContinue)) {
-            choco install wixtoolset --version=3.14.1 -y --no-progress
-            $wixBin = Get-ChildItem "C:\Program Files (x86)\WiX Toolset*\bin" -Directory -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
-            if ($wixBin) {
-              $wixBin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-            }
-          }
-
-      - name: Render Desktop Screenshots (Windows)
-        run: .\gradlew.bat :desktop:captureScreenshots --stacktrace
-
-      - name: Upload Screenshots (Windows)
-        uses: actions/upload-artifact@v4
-        with:
-          name: kshare-desktop-screenshots-windows
-          path: desktop/build/screenshots/*.png
-          retention-days: 7
-
-      - name: Build Windows Portable and EXE
-        run: .\gradlew.bat :desktop:createDistributable :desktop:packageCustomExe --stacktrace
-
-      - name: Capture Windows Installer & Desktop Icon Screenshots
-        shell: powershell
-        continue-on-error: true
-        run: |
-          Add-Type -AssemblyName System.Drawing
-          Add-Type -AssemblyName System.Windows.Forms
-
-          $win32 = @"
-          using System;
-          using System.Collections.Generic;
-          using System.Runtime.InteropServices;
-          using System.Text;
-
-          public static class WinWizard {
-              public const uint WM_COMMAND = 0x0111;
-
-              [StructLayout(LayoutKind.Sequential)]
-              public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
-
-              public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
-
-              [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
-              [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr hWndParent, EnumWindowsProc lpEnumFunc, IntPtr lParam);
-              [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
-              [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr hWnd);
-              [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder sb, int maxCount);
-              [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr hWnd, StringBuilder sb, int maxCount);
-              [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
-              [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hWnd, IntPtr hdcBlt, uint nFlags);
-              [DllImport("user32.dll")] public static extern IntPtr GetParent(IntPtr hWnd);
-              [DllImport("user32.dll")] public static extern int GetDlgCtrlID(IntPtr hWnd);
-              [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
-
-              public static IntPtr FindInstallerWindow() {
-                  IntPtr found = IntPtr.Zero;
-                  EnumWindows((hWnd, lParam) => {
-                      if (!IsWindowVisible(hWnd)) return true;
-                      var sb = new StringBuilder(256);
-                      GetWindowText(hWnd, sb, 256);
-                      string title = sb.ToString();
-                      if (title.IndexOf("K-Share", StringComparison.OrdinalIgnoreCase) >= 0) {
-                          RECT rect;
-                          if (GetWindowRect(hWnd, out rect) && (rect.Right - rect.Left) > 200 && (rect.Bottom - rect.Top) > 120) {
-                              found = hWnd;
-                              return false;
-                          }
-                      }
-                      return true;
-                  }, IntPtr.Zero);
-                  return found;
-              }
-
-              public static string ClickWizardButton(IntPtr dialogHwnd) {
-                  var candidates = new List<KeyValuePair<string, IntPtr>>();
-                  EnumChildWindows(dialogHwnd, (child, lParam) => {
-                      if (!IsWindowVisible(child) || !IsWindowEnabled(child)) return true;
-                      var cls = new StringBuilder(64);
-                      GetClassName(child, cls, 64);
-                      if (!cls.ToString().Equals("Button", StringComparison.OrdinalIgnoreCase)) return true;
-                      var txt = new StringBuilder(128);
-                      GetWindowText(child, txt, 128);
-                      string clean = txt.ToString().Replace("&", "").Trim();
-                      if (clean.Length > 0) {
-                          candidates.Add(new KeyValuePair<string, IntPtr>(clean, child));
-                      }
-                      return true;
-                  }, IntPtr.Zero);
-
-                  string[] targets = new[] { "Finish", "Close", "Install", "Next", "Yes", "OK" };
-                  foreach (var target in targets) {
-                      foreach (var pair in candidates) {
-                          if (pair.Key.StartsWith(target, StringComparison.OrdinalIgnoreCase)) {
-                              IntPtr parent = GetParent(pair.Value);
-                              if (parent == IntPtr.Zero) parent = dialogHwnd;
-                              int ctrlId = GetDlgCtrlID(pair.Value);
-                              PostMessage(parent, WM_COMMAND, (IntPtr)ctrlId, pair.Value);
-                              return pair.Key;
-                          }
-                      }
-                  }
-                  return null;
-              }
-          }
-          "@
-          Add-Type -TypeDefinition $win32 -Language CSharp
-
-          $outDir = "desktop\build\installer-screenshots"
-          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
-
-          $exe = Get-ChildItem "desktop\build\compose\binaries\main\exe\*.exe" | Select-Object -First 1
-          if (-not $exe) {
-              Write-Warning "Installer EXE not found"
-              exit 0
-          }
-
-          function Save-WindowShot($hWnd, $path) {
-              $rect = New-Object WinWizard+RECT
-              if (-not [WinWizard]::GetWindowRect($hWnd, [ref]$rect)) { return $false }
-              $w = $rect.Right - $rect.Left
-              $h = $rect.Bottom - $rect.Top
-              if ($w -le 0 -or $h -le 0) { return $false }
-              $bmp = New-Object System.Drawing.Bitmap($w, $h)
-              $gfx = [System.Drawing.Graphics]::FromImage($bmp)
-              $hdc = $gfx.GetHdc()
-              [void][WinWizard]::PrintWindow($hWnd, $hdc, 2)
-              $gfx.ReleaseHdc($hdc)
-              $gfx.Dispose()
-              $ms = New-Object System.IO.MemoryStream
-              $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
-              $bytes = $ms.ToArray()
-              $ms.Dispose()
-              $bmp.Dispose()
-              $sha = [System.Security.Cryptography.SHA256]::Create()
-              $hash = [BitConverter]::ToString($sha.ComputeHash($bytes))
-              $sha.Dispose()
-              if ($hash -ne $script:lastHash) {
-                  [System.IO.File]::WriteAllBytes($path, $bytes)
-                  $script:lastHash = $hash
-                  return $true
-              }
-              return $false
-          }
-
-          $proc = Start-Process -FilePath $exe.FullName -PassThru
-          $script:lastHash = ""
-          $shotIndex = 0
-          $deadline = (Get-Date).AddSeconds(90)
-          $idleTicks = 0
-          $seenWizard = $false
-
-          while ((Get-Date) -lt $deadline) {
-              $hwnd = [WinWizard]::FindInstallerWindow()
-              if ($hwnd -ne [IntPtr]::Zero) {
-                  $seenWizard = $true
-                  $idleTicks = 0
-                  $nextFile = Join-Path $outDir ("{0:D2}-installer.png" -f ($shotIndex + 1))
-                  if (Save-WindowShot $hwnd $nextFile) {
-                      $shotIndex++
-                      Write-Host "Captured $nextFile"
-                      Start-Sleep -Milliseconds 500
-                  }
-                  $clicked = [WinWizard]::ClickWizardButton($hwnd)
-                  if ($clicked) {
-                      Write-Host "Clicked: $clicked"
-                      Start-Sleep -Milliseconds 1300
-                  } else {
-                      Start-Sleep -Milliseconds 400
-                  }
-              } else {
-                  if ($seenWizard -or $proc.HasExited) {
-                      $idleTicks++
-                      if ($idleTicks -ge 12) { break }
-                  }
-                  Start-Sleep -Milliseconds 300
-              }
-          }
-
-          # Kurulum bittikten sonra masaustu kisayol ikonunu yakala
-          Start-Sleep -Seconds 2
-          $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-          if ($bounds.Width -gt 0 -and $bounds.Height -gt 0) {
-              $deskBmp = New-Object System.Drawing.Bitmap($bounds.Width, $bounds.Height)
-              $deskGfx = [System.Drawing.Graphics]::FromImage($deskBmp)
-              $deskGfx.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
-              $deskBmp.Save((Join-Path $outDir "99-windows-desktop-icon.png"), [System.Drawing.Imaging.ImageFormat]::Png)
-              $deskGfx.Dispose()
-              $deskBmp.Dispose()
-              Write-Host "Captured 99-windows-desktop-icon.png"
-          }
-
-      - name: Upload Windows Installer Screenshots
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: kshare-windows-installer-screenshots
-          path: desktop/build/installer-screenshots/*.png
-          if-no-files-found: ignore
-          retention-days: 7
-
-      - name: Pack Portable ZIP
-        shell: pwsh
-        run: |
-          $appDir = "desktop\build\compose\binaries\main\app\K-Share"
-          Compress-Archive -Path "$appDir\*" -DestinationPath "desktop\build\K-Share-Desktop-Windows-Portable.zip" -Force
-
-      - name: Build ARM64 JAR for Phone (Termux)
-        run: .\gradlew.bat :desktop:packageArm64Jar -PdesktopTarget=linux-arm64 --stacktrace
-
-      - name: Upload EXE Installer
-        uses: actions/upload-artifact@v4
-        with:
-          name: K-Share-Windows-EXE
-          path: desktop/build/compose/binaries/main/exe/*.exe
-          retention-days: 14
-
-      - name: Upload Portable ZIP
-        uses: actions/upload-artifact@v4
-        with:
-          name: K-Share-Windows-Portable
-          path: desktop/build/K-Share-Desktop-Windows-Portable.zip
-          retention-days: 14
-
-      - name: Upload ARM64 JAR
-        uses: actions/upload-artifact@v4
-        with:
-          name: K-Share-Phone-Termux-JAR
-          path: desktop/build/libs/K-Share-Linux-ARM64.jar
-          retention-days: 7
-
-  build-linux:
+  build:
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
+
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout
+        uses: actions/checkout@v4
         with:
           fetch-depth: 0
-          fetch-tags: true
 
-      - uses: actions/setup-java@v4
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 17
 
-      - uses: gradle/actions/setup-gradle@v4
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
 
       - name: Compute Version
         run: |
-          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-            VER="${GITHUB_REF_NAME#v}"
-          else
-            TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo "v1.0.0")
-            CODE=$(git rev-list --count HEAD)
-            VER="${TAG#v}-dev.${CODE}"
-          fi
+          TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo "v1.0.0")
+          CODE=$(git rev-list --count HEAD)
+          VER="${TAG#v}-dev.${CODE}"
           echo "KSHARE_VERSION_NAME=$VER" >> "$GITHUB_ENV"
-          echo "Computed K-Share Linux version: $VER"
+          echo "KSHARE_VERSION_CODE=$((100 + CODE * 2))" >> "$GITHUB_ENV"
 
-      - name: Render Desktop Screenshots (Linux)
+      - name: Run Unit Tests
         run: |
           chmod +x gradlew
-          ./gradlew :desktop:captureScreenshots --stacktrace
+          ./gradlew :core:testGmsDebugUnitTest :core:testFossDebugUnitTest :phone:testGmsDebugUnitTest :phone:testFossDebugUnitTest --stacktrace
 
-      - name: Upload Screenshots (Linux)
-        uses: actions/upload-artifact@v4
-        with:
-          name: kshare-desktop-screenshots-linux
-          path: desktop/build/screenshots/*.png
-          retention-days: 7
-
-      - name: Build Linux App Image and DEB Package
-        run: ./gradlew :desktop:createDistributable :desktop:packageCustomDeb --stacktrace
-
-      - name: Build Linux AppImage
+      - name: Decode Keystore
+        if: github.event_name != 'pull_request'
+        env:
+          KEYSTORE_SECRET: ${{ secrets.KSHARE_KEYSTORE_B64 }}
         run: |
-          set -e
-          APP_DIR="desktop/build/K-Share.AppDir"
-          rm -rf "$APP_DIR"
-          mkdir -p "$APP_DIR/usr"
-          cp -r desktop/build/compose/binaries/main/app/K-Share/* "$APP_DIR/usr/"
-          cp desktop/build/installer-assets/kshare.png "$APP_DIR/k-share.png"
-          cp desktop/build/installer-assets/kshare.png "$APP_DIR/.DirIcon"
-
-          cat << 'EOF' > "$APP_DIR/k-share.desktop"
-          [Desktop Entry]
-          Type=Application
-          Name=K-Share
-          Comment=Fast, encrypted local file sharing across Phone, Watch, TV and PC
-          Exec=K-Share
-          Icon=k-share
-          Categories=Network;Utility;
-          Terminal=false
-          StartupWMClass=com-kshare-desktop-MainKt
-          EOF
-
-          cat << 'EOF' > "$APP_DIR/AppRun"
-          #!/bin/bash
-          HERE="$(dirname "$(readlink -f "$0")")"
-          exec "$HERE/usr/bin/K-Share" "$@"
-          EOF
-          chmod +x "$APP_DIR/AppRun"
-
-          curl -fsSL -o appimagetool.AppImage \
-            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
-          chmod +x appimagetool.AppImage
-          ARCH=x86_64 ./appimagetool.AppImage --appimage-extract-and-run \
-            "$APP_DIR" "desktop/build/K-Share-Desktop-Linux-x86_64.AppImage"
-          ls -lh desktop/build/K-Share-Desktop-Linux-x86_64.AppImage
-
-      - name: Capture Linux Installer, Desktop Icon & Live App Screenshots
-        continue-on-error: true
-        run: |
-          set -e
-          sudo apt-get update
-          sudo apt-get install -y \
-            xvfb openbox pcmanfm tint2 scrot dbus-x11 x11-xserver-utils \
-            adwaita-icon-theme fonts-dejavu-core
-          sudo apt-get install -y gdebi || true
-
-          OUT_DIR="desktop/build/linux-installer-screenshots"
-          mkdir -p "$OUT_DIR" "$HOME/Desktop" "$HOME/.config/pcmanfm/default"
-
-          # 512x512 uretilen ikonun kendisini de kaydet
-          cp desktop/build/installer-assets/kshare.png "$OUT_DIR/00-linux-app-icon.png"
-
-          cat << 'EOF' > "$HOME/.config/pcmanfm/default/desktop-items-0.conf"
-          [*]
-          wallpaper_mode=color
-          desktop_bg=#141824
-          desktop_fg=#f8fafc
-          desktop_shadow=#0b0f19
-          desktop_font=DejaVu Sans 11
-          show_wm_menu=0
-          sort=mtime;ascending;
-          show_documents=0
-          show_trash=0
-          show_mounts=0
-          EOF
-
-          DEB_FILE=$(ls desktop/build/compose/binaries/main/deb/*.deb | head -n 1)
-          echo "Testing DEB: $DEB_FILE"
-
-          Xvfb :99 -screen 0 1280x720x24 -ac >/dev/null 2>&1 &
-          XVFB_PID=$!
-          trap 'kill $XVFB_PID 2>/dev/null || true' EXIT
-          sleep 1
-          export DISPLAY=:99
-
-          eval "$(dbus-launch --sh-syntax)"
-          xsetroot -solid "#141824" || true
-          openbox >/dev/null 2>&1 &
-          WM_PID=$!
-          tint2 >/dev/null 2>&1 &
-          PANEL_PID=$!
-          sleep 1
-
-          # 1) Linux grafiksel .deb kurulum ekrani (gdebi-gtk)
-          if command -v gdebi-gtk >/dev/null 2>&1; then
-            gdebi-gtk "$DEB_FILE" >/dev/null 2>&1 &
-            GDEBI_PID=$!
-            sleep 6
-            scrot "$OUT_DIR/01-linux-deb-installer.png"
-            kill $GDEBI_PID 2>/dev/null || true
-            sleep 1
+          if [ -n "$KEYSTORE_SECRET" ]; then
+            echo "$KEYSTORE_SECRET" | base64 -d > kshare.jks
+            ls -lh kshare.jks
+            test -s kshare.jks
+          else
+            echo "KSHARE_KEYSTORE_B64 secret is missing!"
+            exit 1
           fi
 
-          # 2) .deb paketini gercekten kur ve masaustu kisayolunu kontrol et
-          sudo apt-get install -y "./$DEB_FILE"
-          DESKTOP_SRC=$(ls /opt/k-share/lib/*.desktop /usr/share/applications/*k-share*.desktop 2>/dev/null | head -n 1)
-          if [ -n "$DESKTOP_SRC" ]; then
-            cp "$DESKTOP_SRC" "$HOME/Desktop/K-Share.desktop"
-            chmod +x "$HOME/Desktop/K-Share.desktop"
-          fi
+      - name: Build Signed Release APKs
+        if: github.event_name != 'pull_request'
+        env:
+          KSHARE_KEYSTORE_PASSWORD: ${{ secrets.KSHARE_KEYSTORE_PASSWORD }}
+          KSHARE_KEYSTORE_ALIAS: ${{ secrets.KSHARE_KEYSTORE_ALIAS }}
+          KSHARE_KEY_ALIAS: ${{ secrets.KSHARE_KEY_ALIAS }}
+          KSHARE_KEY_PASSWORD: ${{ secrets.KSHARE_KEY_PASSWORD }}
+        run: ./gradlew :phone:assembleGmsRelease :phone:assembleFossRelease :wear:assembleRelease --stacktrace
 
-          # 3) Masaustu kisayol ikonunu goruntule
-          pcmanfm --desktop >/dev/null 2>&1 &
-          DESK_PID=$!
-          sleep 4
-          scrot "$OUT_DIR/02-linux-desktop-icon.png"
-
-          # 4) Kurulan uygulamayi canli acip pencere + gorev cubugu ikonunu yakala
-          LIBGL_ALWAYS_SOFTWARE=1 _JAVA_OPTIONS="-Dskiko.renderApi=SOFTWARE" \
-            /opt/k-share/bin/K-Share >/dev/null 2>&1 &
-          APP_PID=$!
-          sleep 8
-          scrot "$OUT_DIR/03-linux-installed-app-live.png"
-
-          kill $APP_PID $DESK_PID $PANEL_PID $WM_PID 2>/dev/null || true
-          ls -lh "$OUT_DIR"
-
-      - name: Upload Linux Installer & Desktop Screenshots
-        if: always()
+      - name: Upload Phone GMS Release APK
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
-          name: kshare-linux-installer-screenshots
-          path: desktop/build/linux-installer-screenshots/*.png
-          if-no-files-found: ignore
-          retention-days: 7
-
-      - name: Upload Linux DEB
-        uses: actions/upload-artifact@v4
-        with:
-          name: K-Share-Linux-DEB
-          path: desktop/build/compose/binaries/main/deb/*.deb
+          name: kshare-phone-gms-release
           retention-days: 14
+          path: phone/build/outputs/apk/gms/release/*.apk
 
-      - name: Upload Linux AppImage
+      - name: Upload Phone FOSS Release APK
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
-          name: K-Share-Linux-AppImage
-          path: desktop/build/K-Share-Desktop-Linux-x86_64.AppImage
+          name: kshare-phone-foss-release
           retention-days: 14
+          path: phone/build/outputs/apk/foss/release/*.apk
 
-  publish-release:
-    needs: [build-windows, build-linux]
-    if: startsWith(github.ref, 'refs/tags/')
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - name: Download All Desktop Artifacts
-        uses: actions/download-artifact@v4
+      - name: Upload Wear Release APK
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
         with:
-          path: release-desktop
-
-      - name: Collect Release Files
-        run: |
-          mkdir -p release-files
-          cp release-desktop/K-Share-Windows-EXE/*.exe release-files/
-          cp release-desktop/K-Share-Windows-Portable/*.zip release-files/
-          cp release-desktop/K-Share-Phone-Termux-JAR/*.jar release-files/
-          cp release-desktop/K-Share-Linux-DEB/*.deb release-files/
-          cp release-desktop/K-Share-Linux-AppImage/*.AppImage release-files/
-          ls -lh release-files/
-
-      - name: Publish Pre-Release on Tag
-        uses: softprops/action-gh-release@v2
-        with:
-          prerelease: true
-          generate_release_notes: true
-          files: release-files/*
+          name: kshare-wear-release
+          retention-days: 14
+          path: wear/build/outputs/apk/release/*.apk
