@@ -13,6 +13,9 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
 
       - uses: actions/setup-java@v4
         with:
@@ -20,6 +23,19 @@ jobs:
           java-version: 17
 
       - uses: gradle/actions/setup-gradle@v4
+
+      - name: Compute Version
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            VER="${GITHUB_REF_NAME#v}"
+          else
+            TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo "v1.0.0")
+            CODE=$(git rev-list --count HEAD)
+            VER="${TAG#v}-dev.${CODE}"
+          fi
+          echo "KSHARE_VERSION_NAME=$VER" >> "$GITHUB_ENV"
+          echo "Computed K-Share Desktop version: $VER"
 
       - name: Ensure WiX 3 for jpackage
         shell: pwsh
@@ -43,7 +59,7 @@ jobs:
           retention-days: 7
 
       - name: Build Windows Portable and EXE
-        run: .\gradlew.bat :desktop:createDistributable :desktop:packageExe --stacktrace
+        run: .\gradlew.bat :desktop:createDistributable :desktop:packageCustomExe --stacktrace
 
       - name: Capture Windows Installer Screenshots
         shell: powershell
