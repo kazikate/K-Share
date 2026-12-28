@@ -1,16 +1,16 @@
-name: Build Desktop (Windows)
+name: Build Desktop (Windows & Linux)
 
 on:
   workflow_dispatch:
   push:
-    branches: ["feat/desktop"]
+    branches: ["main", "feat/desktop"]
     tags: ["v*"]
 
 jobs:
   build-windows:
     runs-on: windows-latest
     permissions:
-      contents: write
+      contents: read
     steps:
       - uses: actions/checkout@v4
         with:
@@ -48,10 +48,10 @@ jobs:
             }
           }
 
-      - name: Render Desktop Screenshots
+      - name: Render Desktop Screenshots (Windows)
         run: .\gradlew.bat :desktop:captureScreenshots --stacktrace
 
-      - name: Upload Screenshots
+      - name: Upload Screenshots (Windows)
         uses: actions/upload-artifact@v4
         with:
           name: kshare-desktop-screenshots-windows
@@ -61,11 +61,12 @@ jobs:
       - name: Build Windows Portable and EXE
         run: .\gradlew.bat :desktop:createDistributable :desktop:packageCustomExe --stacktrace
 
-      - name: Capture Windows Installer Screenshots
+      - name: Capture Windows Installer & Desktop Icon Screenshots
         shell: powershell
         continue-on-error: true
         run: |
           Add-Type -AssemblyName System.Drawing
+          Add-Type -AssemblyName System.Windows.Forms
 
           $win32 = @"
           using System;
@@ -217,7 +218,19 @@ jobs:
               }
           }
 
-      - name: Upload Installer Screenshots
+          Start-Sleep -Seconds 2
+          $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          if ($bounds.Width -gt 0 -and $bounds.Height -gt 0) {
+              $deskBmp = New-Object System.Drawing.Bitmap($bounds.Width, $bounds.Height)
+              $deskGfx = [System.Drawing.Graphics]::FromImage($deskBmp)
+              $deskGfx.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
+              $deskBmp.Save((Join-Path $outDir "99-windows-desktop-icon.png"), [System.Drawing.Imaging.ImageFormat]::Png)
+              $deskGfx.Dispose()
+              $deskBmp.Dispose()
+              Write-Host "Captured 99-windows-desktop-icon.png"
+          }
+
+      - name: Upload Windows Installer Screenshots
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -256,13 +269,214 @@ jobs:
           path: desktop/build/libs/K-Share-Linux-ARM64.jar
           retention-days: 7
 
+  build-linux:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Compute Version
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            VER="${GITHUB_REF_NAME#v}"
+          else
+            TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo "v1.0.0")
+            CODE=$(git rev-list --count HEAD)
+            VER="${TAG#v}-dev.${CODE}"
+          fi
+          echo "KSHARE_VERSION_NAME=$VER" >> "$GITHUB_ENV"
+          echo "Computed K-Share Linux version: $VER"
+
+      - name: Install Xvfb for Headless Screenshots
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb
+
+      - name: Render Desktop Screenshots (Linux)
+        run: |
+          chmod +x gradlew
+          xvfb-run -a ./gradlew :desktop:captureScreenshots --stacktrace
+
+      - name: Upload Screenshots (Linux)
+        uses: actions/upload-artifact@v4
+        with:
+          name: kshare-desktop-screenshots-linux
+          path: desktop/build/screenshots/*.png
+          retention-days: 7
+
+      - name: Build Linux App Image and DEB Package
+        run: ./gradlew :desktop:createDistributable :desktop:packageCustomDeb --stacktrace
+
+      - name: Build Linux AppImage
+        run: |
+          set -e
+          APP_DIR="desktop/build/K-Share.AppDir"
+          rm -rf "$APP_DIR"
+          mkdir -p "$APP_DIR/usr"
+          cp -r desktop/build/compose/binaries/main/app/K-Share/* "$APP_DIR/usr/"
+          cp desktop/build/installer-assets/kshare.png "$APP_DIR/k-share.png"
+          cp desktop/build/installer-assets/kshare.png "$APP_DIR/.DirIcon"
+
+          cat << 'EOF' > "$APP_DIR/k-share.desktop"
+          [Desktop Entry]
+          Type=Application
+          Name=K-Share
+          Comment=Fast, encrypted local file sharing across Phone, Watch, TV and PC
+          Exec=K-Share
+          Icon=k-share
+          Categories=Network;Utility;
+          Terminal=false
+          StartupWMClass=com-kshare-desktop-MainKt
+          EOF
+
+          cat << 'EOF' > "$APP_DIR/AppRun"
+          #!/bin/bash
+          HERE="$(dirname "$(readlink -f "$0")")"
+          exec "$HERE/usr/bin/K-Share" "$@"
+          EOF
+          chmod +x "$APP_DIR/AppRun"
+
+          curl -fsSL -o appimagetool.AppImage \
+            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x appimagetool.AppImage
+          ARCH=x86_64 ./appimagetool.AppImage --appimage-extract-and-run \
+            "$APP_DIR" "desktop/build/K-Share-Desktop-Linux-x86_64.AppImage"
+          ls -lh desktop/build/K-Share-Desktop-Linux-x86_64.AppImage
+
+      - name: Capture Linux Installer, Desktop Icon & Live App Screenshots
+        continue-on-error: true
+        run: |
+          set -e
+          sudo apt-get install -y \
+            openbox pcmanfm tint2 scrot dbus-x11 x11-xserver-utils \
+            adwaita-icon-theme fonts-dejavu-core
+          sudo apt-get install -y gdebi || true
+
+          OUT_DIR="desktop/build/linux-installer-screenshots"
+          mkdir -p "$OUT_DIR" "$HOME/Desktop" "$HOME/.config/pcmanfm/default"
+
+          cp desktop/build/installer-assets/kshare.png "$OUT_DIR/00-linux-app-icon.png"
+
+          cat << 'EOF' > "$HOME/.config/pcmanfm/default/desktop-items-0.conf"
+          [*]
+          wallpaper_mode=color
+          desktop_bg=#141824
+          desktop_fg=#f8fafc
+          desktop_shadow=#0b0f19
+          desktop_font=DejaVu Sans 11
+          show_wm_menu=0
+          sort=mtime;ascending;
+          show_documents=0
+          show_trash=0
+          show_mounts=0
+          EOF
+
+          DEB_FILE=$(ls desktop/build/compose/binaries/main/deb/*.deb | head -n 1)
+          echo "Testing DEB: $DEB_FILE"
+
+          Xvfb :99 -screen 0 1280x720x24 -ac >/dev/null 2>&1 &
+          XVFB_PID=$!
+          trap 'kill $XVFB_PID 2>/dev/null || true' EXIT
+          sleep 1
+          export DISPLAY=:99
+
+          eval "$(dbus-launch --sh-syntax)"
+          xsetroot -solid "#141824" || true
+          openbox >/dev/null 2>&1 &
+          WM_PID=$!
+          tint2 >/dev/null 2>&1 &
+          PANEL_PID=$!
+          sleep 1
+
+          if command -v gdebi-gtk >/dev/null 2>&1; then
+            gdebi-gtk "$DEB_FILE" >/dev/null 2>&1 &
+            GDEBI_PID=$!
+            sleep 6
+            scrot "$OUT_DIR/01-linux-deb-installer.png"
+            kill $GDEBI_PID 2>/dev/null || true
+            sleep 1
+          fi
+
+          sudo apt-get install -y "./$DEB_FILE"
+          DESKTOP_SRC=$(ls /opt/k-share/lib/*.desktop /usr/share/applications/*k-share*.desktop 2>/dev/null | head -n 1)
+          if [ -n "$DESKTOP_SRC" ]; then
+            cp "$DESKTOP_SRC" "$HOME/Desktop/K-Share.desktop"
+            chmod +x "$HOME/Desktop/K-Share.desktop"
+          fi
+
+          pcmanfm --desktop >/dev/null 2>&1 &
+          DESK_PID=$!
+          sleep 4
+          scrot "$OUT_DIR/02-linux-desktop-icon.png"
+
+          LIBGL_ALWAYS_SOFTWARE=1 _JAVA_OPTIONS="-Dskiko.renderApi=SOFTWARE" \
+            /opt/k-share/bin/K-Share >/dev/null 2>&1 &
+          APP_PID=$!
+          sleep 8
+          scrot "$OUT_DIR/03-linux-installed-app-live.png"
+
+          kill $APP_PID $DESK_PID $PANEL_PID $WM_PID 2>/dev/null || true
+          ls -lh "$OUT_DIR"
+
+      - name: Upload Linux Installer & Desktop Screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kshare-linux-installer-screenshots
+          path: desktop/build/linux-installer-screenshots/*.png
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Upload Linux DEB
+        uses: actions/upload-artifact@v4
+        with:
+          name: K-Share-Linux-DEB
+          path: desktop/build/compose/binaries/main/deb/*.deb
+          retention-days: 14
+
+      - name: Upload Linux AppImage
+        uses: actions/upload-artifact@v4
+        with:
+          name: K-Share-Linux-AppImage
+          path: desktop/build/K-Share-Desktop-Linux-x86_64.AppImage
+          retention-days: 14
+
+  publish-release:
+    needs: [build-windows, build-linux]
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download All Desktop Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-desktop
+
+      - name: Collect Release Files
+        run: |
+          mkdir -p release-files
+          cp release-desktop/K-Share-Windows-EXE/*.exe release-files/
+          cp release-desktop/K-Share-Windows-Portable/*.zip release-files/
+          cp release-desktop/K-Share-Phone-Termux-JAR/*.jar release-files/
+          cp release-desktop/K-Share-Linux-DEB/*.deb release-files/
+          cp release-desktop/K-Share-Linux-AppImage/*.AppImage release-files/
+          ls -lh release-files/
+
       - name: Publish Pre-Release on Tag
-        if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
           prerelease: true
           generate_release_notes: true
-          files: |
-            desktop/build/compose/binaries/main/exe/*.exe
-            desktop/build/K-Share-Desktop-Windows-Portable.zip
-            desktop/build/libs/K-Share-Linux-ARM64.jar
+          files: release-files/*
