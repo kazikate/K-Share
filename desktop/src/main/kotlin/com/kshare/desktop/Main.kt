@@ -17,7 +17,10 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.dp
@@ -191,6 +194,7 @@ fun main() = application {
 
     var windowVisible by remember { mutableStateOf(true) }
     var droppedFiles by remember { mutableStateOf<List<File>>(emptyList()) }
+    val keyHandlerRef = remember { arrayOf<((Key) -> Boolean)?>(null) }
 
     fun exitCompletely() {
         webServer.dispose()
@@ -245,7 +249,9 @@ fun main() = application {
         icon = appIcon,
         state = windowState,
         onPreviewKeyEvent = { ev ->
-            if (ev.type == KeyEventType.KeyDown && ev.isCtrlPressed && ev.key == Key.V) {
+            if (ev.type != KeyEventType.KeyDown) {
+                false
+            } else if (ev.isCtrlPressed && !ev.isAltPressed && !ev.isMetaPressed && ev.key == Key.V) {
                 val pasted = DesktopOsActions.readClipboardFiles()
                 if (pasted.isNotEmpty()) {
                     droppedFiles = pasted
@@ -253,6 +259,8 @@ fun main() = application {
                 } else {
                     false
                 }
+            } else if (!ev.isCtrlPressed && !ev.isAltPressed && !ev.isMetaPressed && !ev.isShiftPressed) {
+                keyHandlerRef[0]?.invoke(ev.key) == true
             } else {
                 false
             }
@@ -323,6 +331,7 @@ fun main() = application {
             webServer = webServer,
             externalDroppedFiles = droppedFiles,
             onConsumeExternalDrop = { droppedFiles = emptyList() },
+            onRegisterKeyHandler = { handler -> keyHandlerRef[0] = handler },
         )
     }
 }
