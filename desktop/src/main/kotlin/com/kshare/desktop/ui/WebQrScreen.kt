@@ -10,6 +10,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -215,13 +216,20 @@ private fun WebSharedFilesCard(
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = scheme.onSurface,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
                     )
                     Text(
                         text = "PC → Browser · Drag & drop files anywhere",
                         style = MaterialTheme.typography.bodySmall,
                         color = scheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
                     )
                 }
+                Spacer(Modifier.width(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (files.isNotEmpty()) {
                         FilledTonalButton(
@@ -329,7 +337,8 @@ private fun WebSharedFilesCard(
                                         fontWeight = FontWeight.SemiBold,
                                         color = scheme.onSurface,
                                         maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
+                                        softWrap = false,
+                                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
                                     )
                                     Text(
                                         text = DesktopStatsStore.formatBytes(file.length()),
@@ -371,17 +380,23 @@ private fun WebReceivedFilesCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Column {
+                Column(Modifier.fillMaxWidth()) {
                     Text(
                         text = "Received from Web (${items.size})",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = scheme.onSurface,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
                     )
                     Text(
                         text = "Browser → PC · Uploaded files & text notes",
                         style = MaterialTheme.typography.bodySmall,
                         color = scheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
                     )
                 }
             }
@@ -490,14 +505,16 @@ private fun WebReceivedRow(
                     fontWeight = FontWeight.SemiBold,
                     color = scheme.onSurface,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    softWrap = false,
+                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
                 )
                 Text(
                     text = "${DesktopStatsStore.formatBytes(item.size)} · ${item.fromLabel}",
                     style = MaterialTheme.typography.labelSmall,
                     color = scheme.onSurfaceVariant,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    softWrap = false,
+                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
                 )
             }
 
@@ -573,6 +590,8 @@ private fun WebQrHeroCard(
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = scheme.onSurface,
+                    maxLines = 1,
+                    softWrap = false,
                 )
 
                 Spacer(Modifier.weight(1f))
@@ -612,7 +631,8 @@ private fun WebQrHeroCard(
                                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
                                     color = if (copiedUrl) scheme.primary else scheme.onSurfaceVariant,
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                                    softWrap = false,
+                                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
                                 )
                                 Icon(
                                     imageVector = if (copiedUrl) Icons.Filled.Check else Icons.Rounded.ContentCopy,
@@ -668,14 +688,14 @@ private fun WebQrHeroCard(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(22.dp),
+                        shape = RoundedCornerShape(24.dp),
                         color = Color.White,
                         modifier = Modifier.size(qrSize),
                     ) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(10.dp),
+                                .padding(14.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             if (state.running && state.url.isNotBlank()) {
@@ -824,32 +844,69 @@ private fun QrCodeCanvas(
         runCatching {
             val hints = mapOf(
                 EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.M,
-                EncodeHintType.MARGIN to 1,
+                EncodeHintType.MARGIN to 0,
                 EncodeHintType.CHARACTER_SET to "UTF-8",
             )
             QRCodeWriter().encode(content, BarcodeFormat.QR_CODE, 0, 0, hints)
         }.getOrNull()
     }
 
+    val qrInk = Color(0xFF1B1626)
+
     Canvas(modifier = modifier) {
         val m = matrix ?: return@Canvas
         val cols = m.width
         val rows = m.height
         if (cols <= 0 || rows <= 0) return@Canvas
+
         val cell = minOf(size.width / cols, size.height / rows)
         val offX = (size.width - cell * cols) / 2f
         val offY = (size.height - cell * rows) / 2f
 
+        fun inFinder(x: Int, y: Int): Boolean {
+            val topLeft = x in 0..6 && y in 0..6
+            val topRight = x in (cols - 7) until cols && y in 0..6
+            val bottomLeft = x in 0..6 && y in (rows - 7) until rows
+            return topLeft || topRight || bottomLeft
+        }
+
+        // 1) Veri modulleri: telefon/TV ile ayni yuvarlak noktalar
+        val dotRadius = cell * 0.43f
         for (y in 0 until rows) {
             for (x in 0 until cols) {
-                if (m[x, y]) {
-                    drawRect(
-                        color = Color(0xFF141218),
-                        topLeft = Offset(offX + x * cell, offY + y * cell),
-                        size = Size(cell + 0.5f, cell + 0.5f),
+                if (m[x, y] && !inFinder(x, y)) {
+                    drawCircle(
+                        color = qrInk,
+                        radius = dotRadius,
+                        center = Offset(
+                            x = offX + (x + 0.5f) * cell,
+                            y = offY + (y + 0.5f) * cell,
+                        ),
                     )
                 }
             }
+        }
+
+        // 2) Uc kose finder deseni: yuvarlatilmis squircle dis halka + ic cekirdek
+        val finders = listOf(
+            0 to 0,
+            (cols - 7) to 0,
+            0 to (rows - 7),
+        )
+        for ((fx, fy) in finders) {
+            drawRoundRect(
+                color = qrInk,
+                topLeft = Offset(offX + (fx + 0.5f) * cell, offY + (fy + 0.5f) * cell),
+                size = Size(6f * cell, 6f * cell),
+                cornerRadius = CornerRadius(1.9f * cell, 1.9f * cell),
+                style = Stroke(width = cell * 1.02f),
+            )
+            drawRoundRect(
+                color = qrInk,
+                topLeft = Offset(offX + (fx + 2f) * cell, offY + (fy + 2f) * cell),
+                size = Size(3f * cell, 3f * cell),
+                cornerRadius = CornerRadius(0.95f * cell, 0.95f * cell),
+            )
         }
     }
 }
@@ -877,35 +934,40 @@ private fun WebQrSettingsCard(
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
                 color = scheme.onSurface,
-                modifier = Modifier.padding(bottom = 2.dp),
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 2.dp)
+                    .basicMarquee(iterations = Int.MAX_VALUE),
             )
             WebCompactToggle(
                 title = "Require approval",
-                subtitle = "Hide files until accepted",
+                subtitle = "Files stay hidden until you accept",
                 checked = config.requireApproval,
                 onToggle = { onUpdateConfig { it.copy(requireApproval = !it.requireApproval) } },
             )
             WebCompactToggle(
                 title = "Allow browser uploads",
-                subtitle = "Save files & notes to PC",
+                subtitle = "Save browser files & notes to PC",
                 checked = config.allowUploads,
                 onToggle = { onUpdateConfig { it.copy(allowUploads = !it.allowUploads) } },
             )
             WebCompactToggle(
                 title = "PIN protection",
-                subtitle = "6-digit code",
+                subtitle = "6-digit code for shared Wi-Fi",
                 checked = config.pinEnabled,
                 onToggle = { onUpdateConfig { it.copy(pinEnabled = !it.pinEnabled) } },
             )
             WebCompactToggle(
                 title = "One-time share",
-                subtitle = "Auto-stop after first download",
+                subtitle = "Auto-stop server after first download",
                 checked = config.oneTimeShare,
                 onToggle = { onUpdateConfig { it.copy(oneTimeShare = !it.oneTimeShare) } },
             )
             WebCompactToggle(
                 title = "HTTPS encryption",
-                subtitle = "Encrypt local Wi-Fi with TLS",
+                subtitle = "Encrypts local Wi-Fi traffic with TLS",
                 checked = config.httpsEnabled,
                 onToggle = { onUpdateConfig { it.copy(httpsEnabled = !it.httpsEnabled) } },
             )
@@ -937,14 +999,20 @@ private fun WebCompactToggle(
                 fontWeight = FontWeight.SemiBold,
                 color = scheme.onSurface,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                softWrap = false,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .basicMarquee(iterations = Int.MAX_VALUE),
             )
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.labelSmall,
                 color = scheme.onSurfaceVariant,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                softWrap = false,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .basicMarquee(iterations = Int.MAX_VALUE),
             )
         }
         Switch(
@@ -988,7 +1056,10 @@ private fun WebQrAccessRequestsCard(
                 fontWeight = FontWeight.Bold,
                 color = scheme.onSurface,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                softWrap = false,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .basicMarquee(iterations = Int.MAX_VALUE),
             )
 
             if (clients.isEmpty()) {
@@ -1033,7 +1104,7 @@ private fun WebAccessClientRow(
 ) {
     val scheme = MaterialTheme.colorScheme
     val statusLabel = when (client.status) {
-        WebAccessStatus.Pending -> "Pending"
+        WebAccessStatus.Pending -> "Wants to access files"
         WebAccessStatus.Approved -> "Approved"
         WebAccessStatus.Denied -> "Denied"
     }
@@ -1062,14 +1133,20 @@ private fun WebAccessClientRow(
                     fontWeight = FontWeight.SemiBold,
                     color = scheme.onSurface,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    softWrap = false,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .basicMarquee(iterations = Int.MAX_VALUE),
                 )
                 Text(
                     text = "${client.ip} · $statusLabel",
                     style = MaterialTheme.typography.labelSmall,
                     color = statusColor,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    softWrap = false,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .basicMarquee(iterations = Int.MAX_VALUE),
                 )
             }
 
