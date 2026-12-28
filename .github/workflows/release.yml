@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v3.0.1)'
+        description: 'Release tag (e.g. v4.0.0)'
         required: true
         type: string
 
@@ -15,8 +15,58 @@ permissions:
   contents: write
 
 jobs:
-  release:
+  prepare:
     runs-on: ubuntu-latest
+    outputs:
+      release_tag: ${{ steps.ver.outputs.release_tag }}
+      version_name: ${{ steps.ver.outputs.version_name }}
+      version_code: ${{ steps.ver.outputs.version_code }}
+      is_prerelease: ${{ steps.ver.outputs.is_prerelease }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Compute release version
+        id: ver
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            TAG="$INPUT_TAG"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          case "$TAG" in
+            v*) ;;
+            *) TAG="v$TAG" ;;
+          esac
+          if ! printf '%s' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?$'; then
+            echo "::error::Invalid SemVer tag: $TAG"
+            exit 1
+          fi
+          VER="${TAG#v}"
+          CODE=$(git rev-list --count HEAD)
+          IS_PRE="false"
+          case "$VER" in
+            *-*) IS_PRE="true" ;;
+          esac
+          echo "release_tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version_name=$VER" >> "$GITHUB_OUTPUT"
+          echo "version_code=$((100 + CODE * 2 + 1))" >> "$GITHUB_OUTPUT"
+          echo "is_prerelease=$IS_PRE" >> "$GITHUB_OUTPUT"
+          echo "Release tag: $TAG | Version: $VER | Code: $((100 + CODE * 2 + 1)) | Prerelease: $IS_PRE"
+
+  build-android:
+    needs: prepare
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      KSHARE_VERSION_NAME: ${{ needs.prepare.outputs.version_name }}
+      KSHARE_VERSION_CODE: ${{ needs.prepare.outputs.version_code }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -42,30 +92,6 @@ jobs:
           ls -lh kshare.jks
           test -s kshare.jks
 
-      - name: Set release version
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          INPUT_TAG: ${{ github.event.inputs.tag }}
-        run: |
-          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
-            TAG="$INPUT_TAG"
-          else
-            TAG="${GITHUB_REF_NAME}"
-          fi
-          case "$TAG" in
-            v*) ;;
-            *) TAG="v$TAG" ;;
-          esac
-          if ! printf '%s' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?$'; then
-            echo "::error::Invalid SemVer tag: $TAG"
-            exit 1
-          fi
-          VER="${TAG#v}"
-          CODE=$(git rev-list --count HEAD)
-          echo "RELEASE_TAG=$TAG" >> "$GITHUB_ENV"
-          echo "KSHARE_VERSION_NAME=$VER" >> "$GITHUB_ENV"
-          echo "KSHARE_VERSION_CODE=$((100 + CODE * 2 + 1))" >> "$GITHUB_ENV"
-
       - name: Run Unit Tests
         run: |
           chmod +x gradlew
@@ -78,18 +104,173 @@ jobs:
           KSHARE_KEY_PASSWORD: ${{ secrets.KSHARE_KEY_PASSWORD }}
         run: ./gradlew :phone:assembleGmsRelease :phone:assembleFossRelease :wear:assembleRelease --stacktrace
 
-      - name: Prepare release assets
+      - name: Stage Android & Wear APKs
+        run: |
+          mkdir -p release-android
+          cp phone/build/outputs/apk/gms/release/*.apk "release-android/K-Share-${KSHARE_VERSION_NAME}.apk"
+          cp phone/build/outputs/apk/foss/release/*.apk "release-android/K-Share-foss-${KSHARE_VERSION_NAME}.apk"
+          cp wear/build/outputs/apk/release/*.apk "release-android/K-Share-watch-${KSHARE_VERSION_NAME}.apk"
+          ls -lh release-android/
+
+      - name: Upload Android Release Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-android
+          path: release-android/*
+          retention-days: 7
+
+  build-windows:
+    needs: prepare
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    env:
+      KSHARE_VERSION_NAME: ${{ needs.prepare.outputs.version_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Ensure WiX 3 for jpackage
+        shell: pwsh
+        run: |
+          if (-not (Get-Command candle.exe -ErrorAction SilentlyContinue)) {
+            choco install wixtoolset --version=3.14.1 -y --no-progress
+            $wixBin = Get-ChildItem "C:\Program Files (x86)\WiX Toolset*\bin" -Directory -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
+            if ($wixBin) {
+              $wixBin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+            }
+          }
+
+      - name: Build Windows Installer and Portable
+        run: .\gradlew.bat :desktop:createDistributable :desktop:packageCustomExe --stacktrace
+
+      - name: Stage Windows Release Files
+        shell: pwsh
+        run: |
+          $ver = $env:KSHARE_VERSION_NAME
+          New-Item -ItemType Directory -Force -Path release-windows | Out-Null
+          $exe = Get-ChildItem "desktop\build\compose\binaries\main\exe\*.exe" | Select-Object -First 1
+          if (-not $exe) { throw "Windows EXE not found" }
+          Copy-Item $exe.FullName "release-windows\K-Share-$ver.exe" -Force
+          Compress-Archive -Path "desktop\build\compose\binaries\main\app\K-Share\*" `
+            -DestinationPath "release-windows\K-Share-$ver-Windows-Portable.zip" -Force
+          Get-ChildItem release-windows
+
+      - name: Upload Windows Release Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: release-windows/*
+          retention-days: 7
+
+  build-linux:
+    needs: prepare
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      KSHARE_VERSION_NAME: ${{ needs.prepare.outputs.version_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Build Linux AppImage and DEB
+        run: |
+          set -e
+          chmod +x gradlew
+          ./gradlew :desktop:createDistributable :desktop:packageCustomDeb --stacktrace
+
+          APP_DIR="desktop/build/K-Share.AppDir"
+          rm -rf "$APP_DIR"
+          mkdir -p "$APP_DIR/usr"
+          cp -r desktop/build/compose/binaries/main/app/K-Share/* "$APP_DIR/usr/"
+          cp desktop/build/installer-assets/kshare.png "$APP_DIR/usr/lib/K-Share.png"
+          cp desktop/build/installer-assets/kshare.png "$APP_DIR/k-share.png"
+          cp desktop/build/installer-assets/kshare.png "$APP_DIR/.DirIcon"
+
+          cat << 'EOF' > "$APP_DIR/k-share.desktop"
+          [Desktop Entry]
+          Type=Application
+          Name=K-Share
+          Comment=Fast, encrypted local file sharing across Phone, Watch, TV and PC
+          Exec=K-Share
+          Icon=k-share
+          Categories=Network;Utility;
+          Terminal=false
+          StartupWMClass=com-kshare-desktop-MainKt
+          EOF
+
+          cat << 'EOF' > "$APP_DIR/AppRun"
+          #!/bin/bash
+          HERE="$(dirname "$(readlink -f "$0")")"
+          exec "$HERE/usr/bin/K-Share" "$@"
+          EOF
+          chmod +x "$APP_DIR/AppRun"
+
+          curl -fsSL -o appimagetool.AppImage \
+            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x appimagetool.AppImage
+
+          mkdir -p release-linux
+          ARCH=x86_64 ./appimagetool.AppImage --appimage-extract-and-run \
+            "$APP_DIR" "release-linux/K-Share-${KSHARE_VERSION_NAME}-Linux-x86_64.AppImage"
+          DEB_SRC=$(ls desktop/build/compose/binaries/main/deb/*.deb | head -n 1)
+          cp "$DEB_SRC" "release-linux/k-share_${KSHARE_VERSION_NAME}_amd64.deb"
+          ls -lh release-linux/
+
+      - name: Upload Linux Release Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-linux
+          path: release-linux/*
+          retention-days: 7
+
+  publish-release:
+    needs: [prepare, build-android, build-windows, build-linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download All Release Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: collected
+
+      - name: Collect Release Assets and Generate SHA256SUMS
         run: |
           mkdir -p release-assets
-          cp phone/build/outputs/apk/gms/release/*.apk "release-assets/K-Share-${KSHARE_VERSION_NAME}.apk"
-          cp phone/build/outputs/apk/foss/release/*.apk "release-assets/K-Share-foss-${KSHARE_VERSION_NAME}.apk"
-          cp wear/build/outputs/apk/release/*.apk "release-assets/K-Share-watch-${KSHARE_VERSION_NAME}.apk"
-          (cd release-assets && sha256sum *.apk > SHA256SUMS.txt)
+          cp collected/release-android/* release-assets/
+          cp collected/release-windows/* release-assets/
+          cp collected/release-linux/* release-assets/
+          (cd release-assets && sha256sum * > SHA256SUMS.txt)
+          cat release-assets/SHA256SUMS.txt
+          ls -lh release-assets/
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ env.RELEASE_TAG }}
-          name: K-Share ${{ env.RELEASE_TAG }}
+          tag_name: ${{ needs.prepare.outputs.release_tag }}
+          name: K-Share ${{ needs.prepare.outputs.release_tag }}
           body_path: RELEASE_NOTES.md
+          prerelease: ${{ needs.prepare.outputs.is_prerelease == 'true' }}
           files: release-assets/*
