@@ -57,6 +57,7 @@ import com.kshare.desktop.DesktopGlyph
 import com.kshare.desktop.LinearWavyProgressBar
 import com.kshare.desktop.PauseGlyph
 import com.kshare.desktop.QrCodeGlyph
+import com.kshare.desktop.dt
 import com.kshare.desktop.net.DesktopListenEndpoint
 import com.kshare.desktop.net.DesktopStatsStore
 import com.kshare.desktop.net.ReceivedFile
@@ -138,9 +139,9 @@ internal fun ReceiveScreen(
                             ) {
                                 Text(
                                     text = when {
-                                        isTransferring && state.paused -> "Transfer Paused"
-                                        isTransferring -> "Receiving Files…"
-                                        else -> "Ready to Receive"
+                                        isTransferring && state.paused -> dt("Aktarım Duraklatıldı", "Transfer Paused")
+                                        isTransferring -> dt("Dosyalar Alınıyor…", "Receiving Files…")
+                                        else -> dt("Alıma Hazır", "Ready to Receive")
                                     },
                                     style = MaterialTheme.typography.headlineSmall,
                                     fontWeight = FontWeight.Bold,
@@ -149,8 +150,12 @@ internal fun ReceiveScreen(
                                     softWrap = false,
                                     modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
                                 )
+                                val lanText = endpoint?.let { "LAN ${it.ip}" } ?: dt("LAN bekleniyor…", "Waiting for LAN…")
                                 Text(
-                                    text = "Visible as: $deviceName  •  ${endpoint?.let { "LAN ${it.ip}" } ?: "Waiting for LAN…"}",
+                                    text = dt(
+                                        "Görünür ad: $deviceName  •  $lanText",
+                                        "Visible as: $deviceName  •  $lanText",
+                                    ),
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = scheme.onSurfaceVariant,
                                     maxLines = 1,
@@ -200,7 +205,7 @@ internal fun ReceiveScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "Incoming Queue",
+                    text = dt("Gelen Kuyruğu", "Incoming Queue"),
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
                     color = scheme.primary,
@@ -241,6 +246,7 @@ internal fun ReceiveScreen(
                 }
             }
         } else {
+            val folderLabel = "${downloadDir.parentFile?.name ?: ""}/${downloadDir.name}".trimStart('/')
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -249,13 +255,16 @@ internal fun ReceiveScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "Recently Received",
+                    text = dt("Son Alınanlar", "Recently Received"),
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
                     color = scheme.primary,
                 )
                 Text(
-                    text = "${savedFiles.size} files in ${downloadDir.parentFile?.name ?: ""}/${downloadDir.name}".trimStart('/'),
+                    text = dt(
+                        "$folderLabel içinde ${savedFiles.size} dosya",
+                        "${savedFiles.size} files in $folderLabel",
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = scheme.onSurfaceVariant,
                 )
@@ -271,7 +280,10 @@ internal fun ReceiveScreen(
                 ) {
                     Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(24.dp)) {
                         Text(
-                            text = "No received files yet.\nSend files from your Phone, Watch or TV on the same Wi-Fi / LAN.",
+                            text = dt(
+                                "Henüz alınan dosya yok.\nAynı Wi-Fi / LAN üzerindeki Telefon, Saat veya TV'den dosya gönder.",
+                                "No received files yet.\nSend files from your Phone, Watch or TV on the same Wi-Fi / LAN.",
+                            ),
                             style = MaterialTheme.typography.bodyMedium,
                             color = scheme.onSurfaceVariant,
                             textAlign = TextAlign.Center,
@@ -324,8 +336,6 @@ private fun ReceiveHeaderAnimatedLayout(
         modifier = modifier.fillMaxWidth(),
     ) { measurables, constraints ->
         val p = progress.coerceIn(0f, 1f)
-        // Kavisli gecis: daralirken butonlar once asagi inip sonra sola kayar,
-        // genislerken once saga acilip sonra yukari cikar; yaziya hic degmez.
         val pY = 1f - (1f - p) * (1f - p)
         val pX = p * p
 
@@ -400,7 +410,7 @@ private fun ReceiveHeaderActions(
                     PauseGlyph(16.dp, scheme.onPrimaryContainer)
                 }
                 Spacer(Modifier.width(8.dp))
-                Text(if (paused) "Resume" else "Pause", maxLines = 1, softWrap = false)
+                Text(if (paused) dt("Devam Et", "Resume") else dt("Duraklat", "Pause"), maxLines = 1, softWrap = false)
             }
             FilledTonalButton(
                 onClick = onCancelTransfer,
@@ -413,7 +423,7 @@ private fun ReceiveHeaderActions(
             ) {
                 Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("Cancel", maxLines = 1, softWrap = false)
+                Text(dt("İptal", "Cancel"), maxLines = 1, softWrap = false)
             }
         } else {
             FilledTonalButton(
@@ -427,7 +437,7 @@ private fun ReceiveHeaderActions(
             ) {
                 Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("Refresh", maxLines = 1, softWrap = false)
+                Text(dt("Yenile", "Refresh"), maxLines = 1, softWrap = false)
             }
             FilledTonalButton(
                 onClick = onOpenWebQr,
@@ -440,7 +450,7 @@ private fun ReceiveHeaderActions(
             ) {
                 QrCodeGlyph(18.dp, scheme.onPrimaryContainer)
                 Spacer(Modifier.width(8.dp))
-                Text("Web / Browser QR", maxLines = 1, softWrap = false)
+                Text(dt("Web / Tarayıcı QR", "Web / Browser QR"), maxLines = 1, softWrap = false)
             }
             OutlinedButton(
                 onClick = onOpenFolder,
@@ -449,7 +459,7 @@ private fun ReceiveHeaderActions(
             ) {
                 Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("Open Folder", maxLines = 1, softWrap = false)
+                Text(dt("Klasörü Aç", "Open Folder"), maxLines = 1, softWrap = false)
             }
         }
     }
@@ -465,6 +475,7 @@ private fun IncomingTransferRow(
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val pct = (item.fraction * 100).toInt()
     Surface(
         shape = RoundedCornerShape(22.dp),
         color = scheme.surfaceContainerLow,
@@ -499,9 +510,15 @@ private fun IncomingTransferRow(
                     )
                     Text(
                         text = if (item.finished) {
-                            "${DesktopStatsStore.formatBytes(item.total.coerceAtLeast(item.done))} · Completed"
+                            dt(
+                                "${DesktopStatsStore.formatBytes(item.total.coerceAtLeast(item.done))} · Tamamlandı",
+                                "${DesktopStatsStore.formatBytes(item.total.coerceAtLeast(item.done))} · Completed",
+                            )
                         } else {
-                            "${DesktopStatsStore.formatBytes(item.done)} / ${DesktopStatsStore.formatBytes(item.total)} · %${(item.fraction * 100).toInt()}"
+                            dt(
+                                "${DesktopStatsStore.formatBytes(item.done)} / ${DesktopStatsStore.formatBytes(item.total)} · %$pct",
+                                "${DesktopStatsStore.formatBytes(item.done)} / ${DesktopStatsStore.formatBytes(item.total)} · $pct%",
+                            )
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = if (item.finished) ExpressiveOnGreen.copy(alpha = 0.88f) else scheme.onSurfaceVariant,
@@ -510,7 +527,7 @@ private fun IncomingTransferRow(
 
                 if (item.finished) {
                     if (item.file != null) {
-                        FilledTonalButton(onClick = onOpen, shape = CircleShape) { Text("Open") }
+                        FilledTonalButton(onClick = onOpen, shape = CircleShape) { Text(dt("Aç", "Open")) }
                     }
                     ExpressiveCheckBadge(badgeSpin = badgeSpin)
                 } else {
@@ -589,7 +606,7 @@ private fun ReceivedFileCard(
                 color = if (hovered) scheme.primary else scheme.secondaryContainer,
             ) {
                 Text(
-                    text = "Open",
+                    text = dt("Aç", "Open"),
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = if (hovered) scheme.onPrimary else scheme.onSecondaryContainer,
