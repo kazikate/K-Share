@@ -2,6 +2,7 @@ package com.kshare.desktop.ui
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
@@ -92,6 +93,7 @@ import com.google.zxing.EncodeHintType
 import com.google.zxing.common.BitMatrix
 import com.google.zxing.qrcode.QRCodeWriter
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
+import com.kshare.desktop.dt
 import com.kshare.desktop.net.DesktopStatsStore
 import com.kshare.desktop.net.WebAccessClient
 import com.kshare.desktop.net.WebAccessStatus
@@ -293,7 +295,7 @@ private fun WebSharedClearButton(
             Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(4.dp))
             Text(
-                text = "Clear",
+                text = dt("Temizle", "Clear"),
                 style = MaterialTheme.typography.labelMedium.scaled(fontScale),
                 maxLines = 1,
                 softWrap = false,
@@ -333,7 +335,7 @@ private fun WebSharedFilesCard(
             ) {
                 Column(Modifier.weight(1f)) {
                     AutoFitText(
-                        text = "Shared Files (${files.size})",
+                        text = dt("Paylaşılan Dosyalar (${files.size})", "Shared Files (${files.size})"),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = scheme.onSurface,
@@ -341,7 +343,10 @@ private fun WebSharedFilesCard(
                         widthBucket = widthBucket,
                     )
                     AutoFitText(
-                        text = "PC → Browser · Drag & drop files anywhere",
+                        text = dt(
+                            "PC → Tarayıcı · Dosyaları herhangi bir yere sürükleyip bırak",
+                            "PC → Browser · Drag & drop files anywhere",
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = scheme.onSurfaceVariant,
                         fontScale = fontScale,
@@ -366,7 +371,7 @@ private fun WebSharedFilesCard(
                         Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
                         Text(
-                            text = "Add Files",
+                            text = dt("Dosya Ekle", "Add Files"),
                             style = MaterialTheme.typography.labelMedium.scaled(fontScale),
                             maxLines = 1,
                             softWrap = false,
@@ -424,14 +429,20 @@ private fun WebSharedFilesCard(
                                 modifier = Modifier.size(30.dp),
                             )
                             Text(
-                                text = "Drop files here or click Add Files",
+                                text = dt(
+                                    "Dosyaları buraya bırak veya Dosya Ekle'ye tıkla",
+                                    "Drop files here or click Add Files",
+                                ),
                                 style = MaterialTheme.typography.titleSmall.scaled(fontScale),
                                 fontWeight = FontWeight.SemiBold,
                                 color = scheme.onSurface,
                                 textAlign = TextAlign.Center,
                             )
                             Text(
-                                text = "Files added here become downloadable in the browser",
+                                text = dt(
+                                    "Buraya eklenen dosyalar tarayıcıdan indirilebilir olur",
+                                    "Files added here become downloadable in the browser",
+                                ),
                                 style = MaterialTheme.typography.bodySmall.scaled(fontScale),
                                 color = scheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center,
@@ -522,7 +533,7 @@ private fun WebReceivedFilesCard(
         ) {
             Column(Modifier.fillMaxWidth()) {
                 AutoFitText(
-                    text = "Received from Web (${items.size})",
+                    text = dt("Web'den Alınanlar (${items.size})", "Received from Web (${items.size})"),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = scheme.onSurface,
@@ -530,7 +541,10 @@ private fun WebReceivedFilesCard(
                     widthBucket = widthBucket,
                 )
                 AutoFitText(
-                    text = "Browser → PC · Uploaded files & text notes",
+                    text = dt(
+                        "Tarayıcı → PC · Yüklenen dosyalar ve metin notları",
+                        "Browser → PC · Uploaded files & text notes",
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = scheme.onSurfaceVariant,
                     fontScale = fontScale,
@@ -562,7 +576,10 @@ private fun WebReceivedFilesCard(
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = "No uploads from browser yet.\nFiles and links sent from the web page will appear here.",
+                            text = dt(
+                                "Henüz tarayıcıdan yükleme yapılmadı.\nWeb sayfasından gönderilen dosya ve bağlantılar burada görünecek.",
+                                "No uploads from browser yet.\nFiles and links sent from the web page will appear here.",
+                            ),
                             style = MaterialTheme.typography.bodySmall.scaled(fontScale),
                             color = scheme.onSurfaceVariant,
                             textAlign = TextAlign.Center,
@@ -687,7 +704,7 @@ private fun WebReceivedRow(
                     shape = CircleShape,
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                 ) {
-                    Text("Open", style = MaterialTheme.typography.labelMedium.scaled(fontScale))
+                    Text(dt("Aç", "Open"), style = MaterialTheme.typography.labelMedium.scaled(fontScale))
                 }
             } else if (item.noteText != null) {
                 val copyBg by animateColorAsState(
@@ -734,7 +751,7 @@ private fun WebReceivedRow(
                             )
                             Spacer(Modifier.width(4.dp))
                             Text(
-                                text = if (isCopied) "Copied" else "Copy",
+                                text = if (isCopied) dt("Kopyalandı", "Copied") else dt("Kopyala", "Copy"),
                                 style = MaterialTheme.typography.labelMedium.scaled(fontScale),
                                 maxLines = 1,
                                 softWrap = false,
@@ -789,20 +806,22 @@ private fun WebQrHeaderStatusChips(
                 color = urlChipBg,
                 modifier = Modifier
                     .weight(1f, fill = false)
-                    .animateContentSize(
-                        animationSpec = spring(
-                            dampingRatio = Spring.DampingRatioNoBouncy,
-                            stiffness = Spring.StiffnessMediumLow,
-                        ),
-                    )
                     .clip(CircleShape)
                     .clickable(onClick = onCopyUrl),
             ) {
                 AnimatedContent(
                     targetState = copiedUrl,
+                    contentAlignment = Alignment.CenterEnd,
                     transitionSpec = {
-                        (fadeIn(tween(200)) + slideInVertically(tween(200)) { it / 3 })
-                            .togetherWith(fadeOut(tween(140)) + slideOutVertically(tween(140)) { -it / 3 })
+                        (fadeIn(tween(180, delayMillis = 50)) togetherWith fadeOut(tween(90)))
+                            .using(
+                                SizeTransform(clip = true) { _, _ ->
+                                    spring(
+                                        dampingRatio = Spring.DampingRatioNoBouncy,
+                                        stiffness = Spring.StiffnessMediumLow,
+                                    )
+                                },
+                            )
                     },
                     label = "url-copy-label",
                 ) { isCopied ->
@@ -812,7 +831,7 @@ private fun WebQrHeaderStatusChips(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         AutoFitText(
-                            text = if (isCopied) "Copied!" else url,
+                            text = if (isCopied) dt("Kopyalandı!", "Copied!") else url,
                             style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
                             fontWeight = if (isCopied) FontWeight.SemiBold else FontWeight.Normal,
                             color = urlChipFg,
@@ -823,7 +842,7 @@ private fun WebQrHeaderStatusChips(
                         )
                         Icon(
                             imageVector = if (isCopied) Icons.Filled.Check else Icons.Rounded.ContentCopy,
-                            contentDescription = "Copy URL",
+                            contentDescription = dt("Bağlantıyı Kopyala", "Copy URL"),
                             tint = urlChipFg,
                             modifier = Modifier.size(14.dp),
                         )
@@ -930,7 +949,7 @@ private fun WebQrPinCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 AutoFitText(
-                    text = "6-Digit PIN",
+                    text = dt("6 Haneli PIN", "6-Digit PIN"),
                     style = MaterialTheme.typography.labelMedium,
                     color = scheme.onSecondaryContainer,
                     fontScale = fontScale,
@@ -1104,7 +1123,7 @@ private fun WebQrHeroCard(
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         Text(
-                                            text = "Server Stopped",
+                                            text = dt("Sunucu Durduruldu", "Server Stopped"),
                                             style = MaterialTheme.typography.labelMedium.scaled(fontScale),
                                             color = Color.DarkGray,
                                             textAlign = TextAlign.Center,
@@ -1164,7 +1183,7 @@ private fun WebQrHeroCard(
                                         label = "https-title-transition",
                                     ) { isHttps ->
                                         AutoFitText(
-                                            text = if (isHttps) "HTTPS Encrypted" else "Local HTTP",
+                                            text = if (isHttps) dt("HTTPS Şifreli", "HTTPS Encrypted") else dt("Yerel HTTP", "Local HTTP"),
                                             style = MaterialTheme.typography.titleSmall,
                                             fontWeight = FontWeight.Bold,
                                             color = scheme.onSurface,
@@ -1191,7 +1210,7 @@ private fun WebQrHeroCard(
                                     ) {
                                         if (isHttps && !fingerprint.isNullOrBlank()) {
                                             Text(
-                                                text = "SHA-256 Fingerprint:",
+                                                text = dt("SHA-256 Parmak İzi:", "SHA-256 Fingerprint:"),
                                                 style = MaterialTheme.typography.labelSmall.scaled(fontScale),
                                                 color = scheme.onSurfaceVariant,
                                                 maxLines = 1,
@@ -1223,7 +1242,10 @@ private fun WebQrHeroCard(
                                             }
                                         } else {
                                             Text(
-                                                text = "Scan the QR code with any phone or browser on the same Wi-Fi to share files.",
+                                                text = dt(
+                                                    "Dosya paylaşmak için aynı Wi-Fi ağındaki herhangi bir telefon veya tarayıcıyla QR kodu tara.",
+                                                    "Scan the QR code with any phone or browser on the same Wi-Fi to share files.",
+                                                ),
                                                 style = MaterialTheme.typography.bodySmall.scaled(fontScale),
                                                 color = scheme.onSurfaceVariant,
                                                 maxLines = if (isCompactWithPin) 2 else 4,
@@ -1271,7 +1293,7 @@ private fun WebQrHeroCard(
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = if (running) "Stop Server" else "Start Server",
+                            text = if (running) dt("Sunucuyu Durdur", "Stop Server") else dt("Sunucuyu Başlat", "Start Server"),
                             style = MaterialTheme.typography.labelLarge.scaled(fontScale),
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
@@ -1379,7 +1401,7 @@ private fun WebQrSettingsCard(
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             AutoFitText(
-                text = "Web QR Settings",
+                text = dt("Web QR Ayarları", "Web QR Settings"),
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
                 color = scheme.onSurface,
@@ -1390,40 +1412,40 @@ private fun WebQrSettingsCard(
                     .padding(bottom = 2.dp),
             )
             WebCompactToggle(
-                title = "Require approval",
-                subtitle = "Files stay hidden until you accept",
+                title = dt("Onay gerektir", "Require approval"),
+                subtitle = dt("Sen onaylayana kadar dosyalar gizli kalır", "Files stay hidden until you accept"),
                 checked = config.requireApproval,
                 fontScale = fontScale,
                 widthBucket = widthBucket,
                 onToggle = { onUpdateConfig { it.copy(requireApproval = !it.requireApproval) } },
             )
             WebCompactToggle(
-                title = "Allow browser uploads",
-                subtitle = "Save browser files & notes to PC",
+                title = dt("Tarayıcı yüklemelerine izin ver", "Allow browser uploads"),
+                subtitle = dt("Tarayıcıdan gelen dosya ve notları PC'ye kaydet", "Save browser files & notes to PC"),
                 checked = config.allowUploads,
                 fontScale = fontScale,
                 widthBucket = widthBucket,
                 onToggle = { onUpdateConfig { it.copy(allowUploads = !it.allowUploads) } },
             )
             WebCompactToggle(
-                title = "PIN protection",
-                subtitle = "6-digit code for shared Wi-Fi",
+                title = dt("PIN koruması", "PIN protection"),
+                subtitle = dt("Ortak Wi-Fi ağları için 6 haneli kod", "6-digit code for shared Wi-Fi"),
                 checked = config.pinEnabled,
                 fontScale = fontScale,
                 widthBucket = widthBucket,
                 onToggle = { onUpdateConfig { it.copy(pinEnabled = !it.pinEnabled) } },
             )
             WebCompactToggle(
-                title = "One-time share",
-                subtitle = "Auto-stop server after first download",
+                title = dt("Tek seferlik paylaşım", "One-time share"),
+                subtitle = dt("İlk indirmeden sonra sunucuyu otomatik durdur", "Auto-stop server after first download"),
                 checked = config.oneTimeShare,
                 fontScale = fontScale,
                 widthBucket = widthBucket,
                 onToggle = { onUpdateConfig { it.copy(oneTimeShare = !it.oneTimeShare) } },
             )
             WebCompactToggle(
-                title = "HTTPS encryption",
-                subtitle = "Encrypts local Wi-Fi traffic with TLS",
+                title = dt("HTTPS şifreleme", "HTTPS encryption"),
+                subtitle = dt("Yerel Wi-Fi trafiğini TLS ile şifreler", "Encrypts local Wi-Fi traffic with TLS"),
                 checked = config.httpsEnabled,
                 fontScale = fontScale,
                 widthBucket = widthBucket,
@@ -1509,7 +1531,7 @@ private fun WebQrAccessRequestsCard(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             AutoFitText(
-                text = "Access Requests ($pendingCount)",
+                text = dt("Erişim İstekleri ($pendingCount)", "Access Requests ($pendingCount)"),
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
                 color = scheme.onSurface,
@@ -1542,7 +1564,10 @@ private fun WebQrAccessRequestsCard(
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = "Browsers opening the link will appear here.",
+                            text = dt(
+                                "Bağlantıyı açan tarayıcılar burada görünecek.",
+                                "Browsers opening the link will appear here.",
+                            ),
                             style = MaterialTheme.typography.bodySmall.scaled(fontScale),
                             color = scheme.onSurfaceVariant,
                             textAlign = TextAlign.Center,
@@ -1622,9 +1647,9 @@ private fun WebAccessClientRow(
 ) {
     val scheme = MaterialTheme.colorScheme
     val statusLabel = when (client.status) {
-        WebAccessStatus.Pending -> "Wants to access files"
-        WebAccessStatus.Approved -> "Approved"
-        WebAccessStatus.Denied -> "Denied"
+        WebAccessStatus.Pending -> dt("Dosyalara erişmek istiyor", "Wants to access files")
+        WebAccessStatus.Approved -> dt("Onaylandı", "Approved")
+        WebAccessStatus.Denied -> dt("Reddedildi", "Denied")
     }
     val statusColor by animateColorAsState(
         targetValue = when (client.status) {
@@ -1679,7 +1704,7 @@ private fun WebAccessClientRow(
             WebAccessActionButton(
                 visible = client.status != WebAccessStatus.Approved,
                 icon = Icons.Filled.Check,
-                contentDescription = "Approve",
+                contentDescription = dt("Onayla", "Approve"),
                 containerColor = scheme.primaryContainer,
                 contentColor = scheme.onPrimaryContainer,
                 onClick = onApprove,
@@ -1688,7 +1713,7 @@ private fun WebAccessClientRow(
             WebAccessActionButton(
                 visible = client.status != WebAccessStatus.Denied,
                 icon = Icons.Filled.Close,
-                contentDescription = "Deny",
+                contentDescription = dt("Reddet", "Deny"),
                 containerColor = scheme.errorContainer,
                 contentColor = scheme.onErrorContainer,
                 onClick = onDeny,
