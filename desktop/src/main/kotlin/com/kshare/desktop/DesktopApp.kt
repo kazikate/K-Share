@@ -32,6 +32,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -75,6 +76,15 @@ enum class DesktopTab(val label: String) {
     Send("Send"),
     Stats("Stats"),
     Settings("Settings"),
+    ;
+
+    @Composable
+    fun localizedLabel(): String = when (this) {
+        Receive -> dt("Al", "Receive")
+        Send -> dt("Gönder", "Send")
+        Stats -> dt("İstatistikler", "Stats")
+        Settings -> dt("Ayarlar", "Settings")
+    }
 }
 
 enum class SendDemoState {
@@ -91,12 +101,23 @@ enum class DesktopSettingsTab(val label: String, val icon: ImageVector) {
     Security("Security", Icons.Filled.Lock),
     Identity("Device Identity", Icons.Filled.Edit),
     Updates("Updates & About", Icons.Filled.Info),
+    ;
+
+    @Composable
+    fun localizedLabel(): String = when (this) {
+        Appearance -> dt("Görünüm", "Appearance")
+        Transfer -> dt("Aktarım", "Transfer")
+        Security -> dt("Güvenlik", "Security")
+        Identity -> dt("Cihaz Kimliği", "Device Identity")
+        Updates -> dt("Güncellemeler ve Hakkında", "Updates & About")
+    }
 }
 
 @Composable
 private fun KShareDesktopTheme(
     themeMode: Int,
     amoledBlack: Boolean,
+    languageMode: Int = DesktopSettings.LANG_SYSTEM,
     content: @Composable () -> Unit,
 ) {
     val dark = when (themeMode) {
@@ -110,7 +131,10 @@ private fun KShareDesktopTheme(
     } else {
         base
     }
-    MaterialTheme(colorScheme = scheme, content = content)
+    val isTr = DesktopI18n.isTurkish(languageMode)
+    CompositionLocalProvider(LocalDesktopIsTr provides isTr) {
+        MaterialTheme(colorScheme = scheme, content = content)
+    }
 }
 
 @Composable
@@ -198,6 +222,7 @@ fun KShareLiveDesktopApp(
     KShareDesktopTheme(
         themeMode = settingsState.themeMode,
         amoledBlack = settingsState.amoledBlack,
+        languageMode = settingsState.languageMode,
     ) {
         Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Box(Modifier.fillMaxSize()) {
@@ -373,6 +398,7 @@ fun KShareLiveDesktopApp(
                                             settingsState = settingsState,
                                             badgeSpin = badgeSpin,
                                             onThemeModeChange = settings::updateThemeMode,
+                                            onLanguageModeChange = settings::updateLanguageMode,
                                             onAmoledBlackChange = settings::updateAmoledBlack,
                                             onParallelChange = settings::updateParallelEnabled,
                                             onMinimizeToTrayChange = settings::updateMinimizeToTray,
@@ -482,6 +508,7 @@ fun DesktopPreviewHost(
             deviceName = "Kazikate's PC",
             downloadDir = File("C:\\Users\\Kazikate\\Downloads\\K-Share"),
             themeMode = DesktopSettings.THEME_DARK,
+            languageMode = DesktopSettings.LANG_SYSTEM,
             amoledBlack = true,
         )
     }
@@ -506,7 +533,11 @@ fun DesktopPreviewHost(
         label = "ringRotation",
     )
 
-    KShareDesktopTheme(themeMode = DesktopSettings.THEME_DARK, amoledBlack = true) {
+    KShareDesktopTheme(
+        themeMode = DesktopSettings.THEME_DARK,
+        amoledBlack = true,
+        languageMode = DesktopSettings.LANG_SYSTEM,
+    ) {
         Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Row(
                 modifier = Modifier
@@ -572,6 +603,7 @@ fun DesktopPreviewHost(
                             settingsState = previewSettings,
                             badgeSpin = badgeSpin,
                             onThemeModeChange = {},
+                            onLanguageModeChange = {},
                             onAmoledBlackChange = {},
                             onParallelChange = {},
                             onMinimizeToTrayChange = {},
