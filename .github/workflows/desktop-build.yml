@@ -43,13 +43,30 @@ jobs:
             }
           }
 
-      - name: Render Desktop Screenshots (Windows)
-        run: .\gradlew.bat :desktop:captureScreenshots --stacktrace
+      - name: Render Desktop Screenshots (Windows - EN)
+        env:
+          JAVA_TOOL_OPTIONS: "-Duser.language=en -Duser.country=US"
+        run: .\gradlew.bat :desktop:captureScreenshots --rerun-tasks --no-daemon --stacktrace
 
-      - name: Upload Screenshots (Windows)
+      - name: Upload Screenshots (Windows - EN)
         uses: actions/upload-artifact@v4
         with:
-          name: kshare-desktop-screenshots-windows
+          name: kshare-desktop-screenshots-windows-en
+          path: desktop/build/screenshots/*.png
+          retention-days: 7
+
+      - name: Render Desktop Screenshots (Windows - TR)
+        shell: pwsh
+        env:
+          JAVA_TOOL_OPTIONS: "-Duser.language=tr -Duser.country=TR"
+        run: |
+          Remove-Item "desktop\build\screenshots\*.png" -Force -ErrorAction SilentlyContinue
+          .\gradlew.bat :desktop:captureScreenshots --rerun-tasks --no-daemon --stacktrace
+
+      - name: Upload Screenshots (Windows - TR)
+        uses: actions/upload-artifact@v4
+        with:
+          name: kshare-desktop-screenshots-windows-tr
           path: desktop/build/screenshots/*.png
           retention-days: 7
 
