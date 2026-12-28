@@ -458,6 +458,7 @@ private fun SendFilesSelectedPane(
                             containerColor = scheme.primaryContainer,
                             iconTint = scheme.onPrimaryContainer,
                             size = 42.dp,
+                            file = file,
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
@@ -766,6 +767,7 @@ private fun SendFileProgressCard(
                     containerColor = if (item.finished) ExpressiveGreenContainer.copy(alpha = 0.45f) else scheme.primaryContainer,
                     iconTint = if (item.finished) ExpressiveOnGreen else scheme.onPrimaryContainer,
                     size = 42.dp,
+                    file = item.file,
                 )
                 Column(Modifier.weight(1f)) {
                     Text(
