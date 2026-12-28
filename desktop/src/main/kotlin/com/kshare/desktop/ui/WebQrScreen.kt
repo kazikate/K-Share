@@ -549,6 +549,80 @@ private fun WebReceivedRow(
 }
 
 @Composable
+private fun WebQrHeaderStatusChips(
+    visible: Boolean,
+    url: String,
+    timerText: String,
+    copiedUrl: Boolean,
+    onCopyUrl: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(tween(200)) + expandHorizontally(
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioLowBouncy,
+                stiffness = Spring.StiffnessMediumLow,
+            ),
+            expandFrom = Alignment.End,
+        ),
+        exit = fadeOut(tween(150)) + shrinkHorizontally(shrinkTowards = Alignment.End),
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = scheme.surfaceContainerHigh,
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .clip(CircleShape)
+                    .clickable(onClick = onCopyUrl),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = if (copiedUrl) "Copied!" else url,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                        color = if (copiedUrl) scheme.primary else scheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .basicMarquee(iterations = Int.MAX_VALUE),
+                    )
+                    Icon(
+                        imageVector = if (copiedUrl) Icons.Filled.Check else Icons.Rounded.ContentCopy,
+                        contentDescription = "Copy URL",
+                        tint = scheme.onSurfaceVariant,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+            }
+
+            Surface(
+                shape = CircleShape,
+                color = scheme.surfaceContainerHigh,
+            ) {
+                Text(
+                    text = timerText,
+                    style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace),
+                    fontWeight = FontWeight.Bold,
+                    color = scheme.onSurface,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun WebQrHeroCard(
     state: WebQrState,
     onStartServer: () -> Unit,
@@ -598,72 +672,16 @@ private fun WebQrHeroCard(
                     modifier = Modifier.weight(1f),
                     contentAlignment = Alignment.CenterEnd,
                 ) {
-                    AnimatedVisibility(
+                    WebQrHeaderStatusChips(
                         visible = state.running && state.url.isNotBlank(),
-                        enter = fadeIn(tween(200)) + expandHorizontally(
-                            animationSpec = spring(
-                                dampingRatio = Spring.DampingRatioLowBouncy,
-                                stiffness = Spring.StiffnessMediumLow,
-                            ),
-                            expandFrom = Alignment.End,
-                        ),
-                        exit = fadeOut(tween(150)) + shrinkHorizontally(shrinkTowards = Alignment.End),
-                    ) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = scheme.surfaceContainerHigh,
-                                modifier = Modifier
-                                    .weight(1f, fill = false)
-                                    .clip(CircleShape)
-                                    .clickable {
-                                        copyTextToClipboard(state.url)
-                                        copiedUrl = true
-                                    },
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    Text(
-                                        text = if (copiedUrl) "Copied!" else state.url,
-                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                                        color = if (copiedUrl) scheme.primary else scheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        modifier = Modifier
-                                            .weight(1f, fill = false)
-                                            .basicMarquee(iterations = Int.MAX_VALUE),
-                                    )
-                                    Icon(
-                                        imageVector = if (copiedUrl) Icons.Filled.Check else Icons.Rounded.ContentCopy,
-                                        contentDescription = "Copy URL",
-                                        tint = scheme.onSurfaceVariant,
-                                        modifier = Modifier.size(14.dp),
-                                    )
-                                }
-                            }
-
-                            Surface(
-                                shape = CircleShape,
-                                color = scheme.surfaceContainerHigh,
-                            ) {
-                                Text(
-                                    text = timerText,
-                                    style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace),
-                                    fontWeight = FontWeight.Bold,
-                                    color = scheme.onSurface,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                )
-                            }
-                        }
-                    }
+                        url = state.url,
+                        timerText = timerText,
+                        copiedUrl = copiedUrl,
+                        onCopyUrl = {
+                            copyTextToClipboard(state.url)
+                            copiedUrl = true
+                        },
+                    )
                 }
             }
 
@@ -733,7 +751,6 @@ private fun WebQrHeroCard(
                             alignment = Alignment.CenterVertically,
                         ),
                     ) {
-                        // weight(1f, fill = false): PIN karti her zaman once olculup yerini alir, asla kesilmez
                         Surface(
                             shape = RoundedCornerShape(if (compactHeight) 16.dp else 18.dp),
                             color = scheme.surfaceContainerHigh,
