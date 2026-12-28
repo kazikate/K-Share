@@ -62,6 +62,11 @@ import com.kshare.desktop.net.ShareStage
 import com.kshare.desktop.net.ShareState
 import com.kshare.desktop.net.StatsBucket
 import com.kshare.desktop.net.TransferItem
+import com.kshare.desktop.net.WebAccessClient
+import com.kshare.desktop.net.WebAccessStatus
+import com.kshare.desktop.net.WebQrConfig
+import com.kshare.desktop.net.WebQrState
+import com.kshare.desktop.net.WebReceivedItem
 import com.kshare.desktop.ui.DesktopIncomingOverlay
 import com.kshare.desktop.ui.DesktopOsActions
 import com.kshare.desktop.ui.FloatingExpandablePillNavBar
@@ -514,6 +519,7 @@ fun DesktopPreviewHost(
     initialSettingsTab: DesktopSettingsTab = DesktopSettingsTab.Appearance,
     droppedFileNames: List<String> = emptyList(),
     forceNavExpanded: Boolean = false,
+    showWebQr: Boolean = false,
 ) {
     val previewPeers = remember {
         listOf(
@@ -550,6 +556,53 @@ fun DesktopPreviewHost(
             SendDemoState.Transferring -> ShareState(stage = ShareStage.Transferring, peers = previewPeers, transfers = previewTransfers)
             else -> ShareState(stage = ShareStage.Discovering, peers = previewPeers)
         }
+    }
+    val previewWebState = remember {
+        WebQrState(
+            running = true,
+            url = "https://192.168.1.42:48291/k7x9m2p4q8",
+            port = 48291,
+            token = "k7x9m2p4q8",
+            pinCode = "482910",
+            sha256Fingerprint = "A4:7F:12:9C:E3:08:5B:D1:64:2A:8F:0E:91:C3:47:B2:55:19:DE:6A:0C:84:F1:33:7E:2B:90:4D:A8:11:6C:5F",
+            remainingSeconds = 542,
+            config = WebQrConfig(
+                requireApproval = true,
+                allowUploads = true,
+                pinEnabled = true,
+                oneTimeShare = false,
+                httpsEnabled = true,
+            ),
+            sharedFiles = listOf(
+                File("K-Share-4.0.0.apk"),
+                File("HybridTheory_Cover.png"),
+                File("kshare_backup.zip"),
+            ),
+            receivedItems = listOf(
+                WebReceivedItem(
+                    id = "1",
+                    name = "IMG_20261228_1420.jpg",
+                    file = File("IMG_20261228_1420.jpg"),
+                    noteText = null,
+                    size = 2_450_000L,
+                    timestampMs = 1L,
+                    fromLabel = "Android · Chrome · 192.168.1.22",
+                ),
+                WebReceivedItem(
+                    id = "2",
+                    name = "https://github.com/kazikate/K-Share",
+                    file = null,
+                    noteText = "https://github.com/kazikate/K-Share",
+                    size = 35L,
+                    timestampMs = 2L,
+                    fromLabel = "iOS · Safari · 192.168.1.35",
+                ),
+            ),
+            accessClients = listOf(
+                WebAccessClient("192.168.1.22", "Android · Chrome", "192.168.1.22", WebAccessStatus.Approved, 1L),
+                WebAccessClient("192.168.1.35", "iOS · Safari", "192.168.1.35", WebAccessStatus.Pending, 2L),
+            ),
+        )
     }
     val previewStats = remember {
         val today = LocalDate.now()
@@ -607,82 +660,103 @@ fun DesktopPreviewHost(
         languageMode = DesktopSettings.LANG_SYSTEM,
     ) {
         Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 20.dp, vertical = 18.dp),
-                horizontalArrangement = Arrangement.spacedBy(18.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                FloatingExpandablePillNavBar(
-                    selectedTab = initialTab,
-                    deviceName = previewSettings.deviceName,
-                    badgeSpin = badgeSpin,
-                    forceExpanded = forceNavExpanded,
-                    onSelect = {},
-                )
-                Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                    when (initialTab) {
-                        DesktopTab.Receive -> ReceiveScreen(
-                            state = ShareState(stage = ShareStage.Advertising),
-                            deviceName = previewSettings.deviceName,
-                            endpoint = DesktopListenEndpoint("192.168.1.42", 45001, "D:preview"),
-                            downloadDir = previewSettings.downloadDir,
-                            savedFiles = previewSaved,
-                            badgeSpin = badgeSpin,
-                            wavePhase = wavePhase,
-                            onRefresh = {},
-                            onOpenWebQr = {},
-                            onOpenFolder = {},
-                            onOpenFile = {},
-                            onTogglePause = {},
-                            onCancelTransfer = {},
-                            onCancelItem = {},
-                        )
-                        DesktopTab.Send -> SendScreen(
-                            state = previewShareState,
-                            selectedFiles = if (sendDemo == SendDemoState.FilesSelected) previewFiles else emptyList(),
-                            selectedPeerId = previewPeers.first().deviceId,
-                            scanningOverlay = sendDemo == SendDemoState.Scanning,
-                            badgeSpin = badgeSpin,
-                            wavePhase = wavePhase,
-                            ringRotation = ringRotation,
-                            onPickFiles = {},
-                            onPasteClipboard = {},
-                            onOpenWebQr = {},
-                            onRemoveFile = {},
-                            onClearFiles = {},
-                            onSelectPeer = {},
-                            onSendToPeer = {},
-                            onScanToggle = {},
-                            onTogglePause = {},
-                            onCancelTransfer = {},
-                            onCancelItem = {},
-                            onDoneDismiss = {},
-                        )
-                        DesktopTab.Stats -> StatsScreen(
-                            snapshot = previewStats,
-                            statsEnabled = true,
-                            onEnableStats = {},
-                            onClearStats = {},
-                        )
-                        DesktopTab.Settings -> SettingsScreen(
-                            initialTab = initialSettingsTab,
-                            settingsState = previewSettings,
-                            badgeSpin = badgeSpin,
-                            onThemeModeChange = {},
-                            onLanguageModeChange = {},
-                            onAmoledBlackChange = {},
-                            onParallelChange = {},
-                            onMinimizeToTrayChange = {},
-                            onStatsEnabledChange = {},
-                            onAutoAcceptChange = {},
-                            onAutoUpdateChange = {},
-                            onPickDownloadFolder = {},
-                            onUpdateDeviceName = {},
-                            onResetDeviceName = {},
-                            onRemoveTrustedPeer = {},
-                        )
+            if (showWebQr) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 20.dp, vertical = 18.dp),
+                ) {
+                    WebQrScreen(
+                        state = previewWebState,
+                        onAddFiles = {},
+                        onRemoveFile = {},
+                        onClearFiles = {},
+                        onOpenFile = {},
+                        onUpdateConfig = {},
+                        onApproveClient = {},
+                        onDenyClient = {},
+                        onStartServer = {},
+                        onStopServer = {},
+                    )
+                }
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 20.dp, vertical = 18.dp),
+                    horizontalArrangement = Arrangement.spacedBy(18.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    FloatingExpandablePillNavBar(
+                        selectedTab = initialTab,
+                        deviceName = previewSettings.deviceName,
+                        badgeSpin = badgeSpin,
+                        forceExpanded = forceNavExpanded,
+                        onSelect = {},
+                    )
+                    Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                        when (initialTab) {
+                            DesktopTab.Receive -> ReceiveScreen(
+                                state = ShareState(stage = ShareStage.Advertising),
+                                deviceName = previewSettings.deviceName,
+                                endpoint = DesktopListenEndpoint("192.168.1.42", 45001, "D:preview"),
+                                downloadDir = previewSettings.downloadDir,
+                                savedFiles = previewSaved,
+                                badgeSpin = badgeSpin,
+                                wavePhase = wavePhase,
+                                onRefresh = {},
+                                onOpenWebQr = {},
+                                onOpenFolder = {},
+                                onOpenFile = {},
+                                onTogglePause = {},
+                                onCancelTransfer = {},
+                                onCancelItem = {},
+                            )
+                            DesktopTab.Send -> SendScreen(
+                                state = previewShareState,
+                                selectedFiles = if (sendDemo == SendDemoState.FilesSelected) previewFiles else emptyList(),
+                                selectedPeerId = previewPeers.first().deviceId,
+                                scanningOverlay = sendDemo == SendDemoState.Scanning,
+                                badgeSpin = badgeSpin,
+                                wavePhase = wavePhase,
+                                ringRotation = ringRotation,
+                                onPickFiles = {},
+                                onPasteClipboard = {},
+                                onOpenWebQr = {},
+                                onRemoveFile = {},
+                                onClearFiles = {},
+                                onSelectPeer = {},
+                                onSendToPeer = {},
+                                onScanToggle = {},
+                                onTogglePause = {},
+                                onCancelTransfer = {},
+                                onCancelItem = {},
+                                onDoneDismiss = {},
+                            )
+                            DesktopTab.Stats -> StatsScreen(
+                                snapshot = previewStats,
+                                statsEnabled = true,
+                                onEnableStats = {},
+                                onClearStats = {},
+                            )
+                            DesktopTab.Settings -> SettingsScreen(
+                                initialTab = initialSettingsTab,
+                                settingsState = previewSettings,
+                                badgeSpin = badgeSpin,
+                                onThemeModeChange = {},
+                                onLanguageModeChange = {},
+                                onAmoledBlackChange = {},
+                                onParallelChange = {},
+                                onMinimizeToTrayChange = {},
+                                onStatsEnabledChange = {},
+                                onAutoAcceptChange = {},
+                                onAutoUpdateChange = {},
+                                onPickDownloadFolder = {},
+                                onUpdateDeviceName = {},
+                                onResetDeviceName = {},
+                                onRemoveTrustedPeer = {},
+                            )
+                        }
                     }
                 }
             }
