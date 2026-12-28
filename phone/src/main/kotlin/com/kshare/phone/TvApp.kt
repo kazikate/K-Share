@@ -189,7 +189,6 @@ fun TvApp(
     var showNameDialog by remember { mutableStateOf(false) }
     var showExitDialog by remember { mutableStateOf(false) }
     var showPrivilegeSheet by remember { mutableStateOf(false) }
-    var pkgInstalling by remember { mutableStateOf(false) }
     var restoreFocusTarget by remember { mutableStateOf<FocusRequester?>(null) }
 
     val navFocuses = remember { List(TvSection.entries.size) { FocusRequester() } }
@@ -693,23 +692,11 @@ fun TvApp(
     }
 
     pendingInstall?.let { req ->
-        Dialog(
-            onDismissRequest = {
-                if (!pkgInstalling) PackageInstallBus.pending.value = null
-            },
-            properties = DialogProperties(
-                dismissOnBackPress = !pkgInstalling,
-                dismissOnClickOutside = false,
-                usePlatformDefaultWidth = false,
-            ),
-        ) {
-            TvPackageInstallCard(
-                req = req,
-                settings = settings,
-                onInstallingChange = { pkgInstalling = it },
-                onDismiss = { PackageInstallBus.pending.value = null },
-            )
-        }
+        TvPackageInstallDialog(
+            req = req,
+            settings = settings,
+            onDismiss = { PackageInstallBus.pending.value = null },
+        )
     }
 
     if (showExitDialog) {
