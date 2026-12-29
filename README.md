@@ -179,7 +179,7 @@ Built with **Material 3 Expressive**, **one unified Android APK** adapts nativel
 <p align="center">
   <a href="https://rookieenough.github.io/Orion-Data/app/?id=k-share"><img src="https://raw.githubusercontent.com/RookieEnough/Orion-Store/main/assets/orion-badge.png" alt="Get it on Orion Store" height="46" align="middle"></a>
   &nbsp;&nbsp;&nbsp;
-  <a href="https://snapcraft.io/k-share"><img src="docs/badge-snap.svg" alt="Get it from the Snap Store" height="46" align="middle"></a>
+  <a href="https://snapcraft.io/k-share"><img src="https://raw.githubusercontent.com/kazikate/K-Share/main/docs/badge-snap.svg?v=2" alt="Get it from the Snap Store" height="46" align="middle"></a>
   <br>
   <a href="https://fdroid.link/#https://kazikate.github.io/K-Share/fdroid/repo?fingerprint=6A54411F4CDE015EE79A38605B632ECF51588ABA279B1F03261ABB36CB43E783"><img src="https://fdroid.gitlab.io/artwork/badge/get-it-on.png" alt="Get it on F-Droid" height="68" align="middle"></a>
   <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/kazikate/K-Share"><img src="https://raw.githubusercontent.com/ImranR98/Obtainium/main/assets/graphics/badge_obtainium.png" alt="Get it on Obtainium" height="68" align="middle"></a>
