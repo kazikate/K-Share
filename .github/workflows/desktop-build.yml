@@ -449,25 +449,29 @@ jobs:
           set -e
           APP_DIR="desktop/build/K-Share.AppDir"
           rm -rf "$APP_DIR"
-          mkdir -p "$APP_DIR/usr/share/metainfo"
+          mkdir -p "$APP_DIR/usr/share/metainfo" "$APP_DIR/usr/share/applications" "$APP_DIR/usr/share/pixmaps"
           cp -r desktop/build/compose/binaries/main/app/K-Share/* "$APP_DIR/usr/"
           cp desktop/build/installer-assets/kshare.png "$APP_DIR/usr/lib/K-Share.png"
-          cp desktop/build/installer-assets/kshare.png "$APP_DIR/k-share.png"
+          cp desktop/build/installer-assets/kshare.png "$APP_DIR/io.github.kazikate.kshare.png"
+          cp desktop/build/installer-assets/kshare.png "$APP_DIR/usr/share/pixmaps/io.github.kazikate.kshare.png"
           cp desktop/build/installer-assets/kshare.png "$APP_DIR/.DirIcon"
 
-          cat << 'EOF' > "$APP_DIR/k-share.desktop"
+          cat << 'EOF' > "$APP_DIR/usr/share/applications/io.github.kazikate.kshare.desktop"
           [Desktop Entry]
           Type=Application
           Name=K-Share
           Comment=Fast, encrypted local file sharing across Phone, Watch, TV and PC
           Exec=K-Share
-          Icon=k-share
-          Categories=Network;Utility;
+          Icon=io.github.kazikate.kshare
+          Categories=Network;FileTransfer;
           Terminal=false
           StartupWMClass=com-kshare-desktop-MainKt
           EOF
+          cp "$APP_DIR/usr/share/applications/io.github.kazikate.kshare.desktop" \
+            "$APP_DIR/io.github.kazikate.kshare.desktop"
 
-          cat << 'EOF' > "$APP_DIR/usr/share/metainfo/k-share.appdata.xml"
+          RELEASE_DATE="$(date -u +%Y-%m-%d)"
+          cat << EOF > "$APP_DIR/usr/share/metainfo/io.github.kazikate.kshare.metainfo.xml"
           <?xml version="1.0" encoding="UTF-8"?>
           <component type="desktop-application">
             <id>io.github.kazikate.kshare</id>
@@ -475,13 +479,16 @@ jobs:
             <project_license>GPL-3.0-or-later</project_license>
             <name>K-Share</name>
             <summary>Fast, offline, encrypted local file transfer</summary>
+            <developer id="io.github.kazikate">
+              <name>kazikate</name>
+            </developer>
             <description>
               <p>
                 K-Share is a free, open-source offline file transfer app for Windows, Linux, Android, Android TV, Wear OS, and web browsers.
                 Features chunked resume for interrupted transfers, parallel multi-stream LAN speeds, end-to-end encryption, and Web QR sharing.
               </p>
             </description>
-            <launchable type="desktop-id">k-share.desktop</launchable>
+            <launchable type="desktop-id">io.github.kazikate.kshare.desktop</launchable>
             <url type="homepage">https://github.com/kazikate/K-Share</url>
             <url type="bugtracker">https://github.com/kazikate/K-Share/issues</url>
             <screenshots>
@@ -490,6 +497,9 @@ jobs:
                 <image>https://raw.githubusercontent.com/kazikate/K-Share/main/docs/desktop-main.png</image>
               </screenshot>
             </screenshots>
+            <releases>
+              <release version="${KSHARE_VERSION_NAME}" date="${RELEASE_DATE}" />
+            </releases>
             <content_rating type="oars-1.1" />
           </component>
           EOF
@@ -696,7 +706,7 @@ jobs:
           Comment=Fast, encrypted local file sharing across Phone, Watch, TV and PC
           Exec=$APPIMAGE_PATH --appimage-extract-and-run
           Icon=$ICON_PATH
-          Categories=Network;Utility;
+          Categories=Network;FileTransfer;
           Terminal=false
           StartupWMClass=com-kshare-desktop-MainKt
           EOF
