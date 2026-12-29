@@ -422,10 +422,10 @@ jobs:
           echo "KSHARE_VERSION_NAME=$VER" >> "$GITHUB_ENV"
           echo "Computed K-Share Linux version: $VER"
 
-      - name: Install Xvfb and System Fonts
+      - name: Install Xvfb, System Fonts and zsync
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb fonts-noto-core fonts-liberation
+          sudo apt-get install -y xvfb fonts-noto-core fonts-liberation zsync
           sudo apt-get install -y fonts-ubuntu || true
           fc-cache -f || true
 
@@ -449,7 +449,7 @@ jobs:
           set -e
           APP_DIR="desktop/build/K-Share.AppDir"
           rm -rf "$APP_DIR"
-          mkdir -p "$APP_DIR/usr"
+          mkdir -p "$APP_DIR/usr/share/metainfo"
           cp -r desktop/build/compose/binaries/main/app/K-Share/* "$APP_DIR/usr/"
           cp desktop/build/installer-assets/kshare.png "$APP_DIR/usr/lib/K-Share.png"
           cp desktop/build/installer-assets/kshare.png "$APP_DIR/k-share.png"
@@ -467,6 +467,33 @@ jobs:
           StartupWMClass=com-kshare-desktop-MainKt
           EOF
 
+          cat << 'EOF' > "$APP_DIR/usr/share/metainfo/k-share.appdata.xml"
+          <?xml version="1.0" encoding="UTF-8"?>
+          <component type="desktop-application">
+            <id>io.github.kazikate.kshare</id>
+            <metadata_license>CC0-1.0</metadata_license>
+            <project_license>GPL-3.0-or-later</project_license>
+            <name>K-Share</name>
+            <summary>Fast, offline, encrypted local file transfer</summary>
+            <description>
+              <p>
+                K-Share is a free, open-source offline file transfer app for Windows, Linux, Android, Android TV, Wear OS, and web browsers.
+                Features chunked resume for interrupted transfers, parallel multi-stream LAN speeds, end-to-end encryption, and Web QR sharing.
+              </p>
+            </description>
+            <launchable type="desktop-id">k-share.desktop</launchable>
+            <url type="homepage">https://github.com/kazikate/K-Share</url>
+            <url type="bugtracker">https://github.com/kazikate/K-Share/issues</url>
+            <screenshots>
+              <screenshot type="default">
+                <caption>K-Share Desktop</caption>
+                <image>https://raw.githubusercontent.com/kazikate/K-Share/main/docs/desktop-main.png</image>
+              </screenshot>
+            </screenshots>
+            <content_rating type="oars-1.1" />
+          </component>
+          EOF
+
           cat << 'EOF' > "$APP_DIR/AppRun"
           #!/bin/bash
           HERE="$(dirname "$(readlink -f "$0")")"
@@ -477,9 +504,12 @@ jobs:
           curl -fsSL -o appimagetool.AppImage \
             https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
           chmod +x appimagetool.AppImage
+
+          UPDATE_INFO="gh-releases-zsync|kazikate|K-Share|latest|K-Share-*-x86_64.AppImage.zsync"
           ARCH=x86_64 ./appimagetool.AppImage --appimage-extract-and-run \
-            "$APP_DIR" "desktop/build/K-Share-Desktop-Linux-x86_64.AppImage"
-          ls -lh desktop/build/K-Share-Desktop-Linux-x86_64.AppImage
+            -u "$UPDATE_INFO" \
+            "$APP_DIR" "desktop/build/K-Share-Desktop-x86_64.AppImage"
+          ls -lh desktop/build/K-Share-Desktop-x86_64.AppImage*
 
       - name: Install Linux Desktop Screenshot Tools
         continue-on-error: true
@@ -656,7 +686,7 @@ jobs:
           mkdir -p "$OUT_DIR" "$HOME/Desktop" "$HOME/.config/pcmanfm/default" "$HOME/.config/gtk-3.0"
           rm -f "$HOME/Desktop/"*.desktop
 
-          APPIMAGE_PATH="$(pwd)/desktop/build/K-Share-Desktop-Linux-x86_64.AppImage"
+          APPIMAGE_PATH="$(pwd)/desktop/build/K-Share-Desktop-x86_64.AppImage"
           ICON_PATH="$(pwd)/desktop/build/installer-assets/kshare.png"
 
           cat << EOF > "$HOME/Desktop/K-Share-AppImage.desktop"
@@ -720,5 +750,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: K-Share-Linux-AppImage
-          path: desktop/build/K-Share-Desktop-Linux-x86_64.AppImage
+          path: |
+            desktop/build/K-Share-Desktop-x86_64.AppImage
+            desktop/build/K-Share-Desktop-x86_64.AppImage.zsync
           retention-days: 14
