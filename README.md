@@ -8,11 +8,13 @@
 
 [![Latest Release](https://img.shields.io/github/v/release/kazikate/K-Share?style=for-the-badge&logo=github&label=Release&color=7c5cff)](https://github.com/kazikate/K-Share/releases/latest)
 [![License](https://img.shields.io/badge/License-GPLv3-7c5cff?style=for-the-badge)](LICENSE)
+<br>
+![Windows](https://img.shields.io/badge/Windows-Store%20%2F%20EXE%20%2F%20Portable-0078D6?style=for-the-badge&logo=windows&logoColor=white)
+![Linux](https://img.shields.io/badge/Linux-DEB%20%2F%20AppImage%20%2F%20Snap-FCC624?style=for-the-badge&logo=linux&logoColor=black)
+<br>
 ![Android](https://img.shields.io/badge/Android-10%2B-3DDC84?style=for-the-badge&logo=android&logoColor=white)
 ![Android TV](https://img.shields.io/badge/Android%20TV-10%2B-00ACC1?style=for-the-badge&logo=android&logoColor=white)
 ![Wear OS](https://img.shields.io/badge/Wear%20OS-3%2B-4285F4?style=for-the-badge&logo=wearos&logoColor=white)
-![Windows](https://img.shields.io/badge/Windows-10%2F11%20x64-0078D6?style=for-the-badge&logo=windows&logoColor=white)
-![Linux](https://img.shields.io/badge/Linux-DEB%20%2F%20AppImage%20%2F%20Snap-FCC624?style=for-the-badge&logo=linux&logoColor=black)
 
 [Download](https://github.com/kazikate/K-Share/releases/latest) •
 [Screenshots](#screenshots) •
@@ -112,7 +114,7 @@ Built with **Material 3 Expressive**, **one unified Android APK** adapts nativel
 ## ✨ Features
 
 ### 🖥️ Native Desktop App (Windows & Linux)
-* **• First-Class Windows & Linux Support:** Built with **Compose Multiplatform (JVM 17)** using the same **KSL2 + V3E** encrypted LAN protocol as Android, Android TV, and Wear OS. Available as a branded **Windows `.exe` Installer**, **Windows Portable `.zip`**, **Linux `.deb`**, **Snap Store**, and universal **Linux `.AppImage` (`x86_64`)**.
+* **• First-Class Windows & Linux Support:** Built with **Compose Multiplatform (JVM 17)** using the same **KSL2 + V3E** encrypted LAN protocol as Android, Android TV, and Wear OS. Available on the **[Microsoft Store](https://apps.microsoft.com/detail/9ntldpxp4wl2)**, as a branded **Windows `.exe` Installer**, **Windows Portable `.zip`**, **Linux `.deb`**, **Snap Store**, and universal **Linux `.AppImage` (`x86_64`)**.
 * **• Material 3 Expressive Desktop UI:** Floating expandable pill navigation rail, animated wavy progress indicators, unified device badges (**Phone**, **Watch**, **TV**, and **Desktop PC**), image thumbnails in queues and recent files, and **System / Light / Dark / AMOLED Black** themes.
 * **• Instant Multilingual UI (System / Türkçe / English):** Automatically matches your operating system language and lets you switch languages live in **Settings → Appearance**.
 * **• Drag & Drop, Keyboard Shortcuts & System Tray:** Drag and drop files anywhere in the window, paste files, screenshots, or text notes with **`Ctrl+V`**, press **`Enter`** to send selected files or accept incoming requests, press **`Esc`** to decline, cancel, or dismiss dialogs, and minimize K-Share to the **System Tray** so your PC remains discoverable on LAN in the background.
@@ -152,7 +154,7 @@ Built with **Material 3 Expressive**, **one unified Android APK** adapts nativel
 ### 📱 Phone, 📺 TV, ⌚ Watch & 🖥️ Desktop Experience
 | Phone & Tablet (`phone`) | Android TV (`phone` — Unified APK) | Watch (`wear`) | Desktop (`desktop`) |
 | :--- | :--- | :--- | :--- |
-| LAN (`KSL2`) & Nearby transfer, **100% FOSS variant**, **Web / QR Share**, built-in **QR Scanner**, Pull-to-Refresh, Quick Settings Tile & Launcher Shortcuts | Native D-pad M3 Expressive UI with collapsible rail, dynamic peer grid, smooth Android 14+ TV Package Installer & native TV launcher banner | **Unified Send Flow** with round-screen-safe **Select All** & **Send** buttons, plus dual-mode Wi-Fi wakeup (`WifiKeeper`) for fast LAN discovery | Native **Windows (`.exe` / Portable)** & **Linux (`.deb` / `.AppImage` / Snap)** Compose Multiplatform app with **KSL2 + V3E** encrypted parallel LAN |
+| LAN (`KSL2`) & Nearby transfer, **100% FOSS variant**, **Web / QR Share**, built-in **QR Scanner**, Pull-to-Refresh, Quick Settings Tile & Launcher Shortcuts | Native D-pad M3 Expressive UI with collapsible rail, dynamic peer grid, smooth Android 14+ TV Package Installer & native TV launcher banner | **Unified Send Flow** with round-screen-safe **Select All** & **Send** buttons, plus dual-mode Wi-Fi wakeup (`WifiKeeper`) for fast LAN discovery | Native **Windows (Microsoft Store / `.exe` / Portable)** & **Linux (`.deb` / `.AppImage` / Snap)** Compose Multiplatform app with **KSL2 + V3E** encrypted parallel LAN |
 | Modular File Manager (drag-to-select, auto-ZIP folders, safe ZIP extract, filters, persistent sort, EXIF thumbnails, cache manager) | Built-in **TV File Explorer** & **TV Media Viewer** (photo rotate-to-fit & zoom, video frame-preview seek & speed, isolated **"Open with → K-Share Media"**) | Host **Web / QR Share** from your wrist (`WearQrScreen`), send **Notes** as `.txt`, and reliably install large APKs | **Drag & Drop**, keyboard shortcuts (**`Ctrl+V`**, **`Enter`** to send/accept, **`Esc`** to decline/cancel), **System Tray** mode & built-in **Web QR** |
 | **Transfer Statistics**, **Transfer History**, **Cryptographic Trusted Devices**, and isolated **AMOLED Text Viewer** | **TV Web QR**, **Transfer Statistics**, and remote-friendly **Settings** | Built-in **Text Viewer** with pinch-to-zoom, copy, and link actions | **Transfer Statistics** (7-day chart & device breakdown), **Trusted Devices**, and **System / Türkçe / English** live language selector |
 | Dual-card **GitHub Updater** with mandatory **SHA-256 & signing certificate verification**, live Watch sync, Dynamic Color, **AMOLED Black**, **R8 + Baseline Profiles** | D-pad-friendly **In-App Updater** with **SHA-256 & signing certificate verification**, Dynamic Color, and **R8 + Baseline Profiles** | **Ambient (AOD) & Ongoing Activity**, Material splash icon, optimized with **R8 + Baseline Profiles** | Custom download folder, **GitHub Releases** update check, **AMOLED Black** / Light / Dark themes |
@@ -183,12 +185,13 @@ Built with **Material 3 Expressive**, **one unified Android APK** adapts nativel
   <br>
   <a href="https://fdroid.link/#https://kazikate.github.io/K-Share/fdroid/repo?fingerprint=6A54411F4CDE015EE79A38605B632ECF51588ABA279B1F03261ABB36CB43E783"><img src="https://fdroid.gitlab.io/artwork/badge/get-it-on.png" alt="Get it on F-Droid" height="68" align="middle"></a>
   <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/kazikate/K-Share"><img src="https://raw.githubusercontent.com/ImranR98/Obtainium/main/assets/graphics/badge_obtainium.png" alt="Get it on Obtainium" height="68" align="middle"></a>
+  <br>
+  <a href="https://apps.microsoft.com/detail/9ntldpxp4wl2"><img src="https://raw.githubusercontent.com/kazikate/K-Share/main/docs/badge-microsoft.svg" alt="Get it from Microsoft Store" height="54" align="middle"></a>
 </p>
 
-
-
 ### 🖥️ Installing on Windows & Linux
-* **Windows Installer (Recommended):** Download and run `K-Share-<version>.exe` from [GitHub Releases](https://github.com/kazikate/K-Share/releases/latest). *(If Windows SmartScreen shows "Windows protected your PC", click **More info → Run anyway**—see [Code Signing Policy](CODE_SIGNING_POLICY.md) and verify with `SHA256SUMS.txt`.)*
+* **Microsoft Store (Recommended for Windows):** Install directly from the [Microsoft Store](https://apps.microsoft.com/detail/9ntldpxp4wl2) for automatic updates and no SmartScreen prompts.
+* **Windows Installer (Standalone):** Download and run `K-Share-<version>.exe` from [GitHub Releases](https://github.com/kazikate/K-Share/releases/latest). *(If Windows SmartScreen shows "Windows protected your PC", click **More info → Run anyway**—see [Code Signing Policy](CODE_SIGNING_POLICY.md) and verify with `SHA256SUMS.txt`.)*
 * **Windows Portable:** Download `K-Share-<version>-Windows-Portable.zip`, extract it anywhere, and launch `K-Share.exe`.
 * **Linux (Snap Store):**
   ```bash
@@ -348,7 +351,7 @@ K-Share/
 
 ## 🔐 Code Signing Policy
 
-Windows desktop binaries are currently unsigned while K-Share prepares its application to the [SignPath Foundation](https://signpath.org/) free open-source code-signing program; acceptance is not guaranteed. See [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md) and [PRIVACY.md](PRIVACY.md) for current status, release integrity verification, team roles, and privacy details.
+Standalone Windows desktop binaries from GitHub Releases are currently unsigned (the [Microsoft Store](https://apps.microsoft.com/detail/9ntldpxp4wl2) build is Store-signed) while K-Share prepares its application to the [SignPath Foundation](https://signpath.org/) free open-source code-signing program; acceptance is not guaranteed. See [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md) and [PRIVACY.md](PRIVACY.md) for current status, release integrity verification, team roles, and privacy details.
 
 ---
 
