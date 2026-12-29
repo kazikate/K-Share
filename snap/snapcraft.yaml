@@ -13,7 +13,6 @@ confinement: strict
 apps:
   k-share:
     command: opt/k-share/bin/K-Share
-    desktop: usr/share/applications/k-share.desktop
     extensions: [gnome]
     plugs:
       - network
