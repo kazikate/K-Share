@@ -1,0 +1,27 @@
+name: k-share
+base: core24
+version: '4.0.0'
+summary: Fast, offline, encrypted local file transfer
+description: |
+  K-Share is a free, open-source offline local file transfer app uniting
+  Android, Wear OS, Android TV, Windows, Linux, and web browsers without
+  cloud uploads or telemetry.
+
+grade: stable
+confinement: strict
+
+apps:
+  k-share:
+    command: opt/k-share/bin/K-Share
+    desktop: usr/share/applications/k-share.desktop
+    extensions: [gnome]
+    plugs:
+      - network
+      - network-bind
+      - home
+
+parts:
+  k-share:
+    plugin: dump
+    source: https://github.com/kazikate/K-Share/releases/download/v4.0.0/k-share_4.0.0_amd64.deb
+    source-type: deb
