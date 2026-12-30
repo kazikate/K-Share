@@ -43,11 +43,16 @@ fun main(args: Array<String>) {
         ShotSpec("14_web_qr.png") { DesktopPreviewHost(showWebQr = true) },
     )
 
-    shots.forEach { spec ->
+    // Promo video mode: only the screens the video uses, rendered at 1920x1080.
+    val promo = System.getenv("KSHARE_PROMO") == "1"
+    val promoShots = setOf("01_receive.png", "03_send_selected.png", "05_send_transferring.png", "14_web_qr.png")
+    val selected = if (promo) shots.filter { it.fileName in promoShots } else shots
+
+    selected.forEach { spec ->
         val scene = ImageComposeScene(
-            width = 1280,
-            height = 720,
-            density = Density(1f),
+            width = if (promo) 1920 else 1280,
+            height = if (promo) 1080 else 720,
+            density = Density(if (promo) 1.5f else 1f),
             content = spec.content,
         )
         try {
