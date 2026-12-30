@@ -1,0 +1,55 @@
+name: Render Promo Video (Remotion)
+
+on:
+  workflow_dispatch:
+    inputs:
+      language:
+        description: "Language to render (both / tr / en)"
+        required: true
+        default: "both"
+        type: choice
+        options:
+          - both
+          - tr
+          - en
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Copy docs assets for Remotion
+        run: |
+          mkdir -p promo/public
+          cp -r docs promo/public/docs
+
+      - name: Install dependencies
+        working-directory: promo
+        run: npm install
+
+      - name: Ensure Remotion browser
+        working-directory: promo
+        run: npx remotion browser ensure
+
+      - name: Render Turkish Promo (9:16)
+        if: inputs.language == 'both' || inputs.language == 'tr'
+        working-directory: promo
+        run: npx remotion render src/index.ts KSharePromoTR out/k-share-promo-tr.mp4
+
+      - name: Render English Promo (9:16)
+        if: inputs.language == 'both' || inputs.language == 'en'
+        working-directory: promo
+        run: npx remotion render src/index.ts KSharePromoEN out/k-share-promo-en.mp4
+
+      - name: Upload rendered MP4 videos
+        uses: actions/upload-artifact@v4
+        with:
+          name: k-share-promo-videos-9x16
+          path: promo/out/*.mp4
