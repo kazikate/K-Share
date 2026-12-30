@@ -1,0 +1,54 @@
+name: Promo Screenshots
+
+on:
+  workflow_dispatch:
+
+jobs:
+  screenshots:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Compute Version
+        shell: bash
+        run: |
+          TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo "v1.0.0")
+          echo "KSHARE_VERSION_NAME=${TAG#v}" >> "$GITHUB_ENV"
+
+      - name: Render (EN)
+        shell: pwsh
+        env:
+          KSHARE_PROMO: "1"
+          JAVA_TOOL_OPTIONS: "-Duser.language=en -Duser.country=US"
+        run: |
+          .\gradlew.bat :desktop:captureScreenshots --rerun-tasks --no-daemon --stacktrace
+          New-Item -ItemType Directory -Force promo-shots\en | Out-Null
+          Move-Item desktop\build\screenshots\*.png promo-shots\en -Force
+
+      - name: Render (TR)
+        shell: pwsh
+        env:
+          KSHARE_PROMO: "1"
+          JAVA_TOOL_OPTIONS: "-Duser.language=tr -Duser.country=TR"
+        run: |
+          .\gradlew.bat :desktop:captureScreenshots --rerun-tasks --no-daemon --stacktrace
+          New-Item -ItemType Directory -Force promo-shots\tr | Out-Null
+          Move-Item desktop\build\screenshots\*.png promo-shots\tr -Force
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kshare-promo-screenshots
+          path: promo-shots
+          retention-days: 7
