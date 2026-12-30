@@ -8,8 +8,8 @@ export const RemotionRoot: React.FC = () => {
       <Composition
         id="KSharePromoTR"
         component={KSharePromo}
-        durationInFrames={720}
-        fps={30}
+        durationInFrames={1080}
+        fps={60}
         width={1080}
         height={1920}
         defaultProps={{ lang: "tr" as const }}
@@ -17,8 +17,8 @@ export const RemotionRoot: React.FC = () => {
       <Composition
         id="KSharePromoEN"
         component={KSharePromo}
-        durationInFrames={720}
-        fps={30}
+        durationInFrames={1080}
+        fps={60}
         width={1080}
         height={1920}
         defaultProps={{ lang: "en" as const }}
